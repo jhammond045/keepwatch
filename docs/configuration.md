@@ -54,6 +54,8 @@ marked *required* must be set. See [collectors.md](collectors.md) for what each 
 ### `collectors.security`
 
 See [Daily security scans](security-scans.md) for installation and coverage. Checks run every 24 hours.
+Arch-based hosts are detected automatically and need no extra keys. See
+[Arch Linux hosts](security-scans.md#arch-linux-hosts).
 
 | Key | Type | Default | What |
 | --- | --- | --- | --- |

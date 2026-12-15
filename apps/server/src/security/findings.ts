@@ -89,7 +89,9 @@ export function scanFindings(scan: SecurityScan, revision: string) {
       [
         `${critical.size} critical · ${high.size} high · ${fixes.size} with published fixes`,
         example,
-        security.length ? `${security.length} APT security updates` : '',
+        security.length
+          ? `${security.length} ${scan.packageManager === 'pacman' ? 'pacman' : 'APT'} security updates`
+          : '',
       ].filter(Boolean),
     );
   }

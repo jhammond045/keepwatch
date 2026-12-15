@@ -6,7 +6,10 @@ export interface PackageRisk {
   installed: string;
   fixed?: string;
   severity: Risk;
+  /** Countable vulnerability ids, such as CVEs. */
   advisories: string[];
+  /** Related advisory groups (Arch AVG ids). Linked for context, never counted. */
+  references?: string[];
   /** Newly reported advisories, severity changes or new fixes since the previous usable scan. */
   changed?: string[];
 }
@@ -41,6 +44,8 @@ export interface SecurityScan {
   bootKernel?: string;
   docker?: string;
   reboot?: boolean;
+  /** Source of host package updates. Older reports omit it and used APT. */
+  packageManager?: 'apt' | 'pacman';
   databaseAt?: string;
   updatesAt?: string;
   updates: PackageUpdate[];

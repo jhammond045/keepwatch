@@ -52,16 +52,21 @@ function RiskRow({ target, risk }: { target: ScanTarget; risk: PackageRisk }) {
                 : 'Check the distribution’s update candidate and advisory before applying a fix.'}
           </p>
           {!!target.containers?.length && <p>Running in {target.containers.join(', ')}</p>}
-          {advisories.map((id) =>
-            /^CVE-\d{4}-\d+$/.test(id) ? (
-              <a key={id} href={`https://www.cve.org/CVERecord?id=${id}`} target="_blank" rel="noopener noreferrer">
-                {id}
-                {risk.changed?.includes(id) && !target.error ? ' (new)' : ''}
+          {[...advisories, ...(risk.references ?? [])].map((id) => {
+            const href = /^CVE-\d{4}-\d+$/.test(id)
+              ? `https://www.cve.org/CVERecord?id=${id}`
+              : /^AVG-\d+$/.test(id)
+                ? `https://security.archlinux.org/${id}`
+                : undefined;
+            const label = `${id}${risk.changed?.includes(id) && !target.error ? ' (new)' : ''}`;
+            return href ? (
+              <a key={id} href={href} target="_blank" rel="noopener noreferrer">
+                {label}
               </a>
             ) : (
-              <span key={id}>{id}</span>
-            ),
-          )}
+              <span key={id}>{label}</span>
+            );
+          })}
         </div>
       )}
     </details>
@@ -136,7 +141,15 @@ function AdvisoryList({ scan }: { scan: SecurityScan }) {
           search={{
             placeholder: 'Package, CVE, image or container',
             text: ({ target, risk }) =>
-              [source(target), risk.name, risk.severity, risk.installed, risk.fixed, ...risk.advisories].join(' '),
+              [
+                source(target),
+                risk.name,
+                risk.severity,
+                risk.installed,
+                risk.fixed,
+                ...risk.advisories,
+                ...(risk.references ?? []),
+              ].join(' '),
           }}
         >
           {(page) =>
@@ -232,9 +245,13 @@ function Report({ scan, name, running }: { scan: SecurityScan; name: string; run
         {tab === 'Updates' && (
           <>
             <p className="kw-muted">
-              {scan.updatesAt
-                ? `APT candidates checked ${date(scan.updatesAt)}. Security repository updates appear first.`
-                : 'No APT results available.'}
+              {scan.packageManager === 'pacman'
+                ? scan.updatesAt
+                  ? `Pacman updates checked ${date(scan.updatesAt)}. Fixes for Arch advisories appear first.`
+                  : 'No pacman results available.'
+                : scan.updatesAt
+                  ? `APT candidates checked ${date(scan.updatesAt)}. Security repository updates appear first.`
+                  : 'No APT results available.'}
             </p>
             {scan.updatesAt && !scan.updates.length && <p>No upgrades listed in the local package index.</p>}
             <PagedList
@@ -407,11 +424,12 @@ export function SecurityPage() {
             published fixes.
           </p>
           <p>
-            Install Trivy on each Linux host, add it under <code>collectors.security.hosts</code> in{' '}
-            <code>keepwatch.yaml</code> and enable the collector. Restart Keepwatch to run the first check.
+            Install Trivy on each Linux host. On Arch, install <code>arch-audit</code> and <code>pacman-contrib</code>{' '}
+            instead, and Trivy only to check apps or images. Add the host under <code>collectors.security.hosts</code>{' '}
+            in <code>keepwatch.yaml</code> and enable the collector. Restart Keepwatch to run the first check.
           </p>
           <p className="kw-muted">
-            Keepwatch reports known advisories, APT upgrades and pending reboots. Updates stay manual.
+            Keepwatch reports known advisories, APT or pacman upgrades and pending reboots. Updates stay manual.
           </p>
         </section>
       )}

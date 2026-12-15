@@ -20,7 +20,8 @@ lab:
   timezone: Pacific/Auckland
 
 collectors:
-  # Daily Trivy scans and read-only APT update checks. Install Trivy on each selected machine.
+  # Daily advisory scans and read-only update checks. Debian and Ubuntu hosts use Trivy and APT. Arch-based hosts
+  # use arch-audit and checkupdates (pacman -S arch-audit pacman-contrib) and need Trivy only for apps or images.
   # Omit ssh only for the machine running Keepwatch. See docs/security-scans.md.
   security:
     enabled: false

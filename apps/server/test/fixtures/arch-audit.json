@@ -1,0 +1,76 @@
+[
+  {
+    "name": "AVG-2842",
+    "packages": ["libtiff"],
+    "status": "Unknown",
+    "type": "unknown",
+    "severity": "Unknown",
+    "fixed": null,
+    "issues": [
+      "CVE-2022-48281",
+      "CVE-2022-3970",
+      "CVE-2022-3627",
+      "CVE-2022-3599",
+      "CVE-2022-3597",
+      "CVE-2022-3570",
+      "CVE-2022-34526",
+      "CVE-2022-2953",
+      "CVE-2022-2869",
+      "CVE-2022-2868",
+      "CVE-2022-2867",
+      "CVE-2022-2521",
+      "CVE-2022-2520",
+      "CVE-2022-2519",
+      "CVE-2022-2058",
+      "CVE-2022-2057",
+      "CVE-2022-2056",
+      "CVE-2022-1623",
+      "CVE-2022-1622"
+    ]
+  },
+  {
+    "name": "AVG-2901",
+    "packages": ["pam"],
+    "status": "Vulnerable",
+    "type": "arbitrary filesystem access",
+    "severity": "High",
+    "fixed": null,
+    "issues": ["CVE-2025-6020"]
+  },
+  {
+    "name": "AVG-2893",
+    "packages": ["systemd"],
+    "status": "Vulnerable",
+    "type": "information disclosure",
+    "severity": "Medium",
+    "fixed": null,
+    "issues": ["CVE-2025-4598"]
+  },
+  {
+    "name": "AVG-2765",
+    "packages": ["openssl"],
+    "status": "Vulnerable",
+    "type": "arbitrary command execution",
+    "severity": "Medium",
+    "fixed": null,
+    "issues": ["CVE-2022-2068"]
+  },
+  {
+    "name": "AVG-2721",
+    "packages": ["libtiff"],
+    "status": "Vulnerable",
+    "type": "denial of service",
+    "severity": "Medium",
+    "fixed": null,
+    "issues": ["CVE-2022-1355", "CVE-2022-1354"]
+  },
+  {
+    "name": "AVG-2882",
+    "packages": ["openssl"],
+    "status": "Vulnerable",
+    "type": "certificate verification bypass",
+    "severity": "Low",
+    "fixed": null,
+    "issues": ["CVE-2025-4575"]
+  }
+]
