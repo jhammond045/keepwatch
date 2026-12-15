@@ -44,6 +44,7 @@ import { proxmoxFirewallCollector } from '../collectors/proxmox-firewall';
 import { proxmoxLogsCollector } from '../collectors/proxmox-logs';
 import { Scheduler } from '../collectors/scheduler';
 import { synologyCollector } from '../collectors/synology';
+import { tplinkCollector } from '../collectors/tplink';
 import type { Collection, Collector } from '../collectors/types';
 import type { AppInput, AppPatch, Config } from '../config';
 import { buildNetworkView } from '../network';
@@ -238,7 +239,8 @@ export class Keepwatch {
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {
-      const { proxmox, beszel, nginx, checks, synology, asus, probe, agents, keepwatch_agent } = config.collectors;
+      const { proxmox, beszel, nginx, checks, synology, asus, tplink, probe, agents, keepwatch_agent } =
+        config.collectors;
       const security = config.collectors.security;
       if (security.enabled) {
         this.securityChecks = new SecurityChecks(security.hosts, dataDir, Boolean(option.memory));
@@ -257,6 +259,14 @@ export class Keepwatch {
       if (checks.enabled) enabled.push(checksCollector(checks, config.lab.timezone));
       if (synology.enabled) enabled.push(synologyCollector(synology, config.lab.timezone));
       if (asus.enabled) enabled.push(asusCollector(asus));
+      if (tplink.enabled) {
+        const key = 'tplink:rejected';
+        const rejections = {
+          get: () => this.history.collectorState(key),
+          set: (marker: string | undefined) => this.history.setCollectorState(key, marker),
+        };
+        enabled.push(tplinkCollector(tplink, { rejections }));
+      }
       if (probe.enabled) enabled.push(probeCollector(probe));
       if (agents.enabled) enabled.push(agentsCollector(agents));
       if (keepwatch_agent.enabled)
@@ -277,6 +287,7 @@ export class Keepwatch {
         ['checks', 'Uptime checks', checks],
         ['synology', 'Synology DSM', synology],
         ['asus', 'ASUS router', asus],
+        ['tplink', 'TP-Link router', tplink],
         ['probe', 'Outside probe', probe],
         ['agents', 'Agents', agents],
         ['agent', 'Keepwatch agents', keepwatch_agent],
@@ -630,7 +641,7 @@ export class Keepwatch {
     );
     const { guestIds, metricIds } = merged;
     // NAS and router hosts come from their own collectors; Proxmox/Beszel hosts win on id clashes.
-    const extraHosts = ['synology', 'asus'].flatMap((id) => this.collection.get(id)?.hosts ?? []);
+    const extraHosts = ['synology', 'asus', 'tplink'].flatMap((id) => this.collection.get(id)?.hosts ?? []);
     const known = [...merged.hosts, ...extraHosts.filter((h) => !merged.hosts.some((m) => m.id === h.id))];
     const canonicalHost = (hostId: string | undefined) => (hostId ? (guestIds.get(hostId) ?? hostId) : undefined);
     // keepwatch-agent adds SMART disks to known hosts; a host only the agent reports joins as a device.
@@ -740,6 +751,7 @@ export class Keepwatch {
       parts: parts.flatMap((part) => (part.network ? [part.network] : [])),
       probe: { running: false },
       backups,
+      now,
     });
     const backupEvery = Object.fromEntries(
       backups.items.flatMap((item) => {

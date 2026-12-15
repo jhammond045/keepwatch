@@ -17,6 +17,7 @@ import type {
 import { z } from 'zod';
 import { agentHost, listAgentTokens } from '../agent-tokens';
 import { agentHostId } from '../auth';
+import { readCapped } from './http';
 import type { Collection, Collector } from './types';
 
 export const maxReportBytes = 256 * 1024;
@@ -184,41 +185,6 @@ export class AgentInbox {
 
 const reply = (status: number, body?: object, headers?: Record<string, string>) =>
   body ? Response.json(body, { status, headers }) : new Response(null, { status, headers });
-
-/** The body as text, or why it was cut off: over `max` bytes, or not finished within `deadlineMs`. */
-async function readCapped(
-  request: Request,
-  max: number,
-  deadlineMs: number,
-): Promise<string | 'too-large' | 'timeout'> {
-  const length = Number(request.headers.get('content-length') ?? 0);
-  if (length > max) return 'too-large';
-  const reader = request.body?.getReader();
-  if (!reader) return '';
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<'timeout'>((resolve) => {
-    timer = setTimeout(() => resolve('timeout'), deadlineMs);
-  });
-  const stop = (why: 'too-large' | 'timeout') => {
-    reader.cancel().catch(() => {});
-    return why;
-  };
-  try {
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const next = await Promise.race([reader.read(), expired]);
-      if (next === 'timeout') return stop('timeout');
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > max) return stop('too-large');
-      chunks.push(next.value);
-    }
-    return Buffer.concat(chunks).toString('utf8');
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /**
  * `POST /api/agent/report`. In order: bearer token → host id; rate check and intake slots (before any body is read);

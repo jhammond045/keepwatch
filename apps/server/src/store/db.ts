@@ -52,6 +52,9 @@ const migrations = [
     ) WITHOUT ROWID;
     CREATE INDEX sessions_by_expiry ON sessions(expires);
   `,
+  `
+    CREATE TABLE collector_state (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+  `,
 ];
 
 export class History {
@@ -105,6 +108,17 @@ export class History {
 
   deleteSession(hash: string) {
     this.db.query('DELETE FROM sessions WHERE id_hash = ?').run(hash);
+  }
+
+  /** Small values a collector keeps across restarts (e.g. a rejected-credentials marker). */
+  collectorState(key: string): string | undefined {
+    return this.db.query<{ value: string }, [string]>('SELECT value FROM collector_state WHERE key = ?').get(key)
+      ?.value;
+  }
+
+  setCollectorState(key: string, value: string | undefined) {
+    if (value === undefined) this.db.query('DELETE FROM collector_state WHERE key = ?').run(key);
+    else this.db.query('INSERT OR REPLACE INTO collector_state VALUES (?, ?)').run(key, value);
   }
 
   record(raw: MetricSample[], hourly: MetricSample[], checks: CheckSample[]) {

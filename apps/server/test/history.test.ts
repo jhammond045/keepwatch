@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { History } from '../src/store/db';
 import { DAY, HOUR, MINUTE } from '../src/time';
 
@@ -52,5 +55,22 @@ test('combines check results into a 90-day strip with sample-based uptime', () =
     ).toEqual({ days: `${'-'.repeat(88)}dx`, uptime30d: (2 / 3) * 100 });
   } finally {
     history.close();
+  }
+});
+
+test('collector state survives reopening the database and can be cleared', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'keepwatch-state-'));
+  try {
+    const first = new History(dir);
+    expect(first.collectorState('tplink:rejected')).toBeUndefined();
+    first.setCollectorState('tplink:rejected', 'marker');
+    first.close();
+    const reopened = new History(dir);
+    expect(reopened.collectorState('tplink:rejected')).toBe('marker');
+    reopened.setCollectorState('tplink:rejected', undefined);
+    expect(reopened.collectorState('tplink:rejected')).toBeUndefined();
+    reopened.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

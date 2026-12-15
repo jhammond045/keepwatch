@@ -151,6 +151,41 @@ collectors:
 
 With `upnp: true` (the default), Keepwatch also reads UPnP port mappings from the router over the LAN, without a login.
 
+## TP-Link router (Deco)
+
+Keepwatch reads a TP-Link Deco mesh over the main Deco's local web API, the one its web page at `/webpages/` uses.
+Each run logs in, reads the Deco list, WAN address, CPU and the client list, and logs out. It only reads: it never
+changes a setting. The main Deco shows as the router on the network map, and other Decos show as devices linked to it.
+
+Sign-in is the Deco owner password. Deco uses one admin account (`admin`), so the username is optional.
+
+```json
+{ "password": "..." }
+```
+
+```yaml
+collectors:
+  tplink:
+    enabled: true
+    url: http://192.0.2.1
+    credentials_file: ~/.config/keepwatch/tplink.json
+    interval: 10m
+```
+
+- The Deco web API has no port-forwarding list and no WAN byte counters. With `upnp: true` (the default), Keepwatch
+  reads UPnP port mappings from the router over the LAN, without a login. Port forwards you set in the Deco app are
+  not shown.
+- A Deco allows one admin session. Signing in from Keepwatch may sign you out of the Deco web page.
+- If the router rejects the password, Keepwatch does not try it again until you change the credentials file, so it
+  can't lock the login. It remembers this across restarts, as a salted hash in its database.
+- If the router answers with data Keepwatch doesn't recognise (for example after a firmware update changes it),
+  the run fails and the last good data stays.
+- New-device and UPnP events stay on the network page for seven days, even while the router is not answering.
+- The Deco web API has weak protection of its own: the request key is 16 hex characters (64 random bits), as the Deco
+  web page and other clients use, and it is sent under a 512-bit RSA key, often over plain HTTP. Treat the LAN
+  between Keepwatch and the router as trusted.
+- `model: deco` is the only model for now. Archer routers use a different web API.
+
 ## Outside probe
 
 The outside probe is a small Cloudflare Worker you deploy to your own account. It checks which forwarded ports answer

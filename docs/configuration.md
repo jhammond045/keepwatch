@@ -120,6 +120,18 @@ Set exactly one of `conf_dir` or `ssh`.
 | `upnp` | bool | `true` | Also read UPnP mappings over the LAN (no login). |
 | `interval` | duration | `10m` | |
 
+### `collectors.tplink`
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | |
+| `url` | url | *required* | The main Deco, for example `http://192.0.2.1`. |
+| `credentials_file` | secret ref | *required* | JSON `{"password": "..."}` (`username` is optional, default `admin`). |
+| `model` | `deco` | `deco` | Which web API the router speaks. |
+| `insecure_tls` | bool | `false` | Skip TLS checks for this host only. |
+| `upnp` | bool | `true` | Also read UPnP mappings over the LAN (no login). |
+| `interval` | duration | `10m` | |
+
 ### `collectors.probe`
 
 | Key | Type | Default | What |
