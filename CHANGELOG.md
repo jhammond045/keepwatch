@@ -21,6 +21,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Agent-only listener: `collectors.keepwatch_agent.listen` serves just the report route on its own address.
 - `keepwatch-agent` sends CPU, memory, load, uptime and local file system usage, so a host without Proxmox or Beszel
   shows its usage and history. For a host another collector reports, it only fills what that collector lacks.
+- `keepwatch-agent` runs on macOS (Apple silicon and Intel): sockets from `lsof`, pf rules and the Application
+  Firewall, errors and faults from the unified log, disks from `diskutil` or `smartctl`, and usage. Releases attach
+  macOS binaries, and the agent README has a launchd daemon.
 - Live browser demo on GitHub Pages, on a made-up lab.
 
 ### Changed

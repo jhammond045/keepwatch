@@ -1,9 +1,11 @@
 # keepwatch-agent
 
-A small read-only agent for Linux hosts. It shows Keepwatch what Proxmox and Beszel can't see. Every interval
+A small read-only agent for Linux and macOS hosts. It shows Keepwatch what Proxmox and Beszel can't see. Every interval
 (60 s by default) it reads the host and pushes one report to `POST /api/agent/report` on the Keepwatch server.
 
 ## What it reads
+
+On Linux:
 
 | Source | Command | What is sent |
 | --- | --- | --- |
@@ -13,6 +15,17 @@ A small read-only agent for Linux hosts. It shows Keepwatch what Proxmox and Bes
 | Host firewall | `nft -j list ruleset`, else `iptables-save -t filter` | rule summaries for input, forward and output, without comments |
 | Journal | `journalctl --priority=warning --since … --output-fields=…` | the last 200 warnings and errors, 500 characters each |
 | Disks | `smartctl --scan --json`, `smartctl --json --all -n standby` | model, size, health, reallocated and pending sectors, temperature, hours |
+
+On macOS (Apple silicon and Intel), the same report from macOS tools:
+
+| Source | Command | What is sent |
+| --- | --- | --- |
+| Usage | CPU times from the kernel (`os.cpus()`), `sysctl hw.ncpu hw.memsize vm.loadavg kern.boottime`, `vm_stat`, `mount`, `df -P -k -- <mounts>` | as on Linux; memory in use counts app memory, wired and compressed, like Activity Monitor |
+| Containers | `docker ps` with the same template (Docker Desktop's CLI) | as on Linux |
+| Listening sockets | `lsof -nP +c 0 -iTCP -sTCP:LISTEN -iUDP -F cPn`, `lsof -nP -iTCP -sTCP:ESTABLISHED -F n` | as on Linux |
+| Host firewall | `pfctl -s info`, then `pfctl -s rules` if pf is on; `socketfilterfw --getglobalstate`, `--getstealthmode` | pf pass and block rules without labels, and the Application Firewall state as one inbound rule |
+| Log | `log show --start … --predicate 'messageType == error OR messageType == fault' --style ndjson` | the last 200 errors and faults from at most the last two minutes, 500 characters each |
+| Disks | `smartctl` as on Linux when installed, else `diskutil list -plist physical`, `diskutil info -plist` | model, size, SMART status |
 
 It never sends environment variables, command lines, container labels or mounts, firewall rule comments, disk serial
 numbers, or secret values. The docker template only asks for the listed fields. journald only returns the time,
@@ -35,6 +48,14 @@ Usage is the whole host's, not a container's: `/proc` is not cgroup-aware, so in
 the host's CPU and memory, and only sees the file systems mounted into it. Install the agent natively on the host
 (below) rather than in a container.
 
+On macOS, `df` gets `/` and external disks only. The system volumes share the startup disk, so `/` shows the whole
+APFS container (its size minus what is still free). From the unified log it keeps the time, type, subsystem (or the
+process file name, never its path) and message, masked like journal lines. macOS logs hundreds of errors a minute, so
+it reads at most the last two minutes. Three tools come from extra directories, on macOS only and each for itself:
+`socketfilterfw` from `/usr/libexec/ApplicationFirewall`, `smartctl` from `/opt/homebrew/sbin` or `/usr/local/sbin`, and
+`docker` from `/usr/local/bin`. The Homebrew directories belong to the Homebrew user, so only install smartctl there if
+you trust that user like root.
+
 Run `keepwatch-agent --print` to see exactly what it would send. It prints one report and sends nothing.
 
 ## Set up
@@ -56,6 +77,10 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
    bun build apps/agent/src/index.ts --compile --minify --outfile dist/keepwatch-agent
    sudo install -m 0755 dist/keepwatch-agent /usr/local/bin/keepwatch-agent
    ```
+
+   Releases attach binaries for Linux (x64, arm64) and macOS (`keepwatch-agent-darwin-arm64`, `-darwin-x64`). To
+   build for a Mac from another machine, add `--target=bun-darwin-arm64` (or `bun-darwin-x64`). A binary downloaded
+   with a browser is quarantined by macOS: clear that with `xattr -d com.apple.quarantine keepwatch-agent`.
 
 3. Configure it in `/etc/keepwatch/agent.yaml` (mode 0644) and the token in its own mode-0600 file:
 
@@ -109,6 +134,58 @@ sudo systemctl enable --now keepwatch-agent
 journalctl -u keepwatch-agent -f
 ```
 
+## launchd daemon (macOS)
+
+`pfctl` and other users' sockets need root, so the daemon runs as root. launchd has no read-only sandbox like the
+systemd unit: the agent itself only runs the commands listed above. To skip pf and see only one user's sockets, add
+a `UserName` key with that user. For containers as root, turn on "Allow the default Docker socket to be used" in
+Docker Desktop's advanced settings.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- /Library/LaunchDaemons/keepwatch-agent.plist -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>keepwatch-agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/keepwatch-agent</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>KEEPWATCH_AGENT_CONFIG</key>
+    <string>/etc/keepwatch/agent.yaml</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>StandardErrorPath</key>
+  <string>/var/log/keepwatch-agent.log</string>
+</dict>
+</plist>
+```
+
+```sh
+sudo install -m 0644 -o root -g wheel keepwatch-agent.plist /Library/LaunchDaemons/keepwatch-agent.plist
+sudo launchctl bootstrap system /Library/LaunchDaemons/keepwatch-agent.plist
+sudo launchctl print system/keepwatch-agent | head
+tail -f /var/log/keepwatch-agent.log
+```
+
+To stop it: `sudo launchctl bootout system/keepwatch-agent`.
+
 ## On the server
 
 The server checks the bearer token against `collectors.keepwatch_agent.tokens_file` (names and SHA-256 hashes only;
@@ -133,5 +210,5 @@ bun test apps/agent
 bunx tsc -p apps/agent/tsconfig.json
 ```
 
-Tests use invented command output, invented `/proc` files and a fake runner. They never read the real host's firewall,
-journal, disks or `/proc`.
+Tests use invented command output (Linux and macOS), invented `/proc` files and a fake runner. They never read the
+real host's firewall, journal, disks or `/proc`.
