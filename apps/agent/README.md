@@ -15,15 +15,17 @@ A small read-only agent for Linux hosts. It shows Keepwatch what Proxmox and Bes
 | Disks | `smartctl --scan --json`, `smartctl --json --all -n standby` | model, size, health, reallocated and pending sectors, temperature, hours |
 
 It never sends environment variables, command lines, container labels or mounts, firewall rule comments, disk serial
-numbers, or secret values. It reads only the five `/proc` files listed (1 MB each at most). `df` only gets local disk
-file systems (ext4, xfs, btrfs, zfs, vfat and the like), so tmpfs, overlay, squashfs, network and pseudo file systems
-are never read, and a hung network mount can't stall it. The first report samples CPU over one second. The docker template only asks for the listed fields. journald only returns the time,
+numbers, or secret values. The docker template only asks for the listed fields. journald only returns the time,
 message, priority and unit. Journal messages are masked with the server's rules (values after `password=`, `token:`,
 JSON keys like `"secret": …`, `Bearer …`), plus any `Authorization` value in full and `user:pass@` in URLs. Each tool
 is taken from `/usr/bin`, `/usr/sbin`, `/bin` or `/sbin` (never `PATH`) and runs with a 10 s deadline (then SIGTERM,
 SIGKILL 2 s later), a 4 MB output cap and an environment of only `PATH`, `LANG` and `LC_ALL`. A report stays under the
 server's 256 KB cap; the oldest journal lines are dropped first. A missing tool or a failed command is listed under
 `skipped` with a short reason. The other sources are still sent.
+
+Usage reads only the five `/proc` files listed (1 MB each at most). `df` only gets local disk file systems (ext4, xfs,
+btrfs, zfs, vfat and the like), so tmpfs, overlay, squashfs, network and pseudo file systems are never read, and a hung
+network mount can't stall it. The first report samples CPU over one second.
 
 Run `keepwatch-agent --print` to see exactly what it would send. It prints one report and sends nothing.
 
