@@ -169,6 +169,7 @@ More in [docs/security.md](docs/security.md).
 | Synology DSM | disks, volumes, shares, Hyper Backup tasks, logs |
 | ASUS router + UPnP | port forwards and UPnP mappings |
 | Cable modem (Hitron) | DOCSIS channel power, SNR, errors and provisioning |
+| TP-Link Deco + UPnP | mesh units, LAN clients, WAN address and UPnP mappings |
 | Outside probe | which ports answer from the internet (a Cloudflare Worker you deploy) |
 | keepwatch-agent | CPU, memory, disk and uptime, containers and ports, listening sockets, host firewall, logs, SMART |
 | Security | Trivy advisories, end-of-support warnings, server versions and APT updates |

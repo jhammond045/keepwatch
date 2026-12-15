@@ -95,6 +95,14 @@ const modemSettings = {
   /** For models that need a login; the hitron driver reads its status pages without one. */
   credentials_file: secretRef.optional(),
 };
+const tplinkSettings = {
+  interval: duration.prefault('10m'),
+  insecure_tls: z.boolean().default(false),
+  /** Which web API the router speaks. Only Deco mesh units for now. */
+  model: z.enum(['deco']).default('deco'),
+  /** Read UPnP mappings over the LAN (UPnP IGD, no login). */
+  upnp: z.boolean().default(true),
+};
 const probeSettings = { interval: duration.prefault('1h') };
 const agentsSettings = { interval: duration.prefault('2m') };
 const keepwatchAgentSettings = {
@@ -205,6 +213,17 @@ const configSchema = z
           .discriminatedUnion('enabled', [
             z.object({ ...modemSettings, enabled: z.literal(true), url: sourceUrl }),
             z.object({ ...modemSettings, enabled: z.literal(false), url: sourceUrl.optional() }),
+          ])
+          .prefault({ enabled: false }),
+        tplink: z
+          .discriminatedUnion('enabled', [
+            z.object({ ...tplinkSettings, enabled: z.literal(true), url: sourceUrl, credentials_file: secretRef }),
+            z.object({
+              ...tplinkSettings,
+              enabled: z.literal(false),
+              url: sourceUrl.optional(),
+              credentials_file: secretRef.optional(),
+            }),
           ])
           .prefault({ enabled: false }),
         probe: z

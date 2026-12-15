@@ -85,6 +85,14 @@ collectors:
   #   kind: hitron
   #   url: http://192.168.100.1
   #   interval: 5m
+  # TP-Link Deco mesh: Decos, clients, WAN address, UPnP mappings. Read-only. JSON {"password": "..."}.
+  # tplink:
+  #   enabled: true
+  #   url: http://192.0.2.1
+  #   credentials_file: ~/.config/keepwatch/tplink.json
+  #   model: deco
+  #   upnp: true
+  #   interval: 10m
 
   # Outside probe: your own Cloudflare Worker (apps/probe-worker). It only probes the caller's IP.
   # probe:

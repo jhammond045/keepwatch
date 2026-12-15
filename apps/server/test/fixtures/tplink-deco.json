@@ -1,0 +1,104 @@
+{
+  "_note": "Decrypted Deco local API results (the `result` of each form). Shapes follow the Deco web UI and open-source clients; every value is invented.",
+  "admin/device?form=device_list": {
+    "device_list": [
+      {
+        "mac": "02:00:5e:10:00:01",
+        "role": "master",
+        "nickname": "living_room",
+        "device_model": "X50",
+        "device_type": "HOMEWIFISYSTEM",
+        "device_ip": "10.77.0.1",
+        "hardware_ver": "1.0",
+        "software_ver": "1.2.3 Build 20261101 Rel. 12345",
+        "inet_status": "online",
+        "inet_error_msg": "well",
+        "group_status": "connected",
+        "signal_level": { "band2_4": "0", "band5": "0" }
+      },
+      {
+        "mac": "02-00-5E-10-00-02",
+        "role": "slave",
+        "nickname": "custom",
+        "custom_nickname": "Garage",
+        "device_model": "X50",
+        "device_ip": "10.77.0.2",
+        "hardware_ver": "1.0",
+        "software_ver": "1.2.3 Build 20261101 Rel. 12345",
+        "inet_status": "online",
+        "group_status": "connected",
+        "previous": "02:00:5e:10:00:01"
+      },
+      {
+        "mac": "02:00:5e:10:00:03",
+        "role": "slave",
+        "nickname": "office",
+        "device_model": "X20",
+        "device_ip": "10.77.0.3",
+        "software_ver": "1.1.0 Build 20250101 Rel. 54321",
+        "inet_status": "offline",
+        "group_status": "disconnected",
+        "previous": "02:00:5e:10:00:02"
+      }
+    ]
+  },
+  "admin/network?form=wan_ipv4": {
+    "wan": {
+      "dial_type": "dynamic_ip",
+      "ip_info": {
+        "ip": "203.0.113.45",
+        "mask": "255.255.255.0",
+        "gateway": "203.0.113.1",
+        "dns1": "198.51.100.53",
+        "dns2": "",
+        "mac": "02:00:5e:10:00:09"
+      }
+    },
+    "lan": { "ip_info": { "ip": "10.77.0.1", "mask": "255.255.255.0", "mac": "02:00:5e:10:00:01" } }
+  },
+  "admin/network?form=performance": { "cpu_usage": 0.12, "mem_usage": 0.47 },
+  "admin/client?form=client_list": {
+    "client_list": [
+      {
+        "mac": "02:00:00:00:00:01",
+        "name": "bWVkaWEtYm94",
+        "ip": "10.77.0.20",
+        "online": true,
+        "wire_type": "wired",
+        "connection_type": "wired",
+        "client_type": "pc",
+        "interface": "main",
+        "up_speed": 120,
+        "down_speed": 3400,
+        "access_host": "1",
+        "client_mesh": true,
+        "enable_priority": false,
+        "remain_time": 0,
+        "owner_id": "",
+        "space_id": "1"
+      },
+      {
+        "mac": "02:00:00:00:00:02",
+        "name": "TGFwdG9w",
+        "ip": "10.77.0.31",
+        "online": true,
+        "wire_type": "wireless",
+        "connection_type": "band5",
+        "client_type": "other",
+        "interface": "main",
+        "up_speed": 17,
+        "down_speed": 3
+      },
+      {
+        "mac": "02:00:00:00:00:05",
+        "name": "",
+        "ip": "10.77.0.44",
+        "online": false,
+        "wire_type": "wireless",
+        "connection_type": "band2_4",
+        "client_type": "iot_device",
+        "interface": "iot"
+      }
+    ]
+  }
+}
