@@ -12,6 +12,7 @@ import {
 } from '../api/client';
 import { useHealth, useKeepwatchEvents } from '../api/queries';
 import type { IconName } from '../lib/format';
+import { syncThemeColor } from '../pwa/register';
 
 export interface ToastMessage {
   id: number;
@@ -47,6 +48,7 @@ function useAppearance(key: 'dark' | 'reduced') {
   });
   useEffect(() => {
     document.documentElement.classList.toggle(key === 'dark' ? 'dark' : 'rm', active);
+    if (key === 'dark') syncThemeColor(active);
     try {
       localStorage.setItem(`keepwatch.${key}`, String(active));
     } catch {

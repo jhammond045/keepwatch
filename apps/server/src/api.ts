@@ -116,6 +116,14 @@ function requestOrigin(
   };
 }
 
+/**
+ * Hashed build assets never change, so browsers keep them for a year. Everything else (index.html, sw.js, the web app
+ * manifest, icons) is revalidated on each use so a new build and its service worker show up at once.
+ */
+export function staticCache(path: string) {
+  return path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+}
+
 async function json(request: Request): Promise<unknown> {
   if (request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return;
   try {
@@ -430,9 +438,13 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     }),
   );
   if (existsSync(join(dist, 'index.html'))) {
-    api.get('*', serveStatic({ root: dist }));
+    api.get(
+      '*',
+      serveStatic({ root: dist, onFound: (_path, c) => c.header('Cache-Control', staticCache(c.req.path)) }),
+    );
     api.get('*', async (c) => {
       if (c.req.header('accept')?.includes('text/html')) {
+        c.header('Cache-Control', 'no-cache');
         return c.html(await Bun.file(join(dist, 'index.html')).text());
       }
       return c.notFound();
