@@ -146,5 +146,5 @@ Without owner login this returns `{"ok":true,...}`. With owner login it returns 
 
 - [Set up daily security scans](security-scans.md) to check host packages, app dependencies and running Docker images.
 - [configuration.md](configuration.md): every config key.
-- [collectors.md](collectors.md): connect Proxmox, Beszel, nginx, Synology, ASUS and the outside probe.
+- [collectors.md](collectors.md): connect Proxmox, Beszel, nginx, Synology, ASUS, TP-Link Deco and the outside probe.
 - [mcp.md](mcp.md): connect an AI assistant.
