@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Approval, Finding } from '@keepwatch/shared';
 import { parseConfig } from '../src/config';
-import { type Fetch, request, SIGNATURE_HEADER } from '../src/notify/channels';
+import { type Fetch, type Message, PUSHOVER_URL, request, SIGNATURE_HEADER, send } from '../src/notify/channels';
 import { createNotifier, inQuietHours, type Notifier, type NotifyConfig, notifySchema } from '../src/notify/index';
 
 /** Invented channels and secrets only. Nothing here contacts a real service: every send goes to `fakeFetch`. */
@@ -13,6 +13,8 @@ const TOKEN = 'tk_fake_ntfy_token_123';
 const TOPIC = 'lab-alerts-secret-topic';
 const DISCORD = 'https://discord.example.test/api/webhooks/1/fake-webhook-token';
 const HMAC_KEY = 'fake-hmac-key';
+const PUSH_TOKEN = 'afakepushoverapptoken000000000';
+const PUSH_USER = 'ufakepushoveruserkey0000000000';
 
 let dir = '';
 const notifiers: Notifier[] = [];
@@ -29,7 +31,13 @@ function secrets() {
     writeFileSync(path, `${value}\n`, { mode: 0o600 });
     return path;
   };
-  return { token: file('ntfy', TOKEN), discord: file('discord', DISCORD), hmac: file('hmac', HMAC_KEY) };
+  return {
+    token: file('ntfy', TOKEN),
+    discord: file('discord', DISCORD),
+    hmac: file('hmac', HMAC_KEY),
+    pushToken: file('pushover-token', PUSH_TOKEN),
+    pushUser: file('pushover-user', PUSH_USER),
+  };
 }
 
 interface Call {
@@ -325,6 +333,77 @@ describe('channels', () => {
     expect(unsigned.headers).not.toHaveProperty(SIGNATURE_HEADER);
   });
 
+  test('pushover: form post with mapped priority, link and options from config', async () => {
+    const { pushToken, pushUser } = secrets();
+    const channel = notifySchema.parse({
+      channels: [{ kind: 'pushover', token_file: pushToken, user_file: pushUser, device: 'phone', sound: 'siren' }],
+    }).channels[0];
+    if (channel?.kind !== 'pushover') throw new Error('expected pushover');
+    const [url, init] = await request(channel, message);
+    expect(url).toBe(PUSHOVER_URL);
+    expect(init.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded' });
+    expect(Object.fromEntries(new URLSearchParams(String(init.body)))).toEqual({
+      token: PUSH_TOKEN,
+      user: PUSH_USER,
+      title: 'Disk 2 wearing out',
+      message: '12 bad sectors',
+      priority: '1',
+      timestamp: String(Date.parse(message.at) / 1000),
+      url: message.link,
+      url_title: 'Open Keepwatch',
+      device: 'phone',
+      sound: 'siren',
+    });
+    const priority = async (extra: Partial<Message>) =>
+      new URLSearchParams(String((await request(channel, { ...message, ...extra }))[1].body)).get('priority');
+    expect([
+      await priority({ severity: 'warn' }),
+      await priority({ severity: 'info' }),
+      await priority({ type: 'resolved' }),
+    ]).toEqual(['0', '-1', '-1']);
+    const [, plain] = await request(
+      { ...channel, device: undefined, sound: undefined },
+      { ...message, link: undefined },
+    );
+    const form = new URLSearchParams(String(plain.body));
+    for (const key of ['url', 'url_title', 'device', 'sound', 'retry', 'expire']) expect(form.has(key)).toBe(false);
+  });
+
+  test('pushover: emergency priority only when opted in, with retry and expire', async () => {
+    const { pushToken, pushUser } = secrets();
+    const parse = (extra: Record<string, unknown>) =>
+      notifySchema.safeParse({
+        channels: [{ kind: 'pushover', token_file: pushToken, user_file: pushUser, ...extra }],
+      });
+    expect(parse({ crit_priority: 3 }).success).toBe(false);
+    expect(parse({ retry: 10 }).success).toBe(false);
+    expect(parse({ user_file: 'env:PUSHOVER_USER' }).success).toBe(false);
+    expect(parse({ device: 'a phone' }).success).toBe(false);
+    const channel = parse({ crit_priority: 2, retry: 60, expire: 1800 }).data?.channels[0];
+    if (channel?.kind !== 'pushover') throw new Error('expected pushover');
+    const form = new URLSearchParams(String((await request(channel, message))[1].body));
+    expect([form.get('priority'), form.get('retry'), form.get('expire')]).toEqual(['2', '60', '1800']);
+    const warn = new URLSearchParams(String((await request(channel, { ...message, severity: 'warn' }))[1].body));
+    expect([warn.get('priority'), warn.has('retry')]).toEqual(['0', false]);
+  });
+
+  test('pushover: Settings shows kind and api.pushover.net; a rejected key is reduced to its status', async () => {
+    const { pushToken, pushUser } = secrets();
+    const channel = { kind: 'pushover', token_file: pushToken, user_file: pushUser } as const;
+    const { notifier, logs } = setup(
+      { channels: [channel] },
+      { fetch: async () => new Response(`{"user":"invalid","token":"${PUSH_TOKEN}"}`, { status: 400 }) },
+    );
+    const result = await notifier.test();
+    expect(result.channels).toEqual([{ kind: 'pushover', host: 'api.pushover.net', ok: false, error: 'HTTP 400' }]);
+    expect(notifier.view().channels).toEqual([{ kind: 'pushover', host: 'api.pushover.net' }]);
+    expect(logs).toEqual(['notify: pushover api.pushover.net failed (HTTP 400)']);
+    const parsed = notifySchema.parse({ channels: [channel] }).channels[0];
+    if (!parsed) throw new Error('expected a channel');
+    const ok = await send(parsed, message, async () => new Response('{"status":1}'));
+    expect(ok).toEqual({ kind: 'pushover', host: 'api.pushover.net', ok: true });
+  });
+
   test('secrets never reach logs, the view or a test result', async () => {
     const files = secrets();
     const channels = [
@@ -332,6 +411,7 @@ describe('channels', () => {
       { kind: 'discord', webhook_file: files.discord },
       { kind: 'webhook', url: 'https://hook.example.test/in', secret_file: files.hmac },
       { kind: 'discord', webhook_file: join(dir, 'missing') },
+      { kind: 'pushover', token_file: files.pushToken, user_file: files.pushUser },
     ];
     // Failures carry the URL in their own text; none of it may leak.
     let n = 0;
@@ -345,11 +425,12 @@ describe('channels', () => {
     await notifier.onSnapshot([finding('a', 'crit')], []);
     const result = await notifier.test();
     const output = JSON.stringify([logs, notifier.view(), result]);
-    for (const secret of [TOKEN, TOPIC, DISCORD, 'fake-webhook-token', HMAC_KEY, '/in', dir]) {
+    for (const secret of [TOKEN, TOPIC, DISCORD, 'fake-webhook-token', HMAC_KEY, PUSH_TOKEN, PUSH_USER, '/in', dir]) {
       expect(output).not.toContain(secret);
     }
     expect(result.ok).toBe(false);
     expect(result.channels.map(({ error }) => error).sort()).toEqual([
+      'HTTP 403',
       'HTTP 403',
       'Network error',
       'Secret file unreadable',
@@ -360,6 +441,7 @@ describe('channels', () => {
       { kind: 'discord', host: undefined },
       { kind: 'webhook', host: 'hook.example.test' },
       { kind: 'discord', host: undefined },
+      { kind: 'pushover', host: 'api.pushover.net' },
     ]);
     expect(logs[0]).toMatch(/^notify: ntfy ntfy\.example\.test failed \(/);
   });

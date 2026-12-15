@@ -1,5 +1,5 @@
 /**
- * One message, three channel formats. Every send has a 10 s timeout, and errors are reduced to a short code
+ * One message, four channel formats. Every send has a 10 s timeout, and errors are reduced to a short code
  * ("HTTP 403", "Timed out") so no URL, topic, token or webhook ever reaches a log or the API.
  */
 import { createHmac } from 'node:crypto';
@@ -29,12 +29,16 @@ const TIMEOUT_MS = 10_000;
 const PRIORITY: Record<Severity, number> = { crit: 5, warn: 4, info: 3 };
 const COLOR: Record<Severity, number> = { crit: 0xd64545, warn: 0xe0a030, info: 0x4a90d9 };
 const TAG: Record<Severity, string> = { crit: 'rotating_light', warn: 'warning', info: 'information_source' };
+export const PUSHOVER_URL = 'https://api.pushover.net/1/messages.json';
+/** Pushover priorities: 1 high, 0 normal, -1 quiet. Emergency (2) only with `crit_priority: 2`. */
+const PUSHOVER_PRIORITY: Record<Severity, number> = { crit: 1, warn: 0, info: -1 };
 
 class ChannelError extends Error {}
 
 /** What the UI may show about a channel: kind and host, never a path, topic or secret. */
 export function channelHost(channel: NotifyChannel): string | undefined {
-  return channel.kind === 'discord' ? undefined : new URL(channel.url).host;
+  if (channel.kind === 'discord') return undefined;
+  return new URL(channel.kind === 'pushover' ? PUSHOVER_URL : channel.url).host;
 }
 
 async function secret(file: string) {
@@ -81,6 +85,41 @@ export async function request(channel: NotifyChannel, message: Message): Promise
       ...(message.link ? { url: message.link } : {}),
     };
     return [url.href, json({ embeds: [embed], allowed_mentions: { parse: [] } })];
+  }
+  if (channel.kind === 'pushover') {
+    const [token, user] = [await secret(channel.token_file), await secret(channel.user_file)];
+    const priority =
+      message.type === 'resolved'
+        ? -1
+        : message.severity === 'crit'
+          ? channel.crit_priority
+          : PUSHOVER_PRIORITY[message.severity];
+    const form = new URLSearchParams({
+      token,
+      user,
+      title: message.title.slice(0, 250),
+      message: text.slice(0, 1024),
+      priority: String(priority),
+      timestamp: String(Math.floor(Date.parse(message.at) / 1000)),
+    });
+    if (priority === 2) {
+      form.set('retry', String(channel.retry));
+      form.set('expire', String(channel.expire));
+    }
+    if (message.link && message.link.length <= 512) {
+      form.set('url', message.link);
+      form.set('url_title', 'Open Keepwatch');
+    }
+    if (channel.device) form.set('device', channel.device);
+    if (channel.sound) form.set('sound', channel.sound);
+    return [
+      PUSHOVER_URL,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      },
+    ];
   }
   const body = JSON.stringify({
     type: message.type,

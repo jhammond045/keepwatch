@@ -123,7 +123,8 @@ collectors:
 #   enabled: false
 #   plan_ttl: 30m
 
-# Notifications (off by default). Secrets live in files: a Discord webhook URL, an ntfy token, a webhook key.
+# Notifications (off by default). Secrets live in files: a Discord webhook URL, an ntfy token, a webhook key,
+# a Pushover application token and user key.
 # notify:
 #   enabled: true
 #   min_severity: warn
@@ -132,6 +133,7 @@ collectors:
 #   quiet_hours: "22:00-07:00"
 #   channels:
 #     - { kind: ntfy, url: https://ntfy.example.test, topic: lab-alerts, token_file: ~/.config/keepwatch/ntfy-token }
+#     - { kind: pushover, token_file: ~/.config/keepwatch/pushover-token, user_file: ~/.config/keepwatch/pushover-user }
 #     - { kind: discord, webhook_file: ~/.config/keepwatch/discord-webhook }
 #     - { kind: webhook, url: https://hooks.example.test/keepwatch, secret_file: ~/.config/keepwatch/webhook-key }
 

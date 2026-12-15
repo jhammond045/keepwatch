@@ -9,7 +9,12 @@ import { Count, Entry, Facts, Panel, Stamp } from './Management';
 import { displaySummary, quietWindow, severityLabel, targetLabel } from './metadata';
 
 const KEY = ['notify'] as const;
-const LABEL: Record<NotifyChannelKind, string> = { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' };
+const LABEL: Record<NotifyChannelKind, string> = {
+  ntfy: 'ntfy',
+  discord: 'Discord',
+  webhook: 'Webhook',
+  pushover: 'Pushover',
+};
 const demoView: NotifyView = {
   enabled: true,
   minSeverity: 'warn',
