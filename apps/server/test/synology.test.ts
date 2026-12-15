@@ -234,6 +234,11 @@ test('maps redundant layouts, failing disks and DSM local times', () => {
     ['SHR', true, 'crit'],
     ['Basic', false, 'ok'],
   ]);
+  // A 1 GB volume with half free trips a 1 GB floor.
+  const gb = { ...storage, volumes: [{ ...storage.volumes[1], size: { used: 2 ** 29, total: 2 ** 30 } }] };
+  expect(mapVolumes(gb, { warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 1 }).map(({ status }) => status)).toEqual([
+    'warn',
+  ]);
   expect(mapDisk({ id: 'sata3', status: 'normal', smart_status: 'failing', unc: 212 })?.status).toBe('crit');
   expect(mapDisk({ status: 'normal' })).toBeUndefined();
   expect(dsmTime('2026/10/15 02:14', 'Pacific/Auckland')).toBe(Date.parse('2026-10-14T13:14:00Z') / 1000);

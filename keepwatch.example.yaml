@@ -119,6 +119,15 @@ collectors:
 #     - { kind: discord, webhook_file: ~/.config/keepwatch/discord-webhook }
 #     - { kind: webhook, url: https://hooks.example.test/keepwatch, secret_file: ~/.config/keepwatch/webhook-key }
 
+# When a disk, storage pool or volume counts as full: under the free percentage or, if set, under the free GB floor,
+# whichever comes first. These are the defaults; the GB floors are off unless set.
+# rules:
+#   disk:
+#     warn_free_pct: 10
+#     crit_free_pct: 5
+#     warn_free_gb: 20
+#     crit_free_gb: 5
+
 # Apps you want in the launcher that discovery can't find.
 apps:
   - name: Router

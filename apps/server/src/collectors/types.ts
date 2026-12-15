@@ -15,6 +15,7 @@ import type {
   TrafficView,
 } from '@keepwatch/shared';
 import type { ProxyVhost } from '../network';
+import type { DiskThresholds } from '../rules';
 import type { CheckSample, MetricSample } from '../store/db';
 
 export interface Discovery extends AppSuggestion {
@@ -64,6 +65,8 @@ export interface CollectorContext {
   signal: AbortSignal;
   hosts(): HostDetail[];
   apps(): App[];
+  /** When a disk counts as full (`rules.disk`); the defaults apply when absent. */
+  disk?: DiskThresholds;
   /** The network as currently known (forwards, vhosts…), e.g. for the outside probe. */
   network?(): NetworkView;
 }

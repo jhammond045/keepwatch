@@ -161,6 +161,23 @@ Uptime checks. Every app URL is checked without extra config.
 | `interval` | duration | `60s` | |
 | `extra` | list | `[]` | Extra targets: `{name, kind, target, hostId?}`. `kind` is `http`, `tcp` or `ping`. |
 
+## `rules`
+
+### `rules.disk`
+
+When a host disk, Proxmox storage pool or NAS volume counts as full. A status trips on whichever floor it crosses
+first: the free percentage or, if set, free GB. Host status, pool and volume colours and Needs you findings all use
+these. When a GB floor trips, the finding says how much is free ("12 GB free").
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `warn_free_pct` | number | `10` | Warn when free space is under this percentage. |
+| `crit_free_pct` | number | `5` | Critical when free space is under this percentage. At most `warn_free_pct`. |
+| `warn_free_gb` | number | off | Also warn when free space is under this many GB (1 GB = 1024³ bytes, as the UI shows it). |
+| `crit_free_gb` | number | off | Also critical when free space is under this many GB. At most `warn_free_gb`. |
+
+Sources that report only a percentage (some Beszel systems) use the percentage floors.
+
 ## `actions`
 
 | Key | Type | Default | What |

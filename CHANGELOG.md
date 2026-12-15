@@ -20,6 +20,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   its runs then start on time. Listed on Actions and each host's Actions tab, with pause, resume and delete.
 - Agent-only listener: `collectors.keepwatch_agent.listen` serves just the report route on its own address.
 - Live browser demo on GitHub Pages, on a made-up lab.
+- Configurable disk thresholds: `rules.disk` sets the free-space percentage for warn and critical, and optional free
+  GB floors. Whichever trips first wins; the defaults (10% and 5% free) match the old behaviour.
 
 ### Changed
 

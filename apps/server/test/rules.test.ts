@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { linearDrift, ruleFindings } from '../src/rules';
+import { diskCheck, diskReason, diskStatus, linearDrift, ruleFindings } from '../src/rules';
 import { DAY } from '../src/time';
 
 test('rules carry evidence for outages, disk thresholds, pending changes, and backups', () => {
@@ -79,4 +79,68 @@ test('drift fits actual sample positions and projects a disk threshold across ga
   const falling = linearDrift('vm', 'diskPct', 'Disk used', '%', { stepSeconds: DAY, values: [81, 80, 79] }, 95);
   expect(falling?.direction).toBe('better');
   expect(falling?.etaDays).toBeUndefined();
+});
+
+const GB = 1024 ** 3;
+
+test('disk thresholds default to warn under 10% free and crit under 5% free', () => {
+  expect(diskStatus({ used: 89, total: 100 })).toBe('ok');
+  expect(diskStatus({ used: 90, total: 100 })).toBe('ok');
+  expect(diskStatus({ used: 91, total: 100 })).toBe('warn');
+  expect(diskStatus({ used: 95, total: 100 })).toBe('warn');
+  expect(diskStatus({ used: 96, total: 100 })).toBe('crit');
+  expect(diskStatus(97)).toBe('crit');
+  expect(diskStatus(undefined)).toBe('unknown');
+  // No GB floor by default: a big disk with little space left stays ok while above 10%.
+  expect(diskStatus({ used: 80 * 1024 * GB, total: 100 * 1024 * GB })).toBe('ok');
+});
+
+test('disk thresholds trip on a percentage or a GB floor, whichever comes first', () => {
+  const thresholds = { warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 20, crit_free_gb: 5 };
+  // 12 GB free of 64 GB (19% free): only the GB floor trips.
+  const floor = diskCheck({ used: 52 * GB, total: 64 * GB }, thresholds);
+  expect(floor).toMatchObject({ status: 'warn', byFreeSpace: true, freeBytes: 12 * GB });
+  expect(diskReason(floor)).toBe('Disk 12 GB free');
+  // 4 GB free of 64 GB: the percentage says warn, the crit GB floor wins.
+  expect(diskCheck({ used: 60 * GB, total: 64 * GB }, thresholds)).toMatchObject({ status: 'crit', byFreeSpace: true });
+  // 8 GB free of 64 GB is 12.5% free but under the 20 GB floor.
+  expect(diskStatus({ used: 56 * GB, total: 64 * GB }, thresholds)).toBe('warn');
+  // 3 GB free of 32 GB: the percentage (crit) is worse than the GB floor (warn) and is reported.
+  const small = diskCheck({ used: 30.5 * GB, total: 32 * GB }, thresholds);
+  expect(small).toMatchObject({ status: 'crit', byFreeSpace: false });
+  expect(diskReason(small)).toBe('Disk 95%');
+  // A bare percentage cannot check a GB floor.
+  expect(diskStatus(85, thresholds)).toBe('ok');
+  expect(diskStatus({ used: 50 * GB, total: 1024 * GB }, thresholds)).toBe('ok');
+  expect(diskStatus({ used: 85, total: 100 }, { warn_free_pct: 20, crit_free_pct: 10 })).toBe('warn');
+});
+
+test('disk findings mention free space when a GB floor trips', () => {
+  const findings = ruleFindings(
+    [
+      {
+        id: 'nas',
+        name: 'Invented NAS',
+        kind: 'nas',
+        status: 'ok',
+        disk: { used: 40 * GB, total: 64 * GB },
+        volumes: [
+          {
+            id: 'v1',
+            name: 'volume1',
+            layout: 'SHR',
+            redundancy: true,
+            usage: { used: 88 * GB, total: 100 * GB },
+            status: 'warn',
+          },
+        ],
+      },
+    ],
+    [],
+    [],
+    { warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 20 },
+  );
+  expect(findings.map(({ title, severity, basedOn }) => [title, severity, basedOn])).toEqual([
+    ['Invented NAS / volume1 12 GB free', 'warn', ['Invented NAS', 'volume1 12 GB free (88.0% used)']],
+  ]);
 });

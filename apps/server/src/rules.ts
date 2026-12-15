@@ -10,14 +10,71 @@ export function percent(value: number) {
   return Math.max(0, Math.min(100, value));
 }
 
-export function diskStatus(pct: number | undefined): Status {
-  if (pct === undefined) return 'unknown';
-  if (pct > 95) return 'crit';
-  if (pct > 90) return 'warn';
-  return 'ok';
+/** When a disk, pool or volume counts as full. A status trips on whichever floor it crosses first. */
+export interface DiskThresholds {
+  warn_free_pct: number;
+  crit_free_pct: number;
+  /** Optional free-space floors in GB (1024³ bytes, as the UI shows them). */
+  warn_free_gb?: number;
+  crit_free_gb?: number;
 }
 
-export function ruleFindings(hosts: HostDetail[], monitors: Monitor[], backups: BackupItem[]) {
+export const defaultDiskThresholds: DiskThresholds = { warn_free_pct: 10, crit_free_pct: 5 };
+
+const GB = 1024 ** 3;
+
+export interface DiskCheck {
+  status: Status;
+  pct?: number;
+  freeBytes?: number;
+  /** The GB floor, not the percentage, set the status. */
+  byFreeSpace: boolean;
+}
+
+/** Usage gives both checks; a bare percentage (some sources report only that) gives the percentage check. */
+export function diskCheck(
+  input: Usage | number | undefined,
+  thresholds: DiskThresholds = defaultDiskThresholds,
+): DiskCheck {
+  const pct = typeof input === 'number' ? percent(input) : usagePct(input);
+  if (pct === undefined) return { status: 'unknown', byFreeSpace: false };
+  const free = 100 - pct;
+  const byPct = free < thresholds.crit_free_pct ? 'crit' : free < thresholds.warn_free_pct ? 'warn' : 'ok';
+  if (typeof input === 'number' || !input) return { status: byPct, pct, byFreeSpace: false };
+  const freeBytes = Math.max(0, input.total - input.used);
+  const below = (gb: number | undefined) => gb !== undefined && freeBytes < gb * GB;
+  const byGb = below(thresholds.crit_free_gb) ? 'crit' : below(thresholds.warn_free_gb) ? 'warn' : 'ok';
+  const rank = { ok: 0, warn: 1, crit: 2 } as const;
+  return rank[byGb] > rank[byPct]
+    ? { status: byGb, pct, freeBytes, byFreeSpace: true }
+    : { status: byPct, pct, freeBytes, byFreeSpace: false };
+}
+
+export function diskStatus(input: Usage | number | undefined, thresholds?: DiskThresholds): Status {
+  return diskCheck(input, thresholds).status;
+}
+
+/** "12 GB free" or "1.5 TB free". */
+export function freeText(bytes: number) {
+  const gb = bytes / GB;
+  if (gb >= 1024) return `${(gb / 1024).toFixed(1)} TB free`;
+  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB free`;
+}
+
+/** Short reason for a host card: "Disk 96%" or "Disk 12 GB free"; undefined while the disk is fine. */
+export function diskReason(check: DiskCheck) {
+  if (check.pct === undefined || (check.status !== 'warn' && check.status !== 'crit')) return undefined;
+  return check.byFreeSpace && check.freeBytes !== undefined
+    ? `Disk ${freeText(check.freeBytes)}`
+    : `Disk ${Math.round(check.pct)}%`;
+}
+
+export function ruleFindings(
+  hosts: HostDetail[],
+  monitors: Monitor[],
+  backups: BackupItem[],
+  disk: DiskThresholds = defaultDiskThresholds,
+) {
   const findings: Finding[] = [];
   for (const host of hosts) {
     const link = { page: 'host' as const, id: host.id };
@@ -32,11 +89,13 @@ export function ruleFindings(hosts: HostDetail[], monitors: Monitor[], backups: 
       ...(host.volumes ?? []),
     ];
     for (const { id, name, usage } of filesystems) {
-      const pct = usagePct(usage);
-      const status = diskStatus(pct);
+      const { status, pct, freeBytes, byFreeSpace } = diskCheck(usage, disk);
       if (pct !== undefined && (status === 'warn' || status === 'crit')) {
         const label = id === 'disk' ? `${host.name} disk` : `${host.name} / ${name}`;
-        add(`disk:${id}`, status, `${label} ${Math.round(pct)}% full`, [host.name, `${name} ${pct.toFixed(1)}% used`]);
+        const free = byFreeSpace && freeBytes !== undefined ? freeText(freeBytes) : undefined;
+        const title = free ? `${label} ${free}` : `${label} ${Math.round(pct)}% full`;
+        const used = `${pct.toFixed(1)}% used`;
+        add(`disk:${id}`, status, title, [host.name, free ? `${name} ${free} (${used})` : `${name} ${used}`]);
       }
     }
     if (host.pending?.length)
