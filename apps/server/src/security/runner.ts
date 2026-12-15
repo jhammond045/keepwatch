@@ -7,6 +7,8 @@ export type Run = (argv: string[]) => Promise<{ code: number; stdout: string }>;
 
 const execute = promisify(execFile);
 const path = '/usr/local/bin:/usr/bin:/bin';
+/** Both fetch fresh data: the Arch security tracker, and a private copy of the sync databases. */
+const slow: Record<string, number> = { 'arch-audit': 120, checkupdates: 300 };
 const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
 
 /** No shell locally. SSH accepts a single shell string, so quote every argument including the fixed Go template. */
@@ -37,7 +39,7 @@ export function runner(host: ScanHost, signal: AbortSignal): Run {
   const home = homedir();
   return async (argv) => {
     signal.throwIfAborted();
-    const seconds = argv[0] === 'nc' ? 3600 : argv[0]?.endsWith('trivy') ? 900 : 30;
+    const seconds = argv[0] === 'nc' ? 3600 : argv[0]?.endsWith('trivy') ? 900 : (slow[argv[0] ?? ''] ?? 30);
     const [file, ...args] = command(host.ssh, argv, seconds);
     if (!file) throw new Error('Missing command');
     try {

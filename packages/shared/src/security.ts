@@ -41,6 +41,8 @@ export interface SecurityScan {
   bootKernel?: string;
   docker?: string;
   reboot?: boolean;
+  /** Source of host package updates. Older reports omit it and used APT. */
+  packageManager?: 'apt' | 'pacman';
   databaseAt?: string;
   updatesAt?: string;
   updates: PackageUpdate[];

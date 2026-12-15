@@ -478,6 +478,7 @@ export function security(set: DemoSet = 'typical'): SecurityView {
           kernel: '6.8.0-52-generic',
           docker: '28.3.3',
           reboot: incident && hostId === 'edge',
+          packageManager: 'apt',
           warnings: [],
           updates: [
             ...(devbox ? [securityUpdate] : []),
