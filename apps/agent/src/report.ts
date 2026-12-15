@@ -27,7 +27,7 @@ export interface Listening {
 }
 
 export interface FirewallSummary {
-  backend: 'nft' | 'iptables';
+  backend: 'nft' | 'iptables' | 'pf' | 'alf';
   rules: {
     chain: string;
     direction: 'in' | 'out';

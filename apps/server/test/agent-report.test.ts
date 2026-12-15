@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collect } from '../../agent/src/collect';
-import { fakeMetrics, fakeRun, fullOutputs } from '../../agent/test/fakes';
+import { darwinOutputs, fakeMetrics, fakeRun, fullOutputs } from '../../agent/test/fakes';
 import { addAgentToken, agentHost, listAgentTokens, revokeAgentToken } from '../src/agent-tokens';
 import {
   AgentInbox,
@@ -59,6 +59,29 @@ test('the agent report validates against the server contract and unknown fields 
   const parsed = agentReport.parse({ ...report, env: { SECRET: 'x' }, containers: report.containers });
   expect('env' in parsed).toBe(false);
   expect(parsed.journal).toHaveLength(3);
+});
+
+test('a macOS report validates too: pf and Application Firewall rules map like nft rules', async () => {
+  const report = agentReport.parse(await collect(fakeRun(darwinOutputs), { ...options, platform: 'darwin' }));
+  expect(report.firewall?.backend).toBe('pf');
+  const part = mapAgentReports([{ report, receivedAt: now }], [{ id: 'web-01', ip: '192.0.2.20' }], now);
+  const rules = part.network?.firewall ?? [];
+  expect(rules[2]).toMatchObject({
+    id: 'agent:web-01:pf:2',
+    direction: 'in',
+    from: '192.0.2.0/24',
+    to: 'web-01',
+    port: '22/tcp',
+  });
+  expect(rules.at(-1)).toMatchObject({
+    direction: 'in',
+    action: 'deny',
+    note: 'alf · application firewall, allowed apps only · stealth',
+  });
+  expect(part.hosts?.[0]?.disks?.map((d) => [d.id, d.status])).toEqual([
+    ['disk0', 'ok'],
+    ['disk4', 'crit'],
+  ]);
 });
 
 test('POST /api/agent/report: 401 without or with an unknown token, 403 for another host, 413 over 256 KB', async () => {

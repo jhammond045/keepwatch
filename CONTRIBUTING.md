@@ -24,7 +24,7 @@ UI. To develop against your own lab, copy `keepwatch.example.yaml` to `keepwatch
 | --- | --- |
 | `apps/server` | Bun + Hono API, collectors, SQLite history, rules, action engine, MCP |
 | `apps/web` | React + Vite + Tailwind UI |
-| `apps/agent` | `keepwatch-agent`, the optional read-only agent for Linux hosts |
+| `apps/agent` | `keepwatch-agent`, the optional read-only agent for Linux and macOS hosts |
 | `apps/probe-worker` | Outside probe, a Cloudflare Worker |
 | `packages/shared` | API types shared by server and web |
 | `packages/fixtures` | The synthetic demo lab |
