@@ -186,6 +186,7 @@ Channels:
 | `kind` | Keys | What |
 | --- | --- | --- |
 | `ntfy` | `url`, `topic`, `token_file`? | ntfy server URL and topic. Optional access token file. |
+| `pushover` | `token_file`, `user_file`, `device`?, `sound`?, `crit_priority`?, `retry`?, `expire`? | Files holding the application token and user key. `crit_priority: 2` makes `crit` an emergency alert, repeated every `retry` seconds (default 300) for `expire` seconds (default 3600). Default `1`. |
 | `discord` | `webhook_file` | File holding the full Discord webhook URL (it contains the token). |
 | `webhook` | `url`, `secret_file`? | Any HTTP or HTTPS endpoint. With a secret, each body is signed with HMAC-SHA256. |
 

@@ -374,7 +374,7 @@ export interface ApiRoutes {
 
 /* ----------------------------------------------------------- notifications */
 
-export type NotifyChannelKind = 'ntfy' | 'discord' | 'webhook';
+export type NotifyChannelKind = 'ntfy' | 'discord' | 'webhook' | 'pushover';
 
 export interface NotifyChannelResult {
   kind: NotifyChannelKind;

@@ -26,6 +26,25 @@ const channel = z.discriminatedUnion('kind', [
   /** The Discord webhook URL holds its token, so the whole URL lives in the file. */
   z.object({ kind: z.literal('discord'), webhook_file: secretFile }),
   z.object({ kind: z.literal('webhook'), url: httpUrl, secret_file: secretFile.optional() }),
+  /** Pushover: the application token and the user (or group) key each live in a file. */
+  z.object({
+    kind: z.literal('pushover'),
+    token_file: secretFile,
+    user_file: secretFile,
+    /** Device name(s), comma separated. All of the user's devices when unset. */
+    device: z
+      .string()
+      .regex(/^[\w-]{1,25}(,[\w-]{1,25})*$/)
+      .optional(),
+    sound: z
+      .string()
+      .regex(/^[\w-]{1,64}$/)
+      .optional(),
+    /** 2 is Pushover's emergency priority: it repeats every `retry` seconds until acknowledged or `expire` passes. */
+    crit_priority: z.union([z.literal(1), z.literal(2)]).default(1),
+    retry: z.number().int().min(30).max(10_800).default(300),
+    expire: z.number().int().min(30).max(10_800).default(3600),
+  }),
 ]);
 
 /** `notify` in keepwatch.yaml. Lead wiring: `notify: notifySchema.prefault({})` in config.ts. */

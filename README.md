@@ -232,7 +232,7 @@ header. Codex, stdio, tokens and the full tool list are in [docs/mcp.md](docs/mc
 
 0.1.0 is out. Next, for 0.2.0:
 
-- Notifications: ntfy, Discord and webhooks.
+- Notifications: ntfy, Pushover, Discord and webhooks.
 - Power schedules: turn guests off at night and on in the morning.
 - Firewall planner.
 - More collectors.

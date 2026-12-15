@@ -1,7 +1,7 @@
 # Notifications
 
 Keepwatch can tell you when something needs you, so you don't have to keep the page open. It sends to
-[ntfy](https://ntfy.sh), a Discord channel or any webhook. Notifications are off by default.
+[ntfy](https://ntfy.sh), [Pushover](https://pushover.net), a Discord channel or any webhook. Notifications are off by default.
 
 ## What gets sent
 
@@ -35,6 +35,7 @@ notify:
   quiet_hours: "22:00-07:00"
   channels:
     - { kind: ntfy, url: https://ntfy.example.test, topic: lab-alerts, token_file: ~/.config/keepwatch/ntfy-token }
+    - { kind: pushover, token_file: ~/.config/keepwatch/pushover-token, user_file: ~/.config/keepwatch/pushover-user }
     - { kind: discord, webhook_file: ~/.config/keepwatch/discord-webhook }
     - { kind: webhook, url: https://hooks.example.test/keepwatch, secret_file: ~/.config/keepwatch/webhook-key }
 ```
@@ -57,6 +58,28 @@ Keepwatch publishes JSON to the server URL with the topic, title and evidence li
 
 Resolved messages use priority 3 and `white_check_mark`. Every message also has the `keepwatch` tag. With a link,
 tapping the notification opens the page. `token_file` is sent as `Authorization: Bearer <token>`.
+
+### Pushover
+
+Create an application at [pushover.net/apps](https://pushover.net/apps/build) and put its API token in `token_file`.
+Put your user key (or a group key) in `user_file`. Keepwatch posts a form to
+`https://api.pushover.net/1/messages.json` with the title, evidence lines and, with `server.public_url`, the page link
+as `url` ("Open Keepwatch").
+
+| Severity | Priority |
+| --- | --- |
+| `crit` | 1 (high, bypasses the user's quiet hours) |
+| `warn` | 0 (normal) |
+| `info` | -1 (quiet, no sound) |
+
+Resolved messages use -1. Optional keys:
+
+- `device`: only these devices, comma separated (`phone,tablet`). All devices when unset.
+- `sound`: a Pushover sound name, such as `siren`.
+- `crit_priority: 2`: send `crit` as an emergency alert that repeats every `retry` seconds (default 300, at least 30)
+  until you acknowledge it in the app or `expire` seconds pass (default 3600, at most 10800). Off unless you set it.
+
+Settings shows the channel as Pushover on `api.pushover.net`. The token and user key are never shown or logged.
 
 ### Discord
 
