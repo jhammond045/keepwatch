@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collect } from '../../agent/src/collect';
-import { fakeRun, fullOutputs } from '../../agent/test/fakes';
+import { fakeMetrics, fakeRun, fullOutputs } from '../../agent/test/fakes';
 import { addAgentToken } from '../src/agent-tokens';
 import { createAgentApi, createApi } from '../src/api';
 import { newCredential, writePrivate } from '../src/auth';
@@ -16,14 +16,17 @@ const passwordFile = join(dir, 'password.hash');
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const start = Date.parse('2026-10-15T11:00:00Z');
-const sample = (hostId: string) =>
-  collect(fakeRun(fullOutputs), {
+const sample = (hostId: string) => {
+  const run = fakeRun(fullOutputs);
+  return collect(run, {
     hostId,
     hostname: `${hostId}.example.test`,
     intervalSeconds: 30,
     since: new Date(start - 3600_000),
     now: new Date(start),
+    metrics: fakeMetrics(run),
   });
+};
 
 const report = (body: string, token?: string) => ({
   method: 'POST',
@@ -65,8 +68,9 @@ test('bearer per host, size cap and rate limit, without a session; a valid repor
     `),
     { memory: true },
   );
-  // Real time, so the collector (which reads the wall clock) sees a fresh report.
-  let clock = Date.now();
+  // Real time, so the collector (which reads the wall clock) sees a fresh report. A minute back, so the usage history
+  // the report records falls in a finished minute.
+  let clock = Date.now() - 60_000;
   const api = createApi(watch, undefined, () => clock);
   const body = JSON.stringify(await sample('web-01'));
   try {
@@ -118,6 +122,9 @@ test('bearer per host, size cap and rate limit, without a session; a valid repor
     });
     expect(watch.host('web-01')).toMatchObject({ kind: 'device', name: 'web-01.example.test', status: 'ok' });
     expect(watch.host('web-01')?.disks?.map(({ id }) => id)).toEqual(['sda', 'nvme0']);
+    // An agent-only host gets its usage and history from the agent.
+    expect(watch.host('web-01')).toMatchObject({ cpuPct: 40, uptimeSeconds: 123456 });
+    expect(watch.metrics('web-01', 'cpu', 60, 5).values).toContain(40);
     expect(
       watch
         .read()

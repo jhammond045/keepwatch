@@ -32,3 +32,20 @@ export function mergeLiveHosts(proxmox: HostDetail[], beszel: HostDetail[]) {
   }
   return { hosts: [...hosts.values()], guestIds, metricIds };
 }
+
+/**
+ * Lays a keepwatch-agent host over the same host from another collector: the agent's SMART disks, and its usage
+ * only where the other collector has none (a Proxmox guest without Beszel or the QEMU guest agent has no disk usage).
+ */
+export function withAgent(host: HostDetail, agent: HostDetail): HostDetail {
+  return {
+    ...host,
+    agentReport: agent.agentReport,
+    disks: agent.disks?.length ? agent.disks : host.disks,
+    cpuPct: host.cpuPct ?? agent.cpuPct,
+    memory: host.memory ?? agent.memory,
+    disk: host.disk ?? agent.disk,
+    uptimeSeconds: host.uptimeSeconds ?? agent.uptimeSeconds,
+    pools: host.pools?.length ? host.pools : agent.pools,
+  };
+}

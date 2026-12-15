@@ -19,6 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Power schedules: stop a guest at one time and start it at another on chosen days. Saving one is an approved plan;
   its runs then start on time. Listed on Actions and each host's Actions tab, with pause, resume and delete.
 - Agent-only listener: `collectors.keepwatch_agent.listen` serves just the report route on its own address.
+- `keepwatch-agent` sends CPU, memory, load, uptime and local file system usage, so a host without Proxmox or Beszel
+  shows its usage and history. For a host another collector reports, it only fills what that collector lacks.
 - Live browser demo on GitHub Pages, on a made-up lab.
 
 ### Changed

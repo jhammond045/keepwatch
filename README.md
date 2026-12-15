@@ -169,7 +169,7 @@ More in [docs/security.md](docs/security.md).
 | Synology DSM | disks, volumes, shares, Hyper Backup tasks, logs |
 | ASUS router + UPnP | port forwards and UPnP mappings |
 | Outside probe | which ports answer from the internet (a Cloudflare Worker you deploy) |
-| keepwatch-agent | containers and ports, listening sockets, host firewall, logs, SMART |
+| keepwatch-agent | CPU, memory, disk and uptime, containers and ports, listening sockets, host firewall, logs, SMART |
 | Security | Trivy advisories, end-of-support warnings, server versions and APT updates |
 | Uptime checks | HTTP, TCP and ping |
 | rclone | cloud backup copies, with progress and history |

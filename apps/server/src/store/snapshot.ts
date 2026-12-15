@@ -31,7 +31,7 @@ import { powerScheduleRunbook } from '../actions/runbooks/power';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
 import { Assistant } from '../assistant';
 import { CloudBackup } from '../cloud';
-import { AgentInbox, agentCollector } from '../collectors/agent';
+import { AgentInbox, agentCollector, agentMetricId } from '../collectors/agent';
 import { agentsCollector } from '../collectors/agents';
 import { asusCollector } from '../collectors/asus';
 import { beszelCollector } from '../collectors/beszel';
@@ -57,7 +57,7 @@ import { PowerSchedules, parseDays } from '../schedules';
 import { SecurityChecks } from '../security';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
-import { mergeLiveHosts, uniqueHost } from './live-hosts';
+import { mergeLiveHosts, uniqueHost, withAgent } from './live-hosts';
 import { LogStore } from './logs';
 
 type EventAreas = Extract<KeepwatchEvent, { type: 'snapshot' }>['changed'];
@@ -82,6 +82,8 @@ type Snapshot = {
   findings: ApiRoutes['GET /api/findings'];
   collectors: CollectorStatus[];
   metricIds?: Map<string, string>;
+  /** Host id → the id its keepwatch-agent usage history is recorded under. */
+  agentIds?: Map<string, string>;
 };
 
 const hasValues = (series: Series) => series.values.some((value) => value !== null);
@@ -373,7 +375,7 @@ export class Keepwatch {
     return drifts({
       hosts: this.snapshot.details,
       series: (id, metric, step, count) =>
-        this.liveSeries(id, this.snapshot.metricIds?.get(id), metric, step, count, at),
+        this.liveSeries(id, this.snapshot.metricIds?.get(id), metric, step, count, at, this.snapshot.agentIds?.get(id)),
     });
   }
 
@@ -483,7 +485,16 @@ export class Keepwatch {
 
   metrics(id: string, metric: string, stepSeconds: 60 | 3600 | 86400, samples: number): Series {
     if (this.config.mode === 'live') {
-      return this.liveSeries(id, this.snapshot.metricIds?.get(id), metric, stepSeconds, samples, epoch(new Date()));
+      const { metricIds, agentIds } = this.snapshot;
+      return this.liveSeries(
+        id,
+        metricIds?.get(id),
+        metric,
+        stepSeconds,
+        samples,
+        epoch(new Date()),
+        agentIds?.get(id),
+      );
     }
     const host = this.host(id);
     const series =
@@ -505,11 +516,17 @@ export class Keepwatch {
     step: 60 | 3600 | 86400,
     samples: number,
     now: number,
+    agentId?: string,
   ): Series {
     const own = this.history.series(id, metric, step, samples, now);
-    if (!metricId) return own;
-    const beszel = this.history.series(metricId, metric, step, samples, now);
-    return { stepSeconds: step, values: own.values.map((value, index) => beszel.values[index] ?? value) };
+    const beszel = metricId ? this.history.series(metricId, metric, step, samples, now) : undefined;
+    // keepwatch-agent history only fills gaps: Beszel and the host's own collector win.
+    const agent = agentId ? this.history.series(agentId, metric, step, samples, now) : undefined;
+    if (!beszel && !agent) return own;
+    return {
+      stepSeconds: step,
+      values: own.values.map((value, index) => beszel?.values[index] ?? value ?? agent?.values[index] ?? null),
+    };
   }
 
   private emit(event: KeepwatchEvent) {
@@ -633,14 +650,15 @@ export class Keepwatch {
     const extraHosts = ['synology', 'asus'].flatMap((id) => this.collection.get(id)?.hosts ?? []);
     const known = [...merged.hosts, ...extraHosts.filter((h) => !merged.hosts.some((m) => m.id === h.id))];
     const canonicalHost = (hostId: string | undefined) => (hostId ? (guestIds.get(hostId) ?? hostId) : undefined);
-    // keepwatch-agent adds SMART disks to known hosts; a host only the agent reports joins as a device.
+    // keepwatch-agent adds SMART disks to known hosts and fills usage they lack (a guest without Beszel or the QEMU
+    // guest agent has no disk usage). A host only the agent reports joins as a device.
     const agentHosts = this.collection.get('agent')?.hosts ?? [];
     const agentFor = new Map(agentHosts.map((h) => [canonicalHost(h.id), h]));
+    const agentIds = new Map(agentHosts.map((h) => [canonicalHost(h.id) ?? h.id, agentMetricId(h.id)]));
     const sources = [
       ...known.map((h) => {
         const agent = agentFor.get(h.id);
-        if (!agent) return h;
-        return { ...h, agentReport: agent.agentReport, disks: agent.disks?.length ? agent.disks : h.disks };
+        return agent ? withAgent(h, agent) : h;
       }),
       ...agentHosts.filter((a) => !known.some((h) => h.id === canonicalHost(a.id))),
     ];
@@ -687,7 +705,7 @@ export class Keepwatch {
     });
     const details = sources.map((host): HostDetail => {
       const series = (metric: string, step: typeof HOUR | typeof DAY, length: number) =>
-        nonEmpty(this.liveSeries(host.id, metricIds.get(host.id), metric, step, length, at));
+        nonEmpty(this.liveSeries(host.id, metricIds.get(host.id), metric, step, length, at, agentIds.get(host.id)));
       const hostServices = services.filter(({ hostId }) => host.id === hostId);
       const memory30d = series('memoryPct', DAY, 30);
       const disk30d = series('diskPct', DAY, 30);
@@ -770,7 +788,8 @@ export class Keepwatch {
             })),
             backups: backups.items,
             backupEvery,
-            series: (id, metric, step, count) => this.liveSeries(id, metricIds.get(id), metric, step, count, at),
+            series: (id, metric, step, count) =>
+              this.liveSeries(id, metricIds.get(id), metric, step, count, at, agentIds.get(id)),
           }),
           ...networkFindings(network, this.blockedBaseline(network, at)),
         ],
@@ -806,6 +825,7 @@ export class Keepwatch {
       findings,
       collectors: [...this.statuses.values()],
       metricIds,
+      agentIds,
     };
   }
 }

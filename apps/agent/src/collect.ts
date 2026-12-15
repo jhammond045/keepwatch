@@ -1,3 +1,4 @@
+import type { MetricsReader } from './metrics';
 import { type AgentReport, type FirewallSummary, fitReport, type SmartDisk, type Source } from './report';
 import type { Run, RunResult } from './run';
 import {
@@ -28,6 +29,8 @@ export interface CollectOptions {
   /** Journal lines since this time (the last successful send). */
   since: Date;
   now: Date;
+  /** CPU, memory, load, uptime and file systems. Created once and reused: it keeps the last CPU sample. */
+  metrics?: MetricsReader;
 }
 
 type Skip = { source: Source; reason: string };
@@ -66,13 +69,14 @@ export async function collect(run: Run, options: CollectOptions): Promise<AgentR
     skipped.push({ source, reason: reason.slice(0, 120) });
     return undefined;
   };
-  const [docker, listening, established, fw, journal, smart] = await Promise.all([
+  const [docker, listening, established, fw, journal, smart, usage] = await Promise.all([
     run(dockerArgv),
     run(listeningArgv),
     run(establishedArgv),
     firewall(run),
     run(journalArgv(options.since)),
     disks(run),
+    options.metrics?.(),
   ]);
   const sockets = ran(listening)
     ? addPeers(parseListening(listening.stdout), ran(established) ? established.stdout : '')
@@ -88,6 +92,7 @@ export async function collect(run: Run, options: CollectOptions): Promise<AgentR
     firewall: typeof fw === 'string' ? skip('firewall', fw) : fw,
     journal: ran(journal) ? parseJournal(journal.stdout) : skip('journal', reason(journal)),
     disks: typeof smart === 'string' ? skip('smart', smart) : smart,
+    metrics: typeof usage === 'string' ? skip('metrics', usage) : usage,
     skipped: skipped.length ? skipped : undefined,
   });
 }

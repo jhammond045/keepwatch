@@ -9,10 +9,12 @@
 import { hostname } from 'node:os';
 import { collect } from './collect';
 import { type AgentConfig, loadConfig } from './config';
+import { linuxMetrics } from './metrics';
 import type { AgentReport } from './report';
 import { commandRunner } from './run';
 
 const run = commandRunner();
+const metrics = linuxMetrics(run);
 /** Never look further back than this for journal lines (e.g. after the server was unreachable). */
 const maxJournalLookback = 3600 * 1000;
 
@@ -35,6 +37,7 @@ async function once(config: AgentConfig, since: Date) {
     intervalSeconds: config.intervalSeconds,
     since,
     now,
+    metrics,
   });
   try {
     const status = await send(config, report);
@@ -50,7 +53,7 @@ async function main(args: string[]) {
     const hostId = process.env.KEEPWATCH_HOST_ID ?? hostname();
     const now = new Date();
     const since = new Date(now.getTime() - 3600 * 1000);
-    console.log(JSON.stringify(await collect(run, { hostId, intervalSeconds: 60, since, now }), null, 2));
+    console.log(JSON.stringify(await collect(run, { hostId, intervalSeconds: 60, since, now, metrics }), null, 2));
     return;
   }
   const config = loadConfig();

@@ -95,8 +95,8 @@ collectors:
   #   secret_dirs: [~/.secrets]
   #   interval: 2m
 
-  # keepwatch-agent (apps/agent) on your Linux hosts pushes containers, listening ports, firewall rules, warnings
-  # from the journal and SMART health. One token per host: bun apps/server/src/cli.ts agent-token add <host>
+  # keepwatch-agent (apps/agent) on your Linux hosts pushes CPU, memory, disk and uptime, containers, listening ports,
+  # firewall rules, warnings from the journal and SMART health. One token per host: bun apps/server/src/cli.ts agent-token add <host>
   # keepwatch_agent:
   #   enabled: true
   #   tokens_file: ~/.config/keepwatch/agent-tokens.json
