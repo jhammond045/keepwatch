@@ -1,0 +1,32 @@
+# /etc/sudoers.d/keepwatch: what Keepwatch's SSH runbooks may run as root on this host, and nothing else.
+# Each line matches the exact command a plan shows. Keep only the lines for what you turned on, edit the unit,
+# user and container names, check paths with `command -v systemctl journalctl apt-get docker`, then install:
+#
+#   sudo visudo -cf keepwatch && sudo install -m 0440 -o root -g root keepwatch /etc/sudoers.d/keepwatch
+#
+# In sudoers arguments, `,` `:` `=` and `\` must be escaped with `\`.
+
+# Restart a service: one line per unit in `units`.
+keepwatch ALL=(root) NOPASSWD: /usr/bin/systemctl restart -- nginx.service
+
+# Restart another user's service (`unit_user: alice`, `user_units`): show, restart and check, per unit.
+keepwatch ALL=(root) NOPASSWD: \
+  /usr/bin/systemctl --machine\=alice@ --user show --property\=LoadState --value -- syncthing.service, \
+  /usr/bin/systemctl --machine\=alice@ --user restart -- syncthing.service, \
+  /usr/bin/systemctl --machine\=alice@ --user is-active -- syncthing.service
+
+# Shrink the journal: read its size, and vacuum to one of the fixed sizes.
+keepwatch ALL=(root) NOPASSWD: /usr/bin/journalctl --disk-usage, \
+  /usr/bin/journalctl --vacuum-size\=100M, /usr/bin/journalctl --vacuum-size\=250M, \
+  /usr/bin/journalctl --vacuum-size\=500M, /usr/bin/journalctl --vacuum-size\=1G
+
+# Apply security updates. Package names follow `--`, so the wildcard can't add options. This is still broad: the
+# packages come from your APT sources and their install scripts run as root. Leave it out if that is too much.
+Defaults!/usr/bin/apt-get env_keep += "DEBIAN_FRONTEND"
+keepwatch ALL=(root) NOPASSWD: /usr/bin/apt-get -q -y -o Dpkg\:\:Options\:\:\=--force-confdef \
+  -o Dpkg\:\:Options\:\:\=--force-confold install --only-upgrade -- *
+
+# Restart a container (`docker: true`): list names, restart one, check it runs. Any container on the host can be
+# restarted, but nothing else: no `docker` group membership (which would be root).
+keepwatch ALL=(root) NOPASSWD: /usr/bin/docker ps -a --format {{.Names}}, \
+  /usr/bin/docker restart -- *, /usr/bin/docker inspect -f {{.State.Running}} -- *

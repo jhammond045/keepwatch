@@ -28,6 +28,7 @@ const RUNBOOK_ICONS: Record<string, IconName> = {
   stop: 'pause',
   camera: 'camera',
   cloud: 'cloud',
+  shield: 'shield',
 };
 
 export function runbookIcon(icon: string): IconName {

@@ -86,6 +86,32 @@ in `actions.ssh.hosts` ([configuration.md](configuration.md#actions)).
 - **A dedicated user.** Use a `keepwatch` user with its own key and a sudoers file that allows only the exact
   commands your runbooks need, rather than root or your own account.
 
+What can run on an SSH host:
+
+| Runbook | Runs | Rollback |
+| --- | --- | --- |
+| Restart a service | `systemctl restart -- <unit>` for a unit in `units` or `user_units`, then `systemctl is-active`. | None: a restart can't be undone. |
+| Apply security updates | Only when the last security scan found APT security updates. The plan rechecks `apt list --upgradable` and names each package; `apt-get install --only-upgrade -- <packages>`, then checks none is still pending. | None: APT can't safely downgrade. The plan says so. |
+| Shrink the journal | `journalctl --vacuum-size=<100M, 250M, 500M or 1G>`, then `journalctl --disk-usage`. | None: old logs are deleted. |
+| Restart a container | With `docker: true`: `docker restart -- <name>` for a container `docker ps` lists, then `docker inspect`. | None. |
+
+Set it up on each host:
+
+```sh
+sudo useradd --system --create-home --shell /bin/sh keepwatch
+sudo install -d -m 0700 -o keepwatch -g keepwatch ~keepwatch/.ssh
+# Put the Keepwatch server's public key (a key just for this) in ~keepwatch/.ssh/authorized_keys, then:
+sudo visudo -cf keepwatch && sudo install -m 0440 keepwatch /etc/sudoers.d/keepwatch
+```
+
+The sample [`docs/sudoers/keepwatch`](sudoers/keepwatch) has one exact line per command. Keep only what you use. Two
+lines are broader than the rest, and it says so: `apt-get install` takes package names (from your own APT sources,
+whose install scripts run as root), and `docker restart` takes any container name. With `sudo: false`, Keepwatch runs
+the same commands as the SSH user itself, so that user must already be allowed to run them.
+
+On the Keepwatch server, add the host key first (`ssh-keyscan` and compare, or one manual `ssh`). Keepwatch never
+accepts an unknown key.
+
 ## What Keepwatch never stores
 
 - **Secret values.** Config holds only file paths or `env:` names. Collectors read secrets when they connect and keep

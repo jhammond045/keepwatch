@@ -6,7 +6,7 @@
  */
 import type { Runbook } from '@keepwatch/shared';
 import { z } from 'zod';
-import type { ActionContext, ExecStep, GuestTarget, RunbookImpl } from '../types';
+import type { ActionContext, ExecStep, GuestTarget, PlannedRunbook, RunbookImpl } from '../types';
 import {
   AGENT_OFF,
   blocked,
@@ -20,6 +20,7 @@ import {
   show,
   vmTarget,
 } from './disk';
+import { hostExec, hostProbe, hostStep, hostTarget, root, sshHosts } from './hosts';
 
 type Params = Record<string, string | number | string[]>;
 type DescribeCtx = Pick<ActionContext, 'hosts' | 'services' | 'target'>;
@@ -102,15 +103,45 @@ const restartInfo: Runbook = {
   snapshot: false,
 };
 
+/** On an `actions.ssh` host with `docker: true`: the same steps over SSH, as root through `sudo -n` when set. */
+async function restartOverSsh(ctx: ActionContext, hostId: string, container: string): Promise<PlannedRunbook> {
+  const target = hostTarget(ctx, hostId);
+  const clean = { container };
+  const names = (await hostProbe(ctx, target, root(target, DOCKER_NAMES)))?.split('\n').map((line) => line.trim());
+  if (!names) return blocked(restartInfo, hostId, clean, 'Cannot list containers');
+  if (!names.includes(container)) return blocked(restartInfo, hostId, clean, 'Container not found');
+  const inspect = root(target, ['docker', 'inspect', '-f', '{{.State.Running}}', '--', container]);
+  const steps: ExecStep[] = [
+    hostStep(target, `Restart ${container}`, root(target, ['docker', 'restart', '--', container]), 2 * 60_000),
+    {
+      label: 'Check it is running',
+      where: 'host',
+      command: show(inspect),
+      run: async (run) => {
+        await pause(run, waits.restartMs);
+        if ((await hostExec(run, target, inspect, 20_000)).trim() !== 'true')
+          throw new Error(`${container} is not running`);
+      },
+    },
+  ];
+  return {
+    plan: planned(restartInfo, hostId, clean, steps, { estimate: 20 }),
+    steps,
+    result: async () => `Restarted ${container}`,
+  };
+}
+
 export const restartContainer: RunbookImpl = {
   id: 'restart-container',
   describe(ctx) {
-    const targets = dockerHosts(ctx);
+    const ssh = sshHosts(ctx, (target) => target.docker).map((target) => target.hostId);
+    const targets = [...new Set([...dockerHosts(ctx), ...ssh])];
     return { ...restartInfo, targets, unavailable: targets.length ? undefined : 'No Docker hosts' };
   },
   async plan(ctx, hostId, params) {
     onlyParams(params, ['container']);
     const container = name(params, 'container');
+    if (ctx.sshTarget(hostId)?.docker) return restartOverSsh(ctx, hostId, container);
     const target = vmTarget(ctx, hostId);
     const clean = { container };
     if (!(await ctx.guest.available(target))) return blocked(restartInfo, hostId, clean, AGENT_OFF);

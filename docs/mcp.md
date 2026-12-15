@@ -89,6 +89,20 @@ call is logged there.
 | `vm.stop` | write | Plan shutting down a guest and ask you to approve it. |
 | `vm.snapshot` | write | Plan a snapshot and ask you to approve it. |
 
+### Actions on plain Linux hosts
+
+`actions.plan` and `actions.request` work the same on hosts in `actions.ssh.hosts`
+([security.md](security.md#ssh-hosts)). These runbook ids run there:
+
+| `runbookId` | `params` |
+| --- | --- |
+| `restart-unit` | `{ "unit": "nginx.service" }`, or `"user/syncthing.service"` for a user unit. Only allowlisted units. |
+| `security-updates` | `{}`. Only when the last security scan found APT security updates. |
+| `vacuum-journal` | `{ "size": "500M" }`: `100M`, `250M`, `500M` or `1G`. |
+| `restart-container` | `{ "container": "app" }` on a host with `docker: true`. |
+
+`actions.list` shows which hosts each runbook can run on now.
+
 ## Write tools need your approval
 
 A write tool never changes the lab. It makes a plan and puts it in **Needs you**. The assistant gets back

@@ -1,6 +1,6 @@
 /** Fakes for runbook tests: invented hosts, a recording ProxmoxWriter and a scripted GuestExec. Never real devices. */
-import type { HostDetail, ServiceSummary } from '@keepwatch/shared';
-import type { ActionContext, ExecStep, GuestTarget, ProxmoxWriter } from '../src/actions/types';
+import type { HostDetail, SecurityScan, ServiceSummary } from '@keepwatch/shared';
+import type { ActionContext, ExecStep, GuestTarget, ProxmoxWriter, SshTarget } from '../src/actions/types';
 
 export type Reply = { exitCode?: number; stdout?: string; stderr?: string; truncated?: boolean };
 
@@ -24,7 +24,7 @@ export interface Fake {
   ctx: ActionContext;
   /** Every Proxmox write, as "method arg…". */
   writes: string[];
-  /** Every guest command, as "<vmid>: argv joined by spaces". */
+  /** Every guest command, as "<vmid>: argv joined by spaces"; SSH commands as "<hostId>: argv". */
   execs: string[];
   logs: string[];
   /** Scripted replies by exact argv (joined by spaces); a function sees how often it was called. */
@@ -36,7 +36,12 @@ export interface Fake {
   abort: AbortController;
 }
 
-export function fake(hosts: HostDetail[], services: ServiceSummary[] = []): Fake {
+export function fake(
+  hosts: HostDetail[],
+  services: ServiceSummary[] = [],
+  /** `actions.ssh` hosts and their latest security scans. */
+  ssh: { targets?: SshTarget[]; scans?: SecurityScan[] } = {},
+): Fake {
   const writes: string[] = [];
   const execs: string[] = [];
   const logs: string[] = [];
@@ -86,12 +91,23 @@ export function fake(hosts: HostDetail[], services: ServiceSummary[] = []): Fake
       },
     },
     ssh: {
-      run: async () => {
-        throw new Error('these runbooks never use SSH');
+      run: async (t, argv) => {
+        const key = argv.join(' ');
+        execs.push(`${t.hostId}: ${key}`);
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        const reply = replies.get(key);
+        const out = typeof reply === 'function' ? reply(count) : reply;
+        return {
+          exitCode: out?.exitCode ?? (out ? 0 : 127),
+          stdout: out?.stdout ?? '',
+          stderr: out?.stderr ?? '',
+          truncated: out?.truncated,
+        };
       },
     },
-    sshTarget: () => undefined,
-    security: () => undefined,
+    sshTarget: (hostId) => ssh.targets?.find((t) => t.hostId === hostId),
+    security: (hostId) => ssh.scans?.find((scan) => scan.hostId === hostId),
     hosts: () => hosts,
     services: () => services,
     target: (hostId) => {
