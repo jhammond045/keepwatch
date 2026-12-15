@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ActionRoutes, ApiRoutes, KeepwatchEvent } from '@keepwatch/shared';
@@ -127,6 +127,42 @@ test('rejects demo switching in live mode and serves built SPA routes when prese
     );
     expect(await (await api.request('/test.js')).text()).toContain('console.log');
     expect((await api.request('/api/missing', { headers: { Accept: 'text/html' } })).status).toBe(404);
+  } finally {
+    await watch.close();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test('serves the installable web app: manifest and worker types, cache headers, API untouched', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'keepwatch-pwa-'));
+  const watch = new Keepwatch(parseConfig('mode: live\ncollectors: {checks: {enabled: false}}'), { memory: true });
+  try {
+    await mkdir(join(dir, 'assets'));
+    await writeFile(join(dir, 'index.html'), '<html>Keepwatch UI</html>');
+    await writeFile(join(dir, 'sw.js'), 'self.addEventListener("fetch", () => {});');
+    await writeFile(join(dir, 'manifest.webmanifest'), '{"name":"Keepwatch"}');
+    await writeFile(join(dir, 'offline.html'), '<html>Offline</html>');
+    await writeFile(join(dir, 'assets', 'index-AbC123.js'), 'console.log(1)');
+    const api = createApi(watch, dir);
+    const headers = async (path: string, init?: RequestInit) => {
+      const response = await api.request(path, init);
+      expect(response.status).toBe(200);
+      return [response.headers.get('content-type'), response.headers.get('cache-control')];
+    };
+    expect(await headers('/manifest.webmanifest')).toEqual(['application/manifest+json', 'no-cache']);
+    expect((await headers('/sw.js'))[0]).toMatch(/^text\/javascript/);
+    expect((await headers('/sw.js'))[1]).toBe('no-cache');
+    expect((await headers('/offline.html'))[1]).toBe('no-cache');
+    expect((await headers('/'))[1]).toBe('no-cache');
+    expect((await headers('/hosts/node', { headers: { Accept: 'text/html' } }))[1]).toBe('no-cache');
+    expect(await headers('/assets/index-AbC123.js')).toEqual([
+      'text/javascript; charset=utf-8',
+      'public, max-age=31536000, immutable',
+    ]);
+    const hosts = await api.request('/api/hosts');
+    expect(hosts.headers.get('cache-control')).toBe('no-store');
+    const foreign = await api.request('/api/hosts', { headers: { Origin: 'https://evil.example.test' } });
+    expect(foreign.status).toBe(403);
   } finally {
     await watch.close();
     await rm(dir, { recursive: true });
