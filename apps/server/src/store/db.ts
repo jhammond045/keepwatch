@@ -102,6 +102,10 @@ const migrations = [
       )
     );
   `,
+  // Small values a collector keeps across restarts, such as the Deco collector's rejected-password marker.
+  `
+    CREATE TABLE collector_state (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+  `,
 ];
 
 /** Columns this build reads and writes. Checked on open, so a database from a build with another schema fails clearly. */
@@ -185,6 +189,17 @@ export class History {
 
   deleteSession(hash: string) {
     this.db.query('DELETE FROM sessions WHERE id_hash = ?').run(hash);
+  }
+
+  /** Small values a collector keeps across restarts (e.g. a rejected-credentials marker). */
+  collectorState(key: string): string | undefined {
+    return this.db.query<{ value: string }, [string]>('SELECT value FROM collector_state WHERE key = ?').get(key)
+      ?.value;
+  }
+
+  setCollectorState(key: string, value: string | undefined) {
+    if (value === undefined) this.db.query('DELETE FROM collector_state WHERE key = ?').run(key);
+    else this.db.query('INSERT OR REPLACE INTO collector_state VALUES (?, ?)').run(key, value);
   }
 
   record(raw: MetricSample[], hourly: MetricSample[], checks: CheckSample[]) {

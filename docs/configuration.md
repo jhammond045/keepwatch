@@ -132,6 +132,18 @@ Set exactly one of `conf_dir` or `ssh`.
 | `url` | url | *required* | Modem status page, usually `http://192.168.100.1`. |
 | `interval` | duration | `5m` | |
 
+### `collectors.tplink`
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | |
+| `url` | url | *required* | The main Deco, for example `http://192.0.2.1`. |
+| `credentials_file` | secret ref | *required* | JSON `{"password": "..."}` (`username` is optional, default `admin`). |
+| `model` | `deco` | `deco` | Which web API the router speaks. |
+| `insecure_tls` | bool | `false` | Skip TLS checks for this host only. |
+| `upnp` | bool | `true` | Also read UPnP mappings over the LAN (no login). |
+| `interval` | duration | `10m` | |
+
 ### `collectors.probe`
 
 | Key | Type | Default | What |
@@ -206,10 +218,11 @@ Sources that report only a percentage (some Beszel systems) use the percentage f
 How long Keepwatch keeps history in `data_dir`. Defaults match earlier releases. Old rows and log lines are removed
 once an hour (log lines also as new ones arrive), so the databases stop growing once each tier is full.
 
-This release moves `keepwatch.db` to schema 3 (min and max columns on the rollups, and a record of how far each tier
-has been pruned) on first start. Older releases refuse to open a newer database, so copy `keepwatch.db` somewhere safe
-before upgrading if you might roll back. Keepwatch also checks the columns it needs on start, and stops with a message
-naming the missing ones if the file came from a different build that used the same schema version.
+This release moves `keepwatch.db` to schema 4 (min and max columns on the rollups, a record of how far each tier has
+been pruned, and a table for collector state such as the TP-Link collector's rejected-password marker) on first start.
+Older releases refuse to open a newer database, so copy `keepwatch.db` somewhere safe before upgrading if you might roll
+back. Keepwatch also checks the columns it needs on start, and stops with a message naming the missing ones if the file
+came from a different build that used the same schema version.
 
 | Key | Type | Default | Range | What |
 | --- | --- | --- | --- | --- |

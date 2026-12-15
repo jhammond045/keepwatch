@@ -17,6 +17,7 @@ import type {
   VirtualHost,
 } from '@keepwatch/shared';
 import type { NetworkPart } from './collectors/types';
+import { DAY } from './time';
 
 /** A hostname a reverse proxy serves. `proxy` and the host part of `upstream` are host refs (id, name or IP). */
 export interface ProxyVhost extends VirtualHost {
@@ -35,7 +36,12 @@ export interface NetworkInput {
   probe: { lastRunAt?: string; running: boolean };
   /** Cloud backup destinations become cloud nodes. */
   backups?: BackupsView;
+  /** Drops security events older than EVENT_DAYS, even when the collector that found them keeps failing. */
+  now?: Date;
 }
+
+/** How long a security event stays on the network page. */
+export const EVENT_DAYS = 7;
 
 const LANE: Record<NodeKind, number> = {
   internet: 0,
@@ -176,7 +182,7 @@ function blockedEdges(rules: FirewallRule[], resolve: ReturnType<typeof resolver
   });
 }
 
-export function buildNetworkView({ hosts, parts, probe, backups }: NetworkInput): NetworkView {
+export function buildNetworkView({ hosts, parts, probe, backups, now = new Date() }: NetworkInput): NetworkView {
   const nodes = layout(hosts, backups);
   const resolve = resolver(nodes, hosts);
   const status = new Map(nodes.map((n) => [n.id, n.status]));
@@ -255,7 +261,9 @@ export function buildNetworkView({ hosts, parts, probe, backups }: NetworkInput)
       wan: parts.find((p) => p.wan)?.wan ?? {},
       talkers: parts.flatMap((p) => p.talkers ?? []),
       blocked: parts.flatMap((p) => p.blocked ?? []),
-      events: parts.flatMap((p) => p.events ?? []),
+      events: parts
+        .flatMap((p) => p.events ?? [])
+        .filter((e) => Date.parse(e.time) > now.getTime() - EVENT_DAYS * DAY * 1000),
     },
   };
 }

@@ -11,7 +11,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Configurable history: a `history` block sets how long one-minute samples, hourly and daily rollups, check results,
   collector runs and logs are kept. Rollups now keep each hour's and day's min and max, so spikes survive.
   `GET /api/metrics` serves host metrics, monitor latency and lab hosts up over 24 h, 7 d, 30 d, 90 d or 1 y. The
-  database moves to schema 3 on first start, and older releases refuse to open it: back up `keepwatch.db` before
+  database moves to schema 4 on first start, and older releases refuse to open it: back up `keepwatch.db` before
   upgrading if you might roll back.
 - Host metrics and monitor latency have a range picker (24h to 1y). Every range draws each point's min and max as a
   faint band, so spikes stay visible, and refreshes as new samples arrive.
@@ -26,6 +26,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   and restart a running container the agent reports. Plans and approvals work as for Proxmox guests, including from
   MCP. A timeout or lost connection leaves the host locked until read-only checks show it settled, or you release
   it. A sample sudoers file allows only the exact commands.
+- TP-Link Deco collector: reads the mesh, LAN clients, WAN address and UPnP mappings over the Deco's local web
+  API. Read-only.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 - Security scans on Arch Linux and Arch-based hosts: host packages are checked against the Arch Security Team
