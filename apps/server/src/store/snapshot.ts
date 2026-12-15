@@ -199,6 +199,7 @@ export class Keepwatch {
         demoSet: () => this.set,
         details: () => this.snapshot.details,
         services: () => this.snapshot.services,
+        security: (hostId) => this.securityChecks?.scan(hostId),
         // Cloud runs change what Backups shows too: rebuild so the switches and last sync are current.
         changed: () => {
           this.changed('actions');

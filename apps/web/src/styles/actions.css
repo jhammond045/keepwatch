@@ -440,7 +440,8 @@ button.hrow2:hover {
   background: var(--soft);
   color: var(--ink2);
 }
-.where.w-guest {
+.where.w-guest,
+.where.w-host {
   background: var(--sky-l);
   color: var(--blue);
 }

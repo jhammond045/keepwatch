@@ -16,6 +16,9 @@ export type RunbookId =
   | 'update-containers'
   | 'restart-container'
   | 'run-command'
+  | 'restart-unit'
+  | 'security-updates'
+  | 'vacuum-journal'
   | 'power-schedule'
   | 'start-guest'
   | 'stop-guest'
@@ -58,7 +61,8 @@ export interface PlanStep {
   label: string;
   /** What will actually run (shown in the preview, mono). Never contains secrets. */
   command?: string;
-  where: 'hypervisor' | 'guest' | 'nas' | 'router' | 'keepwatch';
+  /** `host`: a plain Linux host over SSH (`actions.ssh`). */
+  where: 'hypervisor' | 'guest' | 'host' | 'nas' | 'router' | 'keepwatch';
 }
 
 export interface ActionPlan {

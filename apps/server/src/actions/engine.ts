@@ -19,6 +19,7 @@ import type {
   LogLine,
   RunbookId,
   RunStep,
+  SecurityScan,
   ServiceSummary,
 } from '@keepwatch/shared';
 import type { Config } from '../config';
@@ -26,16 +27,20 @@ import { createGuestExec } from './guest-exec';
 import { createProxmoxWriter, refusingWriter, rollbackTo, sleep } from './proxmox-writer';
 import { redact } from './redact';
 import { runbooks as allRunbooks } from './runbooks';
+import { createSshExec, sshTarget } from './ssh-exec';
 import { ActionStore } from './store';
 import {
   type ActionContext,
   ActionError,
+  type DescribeContext,
   type ExecStep,
   type GuestExec,
   type GuestTarget,
+  type HostExec,
   type PlannedRunbook,
   type ProxmoxWriter,
   type RunbookImpl,
+  type SshTarget,
   UnknownStateError,
 } from './types';
 
@@ -56,6 +61,8 @@ export interface EngineDeps {
   demoSet(): DemoSet;
   details(): HostDetail[];
   services(): ServiceSummary[];
+  /** The host's latest daily security scan (security updates runbook). */
+  security?(hostId: string): SecurityScan | undefined;
   /** Tell the web (SSE) that actions changed. */
   changed(): void;
   /** Every audit line also goes to the log store. */
@@ -70,6 +77,8 @@ export interface EngineDeps {
 export interface EngineOptions {
   proxmox?: ProxmoxWriter;
   guest?: GuestExec;
+  /** Commands on `actions.ssh.hosts`. Default: the system ssh client. */
+  ssh?: HostExec;
   runbooks?: RunbookImpl[];
   now?: () => Date;
   /** Demo: how long each simulated step takes. */
@@ -139,6 +148,7 @@ export class ActionEngine {
   private readonly store: ActionStore;
   private readonly proxmox: ProxmoxWriter;
   private readonly guest: GuestExec;
+  private readonly ssh: HostExec;
   private readonly runbooks: RunbookImpl[];
   private readonly now: () => Date;
   private readonly demoStepMs: number;
@@ -175,6 +185,7 @@ export class ActionEngine {
     this.proxmox =
       options.proxmox ?? (pve.enabled ? createProxmoxWriter(pve) : refusingWriter('Proxmox is not configured'));
     this.guest = options.guest ?? (pve.enabled ? createGuestExec(pve) : noGuest);
+    this.ssh = options.ssh ?? createSshExec();
     this.passive = options.passive ?? false;
     this.preApproved = options.preApproved ?? (() => false);
     if (this.passive) return;
@@ -687,21 +698,28 @@ export class ActionEngine {
     return {
       proxmox,
       guest: this.guest,
-      hosts: () => this.deps.details(),
-      services: () => this.deps.services(),
-      target: (hostId) => this.target(hostId),
+      ssh: this.ssh,
+      ...this.describeContext(),
       now: () => this.now(),
       signal,
       log,
     };
   }
 
-  private describeContext(): Pick<ActionContext, 'hosts' | 'services' | 'target'> {
+  private describeContext(): DescribeContext {
     return {
       hosts: () => this.deps.details(),
       services: () => this.deps.services(),
       target: (hostId) => this.target(hostId),
+      sshTarget: (hostId) => this.sshTarget(hostId),
+      security: (hostId) => this.deps.security?.(hostId),
     };
+  }
+
+  /** Only hosts listed in `actions.ssh.hosts` can be reached over SSH. */
+  private sshTarget(hostId: string): SshTarget | undefined {
+    const host = this.config.actions.ssh.hosts.find((h) => h.host_id === hostId);
+    return host && sshTarget(host, this.hostName(hostId));
   }
 
   /** `pve:qemu:<vmid>` / `pve:lxc:<vmid>` with parent `pve:node:<name>` → a Proxmox guest. */

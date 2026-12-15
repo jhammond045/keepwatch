@@ -234,6 +234,21 @@ per series. Log lines take roughly 200 to 400 bytes each, so 50 000 lines is abo
 | --- | --- | --- | --- |
 | `actions.enabled` | bool | `false` | Allow Keepwatch to change the lab. Every run still needs your approval. |
 | `actions.plan_ttl` | duration | `30m` | How long a plan stays valid for approval. |
+| `actions.ssh.hosts` | list | `[]` | Plain Linux hosts (no Proxmox) that actions may reach over SSH. Up to 64, below. |
+
+SSH hosts. Keepwatch uses the system `ssh` client with your own `~/.ssh/config`, keys and `known_hosts`. It never
+holds a password. Only a host listed here can be a target, and only for what it lists. See
+[security.md](security.md#ssh-hosts) for a least-privilege setup.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `host_id` | string | required | The Keepwatch host id, for example the agent host's id. |
+| `ssh` | string | required | `user@host` or a `~/.ssh/config` alias. |
+| `sudo` | bool | `true` | Run root commands as `sudo -n <exact command>`. Off: the SSH user must already be allowed to run them. |
+| `units` | list | `[]` | System units it may restart, with their type: `nginx.service`. |
+| `user_units` | list | `[]` | `systemctl --user` units it may restart. |
+| `unit_user` | string | the SSH user | Whose user units those are. Another user needs `sudo: true` (`systemctl --machine=<user>@ --user`). |
+| `docker` | bool | `false` | May restart Docker containers the agent reports on this host. |
 
 ## `notify`
 

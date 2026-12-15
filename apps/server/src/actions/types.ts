@@ -5,7 +5,15 @@
  * only after the owner approves it (their own click) or decides an Approval (assistant/schedule requests). Nothing
  * runs unless config `actions.enabled` is true. ProxmoxWriter has no generic request method on purpose.
  */
-import type { ActionPlan, HostDetail, PlanStep, Runbook, RunbookId, ServiceSummary } from '@keepwatch/shared';
+import type {
+  ActionPlan,
+  HostDetail,
+  PlanStep,
+  Runbook,
+  RunbookId,
+  SecurityScan,
+  ServiceSummary,
+} from '@keepwatch/shared';
 
 /** A refusal the API returns as-is (message + status). Lives here so runbooks don't import the engine. */
 export class ActionError extends Error {
@@ -69,18 +77,54 @@ export interface GuestExec {
   ): Promise<{ exitCode: number; stdout: string; stderr: string; truncated?: boolean }>;
 }
 
+/** A plain Linux host from `actions.ssh.hosts`: the only hosts HostExec can reach. */
+export interface SshTarget {
+  hostId: string;
+  name: string;
+  /** `user@host` or an ssh_config alias. */
+  ssh: string;
+  /** Root commands run as `sudo -n <argv>`. */
+  sudo: boolean;
+  /** System units it may restart. */
+  units: string[];
+  /** `systemctl --user` units it may restart. */
+  userUnits: string[];
+  /** Whose user units: undefined for the SSH user's own, else reached as root with `--machine=<user>@`. */
+  unitUser?: string;
+  docker: boolean;
+}
+
+/** Runs argv on a plain Linux host over SSH (actions/ssh-exec.ts). Never a shell string. */
+export interface HostExec {
+  /** `truncated`: the output was longer than the cap, so it is only the tail. */
+  run(
+    target: SshTarget,
+    argv: string[],
+    timeoutMs: number,
+  ): Promise<{ exitCode: number; stdout: string; stderr: string; truncated?: boolean }>;
+}
+
 export interface ActionContext {
   proxmox: ProxmoxWriter;
   guest: GuestExec;
+  /** Commands on `actions.ssh` hosts. Planning may run read-only probes through it. */
+  ssh: HostExec;
   hosts(): HostDetail[];
   services(): ServiceSummary[];
   /** Map a Keepwatch host id to a Proxmox guest (undefined for non-guests). */
   target(hostId: string): GuestTarget | undefined;
+  /** Map a Keepwatch host id to a configured SSH host (undefined when it isn't in `actions.ssh.hosts`). */
+  sshTarget(hostId: string): SshTarget | undefined;
+  /** The host's latest daily security scan, when it is in `collectors.security.hosts`. */
+  security(hostId: string): SecurityScan | undefined;
   now(): Date;
   signal: AbortSignal;
   /** Append a line to the running step's output. */
   log(line: string): void;
 }
+
+/** What `describe` may read: no executors. */
+export type DescribeContext = Pick<ActionContext, 'hosts' | 'services' | 'target' | 'sshTarget' | 'security'>;
 
 export interface ExecStep {
   /** ≤ 6 words. */
@@ -105,7 +149,7 @@ export interface PlannedRunbook {
 export interface RunbookImpl {
   id: RunbookId;
   /** Static description + which hosts it can run on now (and why not, via `unavailable`). */
-  describe(ctx: Pick<ActionContext, 'hosts' | 'services' | 'target'>): Runbook;
+  describe(ctx: DescribeContext): Runbook;
   /** Build a plan and its steps. Read-only: may inspect (incl. dry runs via GuestExec), must not change anything. */
   plan(ctx: ActionContext, hostId: string, params: Record<string, string | number | string[]>): Promise<PlannedRunbook>;
 }

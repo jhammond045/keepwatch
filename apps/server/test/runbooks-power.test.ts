@@ -93,6 +93,13 @@ function fakeCtx(fail: string[] = []) {
         throw new Error('power runbooks never exec in guests');
       },
     },
+    ssh: {
+      run: async () => {
+        throw new Error('these runbooks never use SSH');
+      },
+    },
+    sshTarget: () => undefined,
+    security: () => undefined,
     hosts: () => hosts,
     services: () => [],
     target,

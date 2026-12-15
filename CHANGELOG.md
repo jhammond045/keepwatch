@@ -20,6 +20,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `GET /api/metrics` serves host metrics and monitor latency over 24 h, 7 d, 30 d, 90 d or 1 y.
 - Host metrics and monitor latency have a range picker (24h to 1y). Longer ranges draw each point's min and max as a
   faint band, so spikes stay visible.
+- Actions on plain Linux hosts over SSH (`actions.ssh.hosts`): restart an allowlisted service, apply the security
+  updates the scan found, shrink the journal and restart a container. Plans and approvals work as for Proxmox
+  guests, including from MCP. A sample sudoers file allows only the exact commands.
+
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 

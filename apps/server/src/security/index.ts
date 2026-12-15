@@ -63,6 +63,11 @@ export class SecurityChecks implements Collector {
     };
   }
 
+  /** The latest scan for one host, if it has one. */
+  scan(hostId: string): SecurityScan | undefined {
+    return this.saved.get(hostId)?.scan;
+  }
+
   findings(hosts: HostSummary[], now: Date): Finding[] {
     return [...this.saved.values()].flatMap(({ scan, findings }) => {
       const { hostId } = scan;

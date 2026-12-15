@@ -44,6 +44,10 @@ step and the exact command. It expires (30 minutes by default) and runs once. Ru
 If a step fails, finished steps are undone in reverse order. Plans from the assistant, MCP or a schedule wait under
 Needs you until you approve or deny them.
 
+Steps reach the lab through a few narrow executors: the Proxmox writer (no generic request method), the QEMU guest
+agent, and, for plain Linux hosts listed in `actions.ssh.hosts`, the system `ssh` client. Each takes a fixed argv,
+never a shell string built from input, and runs it under a timeout on the far side.
+
 ## Storage
 
 SQLite in `data_dir`: metrics (one-minute samples, then hourly and daily rollups that keep the average, min and max),

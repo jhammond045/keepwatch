@@ -28,6 +28,7 @@ const RUNBOOK_ICONS: Record<string, IconName> = {
   stop: 'pause',
   camera: 'camera',
   cloud: 'cloud',
+  shield: 'shield',
 };
 
 export function runbookIcon(icon: string): IconName {
@@ -37,6 +38,7 @@ export function runbookIcon(icon: string): IconName {
 export const WHERE_ICON: Record<ActionPlan['steps'][number]['where'], IconName> = {
   hypervisor: 'server',
   guest: 'cube',
+  host: 'server',
   nas: 'nas',
   router: 'router',
   keepwatch: 'spark',
