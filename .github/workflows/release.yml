@@ -26,7 +26,7 @@ jobs:
       - name: Agent binaries
         run: |
           mkdir -p dist
-          for target in linux-x64 linux-arm64; do
+          for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
             bun build apps/agent/src/index.ts --compile --minify --target="bun-$target" --outfile "dist/keepwatch-agent-$target"
           done
           (cd dist && sha256sum keepwatch-agent-* > SHA256SUMS)

@@ -71,7 +71,7 @@ export const agentReport = z.object({
     .optional(),
   firewall: z
     .object({
-      backend: z.enum(['nft', 'iptables']),
+      backend: z.enum(['nft', 'iptables', 'pf', 'alf']),
       rules: z
         .array(
           z.object({

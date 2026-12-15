@@ -188,10 +188,11 @@ collectors:
 
 ## Keepwatch agent
 
-A small read-only agent for Linux hosts ([apps/agent](../apps/agent/README.md)). Each host pushes one report per
-interval to `POST /api/agent/report`: CPU, memory, load, uptime and file system usage, containers, listening ports,
-firewall rules (nft or iptables), journal warnings and SMART disk health. It never sends container commands, env, labels or mounts, process command lines or disk serials.
-Keepwatch only receives, so it needs no login on the host.
+A small read-only agent for Linux and macOS hosts ([apps/agent](../apps/agent/README.md)). Each host pushes one
+report per interval to `POST /api/agent/report`: CPU, memory, load, uptime and file system usage, containers,
+listening ports, firewall rules (nft or iptables; pf and the Application Firewall on macOS), journal warnings (errors
+and faults from the unified log on macOS) and SMART disk health. It never sends container commands, env, labels or
+mounts, process command lines or disk serials. Keepwatch only receives, so it needs no login on the host.
 
 Turn it on and create one token per host. The token is shown once:
 

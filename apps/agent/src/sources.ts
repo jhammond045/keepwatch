@@ -6,17 +6,18 @@ import { createHash } from 'node:crypto';
 import { redact } from '../../server/src/actions/redact';
 import type { Container, FirewallSummary, JournalLine, Listening, Protocol, SmartDisk } from './report';
 
-type Json = Record<string, unknown>;
-const obj = (value: unknown): Json | undefined =>
+export type Json = Record<string, unknown>;
+export const obj = (value: unknown): Json | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : undefined;
-const str = (value: unknown, max = 128) => (typeof value === 'string' && value ? value.slice(0, max) : undefined);
+export const str = (value: unknown, max = 128) =>
+  typeof value === 'string' && value ? value.slice(0, max) : undefined;
 const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 const count = (value: unknown) => {
   const n = num(value);
   return n !== undefined && n >= 0 ? Math.round(n) : undefined;
 };
 
-function jsonLines(stdout: string): Json[] {
+export function jsonLines(stdout: string): Json[] {
   return stdout.split('\n').flatMap((line) => {
     if (!line.trim()) return [];
     try {
@@ -90,7 +91,7 @@ export function parseDocker(stdout: string): Container[] {
 export const listeningArgv = ['ss', '-H', '-t', '-u', '-l', '-n', '-p'];
 export const establishedArgv = ['ss', '-H', '-t', '-n', 'state', 'established'];
 
-function endpoint(value: string | undefined) {
+export function endpoint(value: string | undefined) {
   const at = value?.lastIndexOf(':') ?? -1;
   if (!value || at < 1) return;
   const port = Number(value.slice(at + 1));
@@ -98,25 +99,34 @@ function endpoint(value: string | undefined) {
   return { ip: plainIp(value.slice(0, at)), port };
 }
 
-/** `ss -Htulnp` lines → one entry per protocol + port + process. Keeps the process name only. */
-export function parseListening(stdout: string): Listening[] {
+/** A process name as sent: letters, digits and `._@+-` only, at most 32 characters. */
+export const processName = (name: string | undefined) => name?.replace(/[^\w.@+-]/g, '').slice(0, 32) || undefined;
+
+/** One entry per protocol + port + process; loopback only when every address it listens on is loopback. */
+export function groupListening(
+  sockets: { protocol: Protocol; local: { ip: string; port: number }; process?: string }[],
+): Listening[] {
   const byKey = new Map<string, Listening>();
-  for (const line of stdout.split('\n')) {
-    const cols = line.trim().split(/\s+/);
-    const protocol = cols[0] === 'tcp' || cols[0] === 'udp' ? cols[0] : undefined;
-    const local = endpoint(cols[4]);
-    if (!protocol || !local) continue;
-    const name =
-      /users:\(\("([^"]{1,64})"/
-        .exec(line)?.[1]
-        ?.replace(/[^\w.@+-]/g, '')
-        .slice(0, 32) || undefined;
-    const key = `${protocol}/${local.port}/${name ?? ''}`;
+  for (const { protocol, local, process } of sockets) {
+    const key = `${protocol}/${local.port}/${process ?? ''}`;
     const loopback = isLoopback(local.ip);
     const previous = byKey.get(key);
-    byKey.set(key, { protocol, port: local.port, process: name, loopback: (previous?.loopback ?? true) && loopback });
+    byKey.set(key, { protocol, port: local.port, process, loopback: (previous?.loopback ?? true) && loopback });
   }
   return [...byKey.values()].sort((a, b) => a.port - b.port).slice(0, 500);
+}
+
+/** `ss -Htulnp` lines → one entry per protocol + port + process. Keeps the process name only. */
+export function parseListening(stdout: string): Listening[] {
+  return groupListening(
+    stdout.split('\n').flatMap((line) => {
+      const cols = line.trim().split(/\s+/);
+      const protocol = cols[0] === 'tcp' || cols[0] === 'udp' ? cols[0] : undefined;
+      const local = endpoint(cols[4]);
+      if (!protocol || !local) return [];
+      return [{ protocol, local, process: processName(/users:\(\("([^"]{1,64})"/.exec(line)?.[1]) }];
+    }),
+  );
 }
 
 /** Adds remote addresses of established TCP connections to the listening ports they arrived on. */
@@ -143,8 +153,8 @@ export function addPeers(listening: Listening[], stdout: string): Listening[] {
 export const nftArgv = ['nft', '-j', 'list', 'ruleset'];
 export const iptablesArgv = ['iptables-save', '-t', 'filter'];
 
-type Rule = FirewallSummary['rules'][number];
-const maxRules = 300;
+export type Rule = FirewallSummary['rules'][number];
+export const maxRules = 300;
 const hooks: Record<string, Rule['direction']> = { input: 'in', forward: 'in', output: 'out' };
 
 function nftValue(value: unknown): string | undefined {

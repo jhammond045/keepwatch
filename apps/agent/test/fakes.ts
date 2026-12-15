@@ -255,3 +255,224 @@ export function fakeRun(outputs: Record<string, RunResult>, calls: string[][] = 
 
 /** A Linux metrics reader over invented /proc files that never waits. */
 export const fakeMetrics = (run: Run, files = procOut) => linuxMetrics(run, fakeRead(files), async () => {});
+
+/* ---------------------------------------------------------------- macOS */
+
+export const lsofListeningOut = [
+  'p812',
+  'csshd',
+  'f3',
+  'PTCP',
+  'n*:22',
+  'f4',
+  'PTCP',
+  'n*:22',
+  'p990',
+  'ccachesvc',
+  'f6',
+  'PTCP',
+  'n127.0.0.1:6379',
+  'p1500',
+  'cpanel',
+  'f9',
+  'PTCP',
+  'n192.0.2.20:9443',
+  'p600',
+  'cmDNSResponder',
+  'f13',
+  'PUDP',
+  'n*:5353',
+  'f14',
+  'PUDP',
+  'n*:*',
+  'f15',
+  'PUDP',
+  'n192.0.2.20:51000->192.0.2.1:53',
+  'p700',
+  'cprinter (helper)',
+  'f3',
+  'PTCP',
+  'n[::1]:631',
+].join('\n');
+
+export const lsofEstablishedOut = [
+  'p812',
+  'f8',
+  'n192.0.2.20:22->192.0.2.10:51544',
+  'f9',
+  'n192.0.2.20:22->192.0.2.10:51545',
+  'p1500',
+  'f10',
+  'n[::ffff:192.0.2.20]:9443->[::ffff:192.0.2.11]:40001',
+  'f11',
+  'n192.0.2.20:41000->198.51.100.7:443',
+].join('\n');
+
+export const pfInfoOut = 'Status: Enabled for 0 days 01:00:00           Debug: Urgent\n';
+
+export const pfRulesOut = `scrub-anchor "com.apple/*" all fragment reassemble
+anchor "com.apple/*" all
+pass in quick on lo0 all flags S/SA keep state
+block drop in proto tcp from any to any port = 23
+pass in inet proto tcp from 192.0.2.0/24 to any port = 22 flags S/SA keep state label "ssh from lan"
+pass in proto udp from any port 53 to ! 192.0.2.5 port { 6000 6001 } keep state
+block return out quick proto tcp from any to 198.51.100.0/24 port 1000:2000
+pass out all flags S/SA keep state
+`;
+
+const logRow = (fields: Record<string, unknown>) =>
+  JSON.stringify({
+    bootUUID: '00000000-0000-4000-8000-000000000000',
+    threadID: 4242,
+    processID: 77,
+    processImagePath: '/usr/libexec/exampled',
+    subsystem: '',
+    ...fields,
+  });
+
+export const unifiedLogOut = [
+  logRow({
+    messageType: 'Fault',
+    machTimestamp: 1001,
+    timestamp: '2026-10-15 03:58:00.123456-0700',
+    subsystem: 'com.example.sync',
+    eventMessage: 'sync store corrupt',
+  }),
+  logRow({
+    messageType: 'Error',
+    machTimestamp: 1002,
+    timestamp: '2026-10-15 03:59:00.500000-0700',
+    eventMessage: 'login failed: password=hunter2 for user demo',
+  }),
+  logRow({
+    messageType: 'Default',
+    machTimestamp: 1003,
+    timestamp: '2026-10-15 03:59:30.000000-0700',
+    eventMessage: 'x',
+  }),
+  logRow({ messageType: 'Error', machTimestamp: 1004, timestamp: 'yesterday', eventMessage: 'bad time' }),
+  '{"count":4,"finished":1}',
+].join('\n');
+
+const plist = (body: string) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n${body}\n</dict>\n</plist>\n`;
+
+export const diskListOut = plist(`\t<key>AllDisks</key>
+\t<array>
+\t\t<string>disk0</string>
+\t\t<string>disk0s1</string>
+\t\t<string>disk4</string>
+\t</array>
+\t<key>WholeDisks</key>
+\t<array>
+\t\t<string>disk0</string>
+\t\t<string>disk4</string>
+\t\t<string>disk5</string>
+\t</array>`);
+
+export const diskInfoOut = (id: string, extra: string) =>
+  plist(`\t<key>DeviceIdentifier</key>
+\t<string>${id}</string>
+\t<key>IORegistryEntryName</key>
+\t<string>Example Media</string>
+${extra}`);
+
+export const disk0Out = diskInfoOut(
+  'disk0',
+  `\t<key>Internal</key>
+\t<true/>
+\t<key>MediaName</key>
+\t<string>Example SSD 1TB</string>
+\t<key>SMARTStatus</key>
+\t<string>Verified</string>
+\t<key>TotalSize</key>
+\t<integer>1000555581440</integer>
+\t<key>VirtualOrPhysical</key>
+\t<string>Unknown</string>`,
+);
+export const disk4Out = diskInfoOut(
+  'disk4',
+  `\t<key>MediaName</key>
+\t<string>Example USB HDD</string>
+\t<key>SMARTStatus</key>
+\t<string>Failing</string>
+\t<key>Size</key>
+\t<integer>2000398934016</integer>
+\t<key>VirtualOrPhysical</key>
+\t<string>Physical</string>`,
+);
+export const disk5Out = diskInfoOut(
+  'disk5',
+  `\t<key>SMARTStatus</key>
+\t<string>Not Supported</string>
+\t<key>VirtualOrPhysical</key>
+\t<string>Virtual</string>`,
+);
+
+export const sysctlOut = `hw.ncpu: 10
+hw.memsize: 34359738368
+vm.loadavg: { 2.88 3.07 3.58 }
+kern.boottime: { sec = 1760400000, usec = 385437 } Tue Oct 14 00:00:00 2025
+`;
+
+export const vmStatOut = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                   600000.
+Pages active:                                 400000.
+Pages inactive:                               280000.
+Pages speculative:                            170000.
+Pages wired down:                             190000.
+Pages purgeable:                                4000.
+"Translation faults":                    12128377482.
+File-backed pages:                            440000.
+Anonymous pages:                              434000.
+Pages occupied by compressor:                 330000.
+`;
+
+export const darwinMountOut = `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+devfs on /dev (devfs, local, nobrowse)
+/dev/disk3s6 on /System/Volumes/VM (apfs, local, noexec, journaled, noatime, nobrowse)
+/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)
+map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
+/dev/disk6s1 on /Volumes/Example Backup (apfs, local, nodev, nosuid, journaled, noowners)
+/dev/disk6s2 on /Volumes/Example Backup 2 (apfs, local, nodev, nosuid, journaled, noowners)
+/dev/disk7s1 on /Volumes/CARD (msdos, local, nodev, nosuid, noowners)
+//demo@nas.example.test/share on /Volumes/share (smbfs, nodev, nosuid, mounted by demo)
+`;
+
+export const darwinDfOut = `Filesystem     1024-blocks      Used Available Capacity  Mounted on
+/dev/disk3s1s1   970000000  12000000 430000000     3%    /
+/dev/disk6s1    1953314816 900000000 1053314816    47%    /Volumes/Example Backup
+/dev/disk7s1      31154688   2000000  29154688     7%    /Volumes/CARD
+`;
+
+/** Every macOS command, keyed for `fakeRun`. Root view: pf is readable. */
+export const darwinOutputs: Record<string, RunResult> = {
+  docker: { ok: true, code: 0, stdout: dockerOut },
+  'lsof -nP +c 0 -iTCP -sTCP:LISTEN': { ok: true, code: 0, stdout: lsofListeningOut },
+  'lsof -nP -iTCP -sTCP:ESTABLISHED': { ok: true, code: 0, stdout: lsofEstablishedOut },
+  'pfctl -s info': { ok: true, code: 0, stdout: pfInfoOut },
+  'pfctl -s rules': { ok: true, code: 0, stdout: pfRulesOut },
+  'socketfilterfw --getglobalstate': { ok: true, code: 0, stdout: 'Firewall is enabled. (State = 1)\n' },
+  'socketfilterfw --getstealthmode': { ok: true, code: 0, stdout: 'Firewall stealth mode is on\n' },
+  'log show': { ok: true, code: 0, stdout: unifiedLogOut },
+  'diskutil list -plist physical': { ok: true, code: 0, stdout: diskListOut },
+  'diskutil info -plist disk0': { ok: true, code: 0, stdout: disk0Out },
+  'diskutil info -plist disk4': { ok: true, code: 0, stdout: disk4Out },
+  'diskutil info -plist disk5': { ok: true, code: 0, stdout: disk5Out },
+  sysctl: { ok: true, code: 0, stdout: sysctlOut },
+  vm_stat: { ok: true, code: 0, stdout: vmStatOut },
+  mount: { ok: true, code: 0, stdout: darwinMountOut },
+  'df -P -k': { ok: true, code: 0, stdout: darwinDfOut },
+};
+
+/** Two `os.cpus()` samples of two cores: 300 of 1000 ms busy in between. */
+export const osCpuSamples = [
+  [
+    { times: { user: 1000, nice: 0, sys: 500, idle: 8500, irq: 0 } },
+    { times: { user: 1000, nice: 0, sys: 500, idle: 8500, irq: 0 } },
+  ],
+  [
+    { times: { user: 1100, nice: 0, sys: 550, idle: 8850, irq: 0 } },
+    { times: { user: 1100, nice: 0, sys: 550, idle: 8850, irq: 0 } },
+  ],
+];

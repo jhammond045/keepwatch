@@ -7,14 +7,33 @@ import { existsSync } from 'node:fs';
 export type RunResult = { ok: true; code: number; stdout: string } | { ok: false; reason: string };
 export type Run = (argv: string[]) => Promise<RunResult>;
 
+export type Platform = 'linux' | 'darwin';
+
 export const trustedDirs = ['/usr/bin', '/usr/sbin', '/bin', '/sbin'];
+/**
+ * macOS only, and only for the one tool each: the Application Firewall tool, smartctl from Homebrew and the Docker
+ * Desktop CLI. Homebrew directories belong to the Homebrew user, so only install smartctl there if you trust that
+ * user as much as root.
+ */
+export const darwinToolDirs: Record<string, string[]> = {
+  socketfilterfw: ['/usr/libexec/ApplicationFirewall'],
+  smartctl: ['/opt/homebrew/sbin', '/usr/local/sbin'],
+  docker: ['/usr/local/bin'],
+};
 const env = { PATH: trustedDirs.join(':'), LANG: 'C', LC_ALL: 'C' };
 const killGraceMs = 2000;
 
+export const currentPlatform = (): Platform => (process.platform === 'darwin' ? 'darwin' : 'linux');
+
 /** First `dir/command` that exists. `exists` is swappable for tests. */
-export function resolveTool(command: string, exists: (file: string) => boolean = existsSync) {
+export function resolveTool(
+  command: string,
+  exists: (file: string) => boolean = existsSync,
+  platform: Platform = currentPlatform(),
+) {
   if (!/^[\w.+-]+$/.test(command)) return;
-  return trustedDirs.map((dir) => `${dir}/${command}`).find(exists);
+  const dirs = platform === 'darwin' ? [...trustedDirs, ...(darwinToolDirs[command] ?? [])] : trustedDirs;
+  return dirs.map((dir) => `${dir}/${command}`).find(exists);
 }
 
 /**

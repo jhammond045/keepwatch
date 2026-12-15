@@ -1,6 +1,34 @@
+import {
+  alfStateArgv,
+  alfStealthArgv,
+  darwinFirewall,
+  diskInfoArgv,
+  diskListArgv,
+  logArgv,
+  lsofEstablishedArgv,
+  lsofListeningArgv,
+  lsofPeers,
+  parseAlf,
+  parseDiskInfo,
+  parseDiskList,
+  parseLsofListening,
+  parsePfRules,
+  parseUnifiedLog,
+  pfEnabled,
+  pfInfoArgv,
+  pfRulesArgv,
+} from './darwin';
 import type { MetricsReader } from './metrics';
-import { type AgentReport, type FirewallSummary, fitReport, type SmartDisk, type Source } from './report';
-import type { Run, RunResult } from './run';
+import {
+  type AgentReport,
+  type FirewallSummary,
+  fitReport,
+  type JournalLine,
+  type Listening,
+  type SmartDisk,
+  type Source,
+} from './report';
+import type { Platform, Run, RunResult } from './run';
 import {
   addPeers,
   dockerArgv,
@@ -31,6 +59,8 @@ export interface CollectOptions {
   now: Date;
   /** CPU, memory, load, uptime and file systems. Created once and reused: it keeps the last CPU sample. */
   metrics?: MetricsReader;
+  /** Which commands to run. Linux unless set. */
+  platform?: Platform;
 }
 
 type Skip = { source: Source; reason: string };
@@ -41,16 +71,18 @@ const ran = (result: RunResult, anyExit = false): result is Ran => result.ok && 
 const reason = (result: RunResult) =>
   result.ok ? (result.code ? `exit ${result.code}` : 'unreadable output') : result.reason;
 
-async function firewall(run: Run): Promise<FirewallSummary | string> {
-  const nft = await run(nftArgv);
-  const fromNft = ran(nft) ? parseNft(nft.stdout) : undefined;
-  if (fromNft?.rules.length) return fromNft;
-  const iptables = await run(iptablesArgv);
-  const fromIptables = ran(iptables) ? parseIptables(iptables.stdout) : undefined;
-  return fromIptables ?? fromNft ?? `nft ${reason(nft)}, iptables ${reason(iptables)}`;
+/** A source's data, or why it couldn't be read. */
+type Read<T> = Promise<T | string>;
+
+interface Sources {
+  sockets(): Read<Listening[]>;
+  firewall(): Read<FirewallSummary>;
+  journal(since: Date, now: Date): Read<JournalLine[]>;
+  disks(): Read<SmartDisk[]>;
 }
 
-async function disks(run: Run): Promise<SmartDisk[] | string> {
+/** smartctl: a scan, then each device. */
+async function smart(run: Run): Promise<SmartDisk[] | string> {
   const scan = await run(smartScanArgv);
   if (!ran(scan, true)) return reason(scan);
   const results = await Promise.all(
@@ -62,37 +94,97 @@ async function disks(run: Run): Promise<SmartDisk[] | string> {
   return results.filter((disk) => disk !== undefined);
 }
 
+const linux = (run: Run): Sources => ({
+  async sockets() {
+    const [listening, established] = await Promise.all([run(listeningArgv), run(establishedArgv)]);
+    if (!ran(listening)) return reason(listening);
+    return addPeers(parseListening(listening.stdout), ran(established) ? established.stdout : '');
+  },
+  async firewall() {
+    const nft = await run(nftArgv);
+    const fromNft = ran(nft) ? parseNft(nft.stdout) : undefined;
+    if (fromNft?.rules.length) return fromNft;
+    const iptables = await run(iptablesArgv);
+    const fromIptables = ran(iptables) ? parseIptables(iptables.stdout) : undefined;
+    return fromIptables ?? fromNft ?? `nft ${reason(nft)}, iptables ${reason(iptables)}`;
+  },
+  async journal(since) {
+    const journal = await run(journalArgv(since));
+    return ran(journal) ? parseJournal(journal.stdout) : reason(journal);
+  },
+  disks: () => smart(run),
+});
+
+/** lsof exits 1 when nothing matches. */
+const lsofRan = (result: RunResult): result is Ran => result.ok && (result.code === 0 || result.code === 1);
+
+const darwin = (run: Run): Sources => ({
+  async sockets() {
+    const [listening, established] = await Promise.all([run(lsofListeningArgv), run(lsofEstablishedArgv)]);
+    if (!lsofRan(listening)) return reason(listening);
+    return addPeers(parseLsofListening(listening.stdout), lsofRan(established) ? lsofPeers(established.stdout) : '');
+  },
+  async firewall() {
+    const [info, state, stealth] = await Promise.all([run(pfInfoArgv), run(alfStateArgv), run(alfStealthArgv)]);
+    // pfctl needs root. Its rules only count when pf is enabled.
+    let pf: ReturnType<typeof parsePfRules> | undefined;
+    if (ran(info) && pfEnabled(info.stdout)) {
+      const rules = await run(pfRulesArgv);
+      pf = ran(rules) ? parsePfRules(rules.stdout) : undefined;
+    }
+    const alf = ran(state) ? parseAlf(state.stdout, ran(stealth) ? stealth.stdout : '') : undefined;
+    return darwinFirewall(pf, alf) ?? `pfctl ${reason(info)}, socketfilterfw ${reason(state)}`;
+  },
+  async journal(since, now) {
+    const log = await run(logArgv(since, now));
+    return ran(log) ? parseUnifiedLog(log.stdout) : reason(log);
+  },
+  async disks() {
+    // smartctl when installed (Homebrew), else diskutil's SMART status.
+    const fromSmart = await smart(run);
+    if (typeof fromSmart !== 'string' && fromSmart.length) return fromSmart;
+    const list = await run(diskListArgv);
+    if (!ran(list))
+      return typeof fromSmart === 'string' ? `smartctl ${fromSmart}, diskutil ${reason(list)}` : reason(list);
+    const disks = await Promise.all(
+      parseDiskList(list.stdout).map(async (disk) => {
+        const info = await run(diskInfoArgv(disk));
+        return ran(info) ? parseDiskInfo(info.stdout) : undefined;
+      }),
+    );
+    return disks.filter((disk) => disk !== undefined);
+  },
+});
+
 /** Reads every source (in parallel, each bounded by the runner) and builds one report under the size cap. */
 export async function collect(run: Run, options: CollectOptions): Promise<AgentReport> {
   const skipped: Skip[] = [];
-  const skip = (source: Source, reason: string) => {
-    skipped.push({ source, reason: reason.slice(0, 120) });
+  const keep = <T>(source: Source, value: T | string | undefined) => {
+    if (typeof value !== 'string') return value;
+    skipped.push({ source, reason: value.slice(0, 120) });
     return undefined;
   };
-  const [docker, listening, established, fw, journal, smart, usage] = await Promise.all([
+  const sources = options.platform === 'darwin' ? darwin(run) : linux(run);
+  const [docker, sockets, firewall, journal, disks, usage] = await Promise.all([
     run(dockerArgv),
-    run(listeningArgv),
-    run(establishedArgv),
-    firewall(run),
-    run(journalArgv(options.since)),
-    disks(run),
+    sources.sockets(),
+    sources.firewall(),
+    sources.journal(options.since, options.now),
+    sources.disks(),
     options.metrics?.(),
   ]);
-  const sockets = ran(listening)
-    ? addPeers(parseListening(listening.stdout), ran(established) ? established.stdout : '')
-    : skip('sockets', reason(listening));
   return fitReport({
     hostId: options.hostId,
     hostname: options.hostname,
     at: options.now.toISOString(),
     agent: agentVersion,
     intervalSeconds: options.intervalSeconds,
-    containers: ran(docker) ? parseDocker(docker.stdout) : skip('docker', reason(docker)),
-    listening: sockets,
-    firewall: typeof fw === 'string' ? skip('firewall', fw) : fw,
-    journal: ran(journal) ? parseJournal(journal.stdout) : skip('journal', reason(journal)),
-    disks: typeof smart === 'string' ? skip('smart', smart) : smart,
-    metrics: typeof usage === 'string' ? skip('metrics', usage) : usage,
+    containers: keep('docker', ran(docker) ? parseDocker(docker.stdout) : reason(docker)),
+    listening: keep('sockets', sockets),
+    firewall: keep('firewall', firewall),
+    journal: keep('journal', journal),
+    disks: keep('smart', disks),
+    metrics: keep('metrics', usage),
     skipped: skipped.length ? skipped : undefined,
   });
 }

@@ -1,9 +1,11 @@
 /**
  * Host usage: CPU, memory, load, uptime and file system usage. On Linux it reads a fixed list of `/proc` files (no
- * command) and runs `df` for local disk file systems only. CPU is the busy share between two `/proc/stat` samples, so
- * the reader keeps the last sample between reports.
+ * command); on macOS it runs `sysctl`, `vm_stat` and `mount`, and reads CPU times from the kernel through `os.cpus()`.
+ * Both run `df` for local disk file systems only. CPU is the busy share between two samples, so the reader keeps the
+ * last sample between reports.
  */
 import { readFile } from 'node:fs/promises';
+import { cpus as osCpus } from 'node:os';
 import type { Filesystem, HostMetrics } from './report';
 import type { Run } from './run';
 
@@ -124,7 +126,7 @@ export function parseMounts(text: string): { mount: string; type: string }[] {
 /** `df` on the given mounts only, so it never touches a network or hung mount. POSIX output, 1024-byte blocks. */
 export const dfArgv = (mounts: string[]) => ['df', '-P', '-k', '--', ...mounts];
 
-/** `df -P -k` lines → usage for the mounts asked for. */
+/** `df -P -k` lines → usage for the mounts asked for. Linux and macOS print the same columns. */
 export function parseDf(stdout: string, mounts: { mount: string; type: string }[]): Filesystem[] {
   const types = new Map(mounts.map((m) => [m.mount, m.type]));
   const seen = new Set<string>();
@@ -134,8 +136,11 @@ export function parseDf(stdout: string, mounts: { mount: string; type: string }[
     const mount = match?.[4];
     const type = mount === undefined ? undefined : types.get(mount);
     if (!match || mount === undefined || !type || seen.has(mount)) continue;
-    const used = Number(match[2]) * 1024;
-    const total = used + Number(match[3]) * 1024;
+    const size = Number(match[1]) * 1024;
+    const available = Number(match[3]) * 1024;
+    // APFS volumes share their container's space: the container's use is its size minus what is still available.
+    const used = type === 'apfs' ? Math.max(0, size - available) : Number(match[2]) * 1024;
+    const total = type === 'apfs' ? size : used + available;
     if (!(total > 0)) continue;
     seen.add(mount);
     out.push({ mount, type, used, total });
@@ -143,7 +148,114 @@ export function parseDf(stdout: string, mounts: { mount: string; type: string }[
   return out;
 }
 
-/* ------------------------------------------------------------- reader */
+/* ------------------------------------------------------------- macOS */
+
+export const sysctlArgv = ['sysctl', 'hw.ncpu', 'hw.memsize', 'vm.loadavg', 'kern.boottime'];
+export const vmStatArgv = ['vm_stat'];
+export const mountArgv = ['mount'];
+
+/** `sysctl hw.ncpu hw.memsize vm.loadavg kern.boottime` → CPU count, memory size, load and uptime. */
+export function parseSysctl(stdout: string, nowMs: number) {
+  const value = (key: string) => new RegExp(`^${key.replace('.', '\\.')}: (.+)$`, 'm').exec(stdout)?.[1]?.trim();
+  const cpus = decimal(value('hw.ncpu'));
+  const total = decimal(value('hw.memsize'));
+  const load = parseLoadavg(value('vm.loadavg')?.replace(/[{}]/g, '') ?? '');
+  const boot = decimal(/sec = (\d+)/.exec(value('kern.boottime') ?? '')?.[1]);
+  const uptimeSeconds = boot === undefined ? undefined : Math.floor(nowMs / 1000 - boot);
+  return {
+    cpus: cpus || undefined,
+    total: total || undefined,
+    load,
+    uptimeSeconds: uptimeSeconds !== undefined && uptimeSeconds >= 0 ? uptimeSeconds : undefined,
+  };
+}
+
+/**
+ * `vm_stat` → bytes in use, as Activity Monitor counts it: app memory (anonymous minus purgeable), wired, and what
+ * the compressor occupies. File cache is free to reclaim, so it isn't counted.
+ */
+export function parseVmStat(stdout: string) {
+  const pageSize = decimal(/page size of (\d+) bytes/.exec(stdout)?.[1]);
+  const pages = (name: string) => decimal(new RegExp(`^${name}:\\s+(\\d+)\\.$`, 'm').exec(stdout)?.[1]);
+  const anonymous = pages('Anonymous pages');
+  const wired = pages('Pages wired down');
+  if (!pageSize || anonymous === undefined || wired === undefined) return;
+  const app = Math.max(0, anonymous - (pages('Pages purgeable') ?? 0));
+  return (app + wired + (pages('Pages occupied by compressor') ?? 0)) * pageSize;
+}
+
+const darwinFsTypes = new Set(['apfs', 'hfs', 'msdos', 'exfat', 'ntfs']);
+
+/**
+ * `mount` → local disk mounts the user can see: `/` and external disks. System volumes (`nobrowse`) share the startup
+ * disk's container, so they are left out, as is any later volume of a container already listed.
+ */
+export function parseDarwinMounts(stdout: string): { mount: string; type: string }[] {
+  const containers = new Set<string>();
+  const out: { mount: string; type: string }[] = [];
+  for (const line of stdout.split('\n')) {
+    const match = /^(\S+) on (\/.*) \(([^,)]+)((?:, [^,)]+)*)\)$/.exec(line);
+    if (!match) continue;
+    const [, device = '', mount = '', type = '', flags = ''] = match;
+    const options = flags.split(', ').map((flag) => flag.trim());
+    if (!darwinFsTypes.has(type) || !options.includes('local') || options.includes('nobrowse')) continue;
+    if (mount.length > 128 || /\p{Cc}/u.test(mount)) continue;
+    const container = /^\/dev\/(disk\d+)/.exec(device)?.[1] ?? device;
+    if (containers.has(container)) continue;
+    containers.add(container);
+    out.push({ mount, type });
+    if (out.length >= maxFilesystems) break;
+  }
+  return out;
+}
+
+/** Busy and total CPU time across all cores, from `os.cpus()` (the kernel's per-core counters on macOS). */
+export function cpuTimesFromOs(
+  list: { times: { user: number; nice: number; sys: number; idle: number; irq: number } }[],
+) {
+  if (!list.length) return;
+  let busy = 0;
+  let total = 0;
+  for (const { times } of list) {
+    const used = times.user + times.nice + times.sys + times.irq;
+    busy += used;
+    total += used + times.idle;
+  }
+  return total > 0 ? { busy, total, cpus: list.length } : undefined;
+}
+
+/* ------------------------------------------------------------- readers */
+
+type Sleep = (ms: number) => Promise<unknown>;
+
+/** CPU % between this call and the last; the first call takes two samples `firstSampleMs` apart. */
+function cpuMeter(sample: () => Promise<CpuTimes | undefined>, sleep: Sleep, firstSampleMs: number) {
+  let previous: CpuTimes | undefined;
+  return async () => {
+    let before = previous;
+    if (!before) {
+      before = await sample();
+      await sleep(firstSampleMs);
+    }
+    const now = await sample();
+    previous = now;
+    return { pct: before && now ? cpuPct(before, now) : undefined, cpus: now?.cpus || undefined };
+  };
+}
+
+async function usage(run: Run, mounts: { mount: string; type: string }[]) {
+  if (!mounts.length) return;
+  // df exits 1 when one mount can't be read; the others are still printed.
+  const result = await run(dfArgv(mounts.map((m) => m.mount)));
+  const filesystems = result.ok ? parseDf(result.stdout, mounts) : [];
+  return filesystems.length ? filesystems : undefined;
+}
+
+/** Drops empty fields; nothing at all becomes the reason. */
+function found(metrics: HostMetrics, reason: string): HostMetrics | string {
+  const fields = Object.fromEntries(Object.entries(metrics).filter(([, value]) => value !== undefined));
+  return Object.keys(fields).length ? (fields as HostMetrics) : reason;
+}
 
 /**
  * Linux metrics from `/proc` and `df`. The first call samples `/proc/stat` twice, `firstSampleMs` apart; later calls
@@ -152,44 +264,69 @@ export function parseDf(stdout: string, mounts: { mount: string; type: string }[
 export function linuxMetrics(
   run: Run,
   read: ReadFile = readProc,
-  sleep: (ms: number) => Promise<unknown> = Bun.sleep,
+  sleep: Sleep = Bun.sleep,
   firstSampleMs = 1000,
 ): MetricsReader {
-  let previous: CpuTimes | undefined;
-  const cpu = async () => {
-    let before = previous;
-    if (!before) {
-      before = parseCpuTimes((await read('/proc/stat')) ?? '');
-      await sleep(firstSampleMs);
-    }
-    const now = parseCpuTimes((await read('/proc/stat')) ?? '');
-    previous = now;
-    return { pct: before && now ? cpuPct(before, now) : undefined, cpus: now?.cpus || undefined };
-  };
-  const filesystems = async () => {
-    const mounts = parseMounts((await read('/proc/self/mounts')) ?? '');
-    if (!mounts.length) return;
-    // df exits 1 when one mount can't be read; the others are still printed.
-    const result = await run(dfArgv(mounts.map((m) => m.mount)));
-    return result.ok ? parseDf(result.stdout, mounts) : undefined;
-  };
+  const cpu = cpuMeter(async () => parseCpuTimes((await read('/proc/stat')) ?? ''), sleep, firstSampleMs);
   return async () => {
-    const [processor, meminfo, loadavg, uptime, fs] = await Promise.all([
+    const [processor, meminfo, loadavg, uptime, filesystems] = await Promise.all([
       cpu(),
       read('/proc/meminfo'),
       read('/proc/loadavg'),
       read('/proc/uptime'),
-      filesystems(),
+      read('/proc/self/mounts').then((mounts) => usage(run, parseMounts(mounts ?? ''))),
     ]);
-    const metrics: HostMetrics = {
-      cpuPct: processor.pct,
-      cpus: processor.cpus,
-      memory: meminfo ? parseMeminfo(meminfo) : undefined,
-      load: loadavg ? parseLoadavg(loadavg) : undefined,
-      uptimeSeconds: uptime ? parseUptime(uptime) : undefined,
-      filesystems: fs?.length ? fs : undefined,
-    };
-    const found = Object.fromEntries(Object.entries(metrics).filter(([, value]) => value !== undefined));
-    return Object.keys(found).length ? (found as HostMetrics) : 'unreadable /proc';
+    return found(
+      {
+        cpuPct: processor.pct,
+        cpus: processor.cpus,
+        memory: meminfo ? parseMeminfo(meminfo) : undefined,
+        load: loadavg ? parseLoadavg(loadavg) : undefined,
+        uptimeSeconds: uptime ? parseUptime(uptime) : undefined,
+        filesystems,
+      },
+      'unreadable /proc',
+    );
   };
 }
+
+/** macOS metrics from `os.cpus()`, `sysctl`, `vm_stat`, `mount` and `df`. */
+export function darwinMetrics(
+  run: Run,
+  cpus: () => Parameters<typeof cpuTimesFromOs>[0] = osCpus,
+  sleep: Sleep = Bun.sleep,
+  now: () => number = Date.now,
+  firstSampleMs = 1000,
+): MetricsReader {
+  const cpu = cpuMeter(async () => cpuTimesFromOs(cpus()), sleep, firstSampleMs);
+  const stdout = async (argv: string[]) => {
+    const result = await run(argv);
+    return result.ok && result.code === 0 ? result.stdout : '';
+  };
+  return async () => {
+    const [processor, sysctl, vmStat, filesystems] = await Promise.all([
+      cpu(),
+      stdout(sysctlArgv),
+      stdout(vmStatArgv),
+      stdout(mountArgv).then((mounts) => usage(run, parseDarwinMounts(mounts))),
+    ]);
+    const system = parseSysctl(sysctl, now());
+    const used = parseVmStat(vmStat);
+    return found(
+      {
+        cpuPct: processor.pct,
+        cpus: system.cpus ?? processor.cpus,
+        memory:
+          system.total && used !== undefined ? { used: Math.min(used, system.total), total: system.total } : undefined,
+        load: system.load,
+        uptimeSeconds: system.uptimeSeconds,
+        filesystems,
+      },
+      'sysctl and vm_stat unreadable',
+    );
+  };
+}
+
+/** The metrics reader for this platform. */
+export const metricsFor = (platform: 'linux' | 'darwin', run: Run) =>
+  platform === 'darwin' ? darwinMetrics(run) : linuxMetrics(run);

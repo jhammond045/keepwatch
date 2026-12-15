@@ -59,8 +59,8 @@ test('missing tools are skipped with a reason; iptables is the firewall fallback
   expect(report.firewall?.backend).toBe('iptables');
   expect(report.containers).toBeUndefined();
   expect(report.skipped).toEqual([
-    { source: 'sockets', reason: 'timed out' },
     { source: 'docker', reason: 'not installed' },
+    { source: 'sockets', reason: 'timed out' },
     { source: 'journal', reason: 'exit 1' },
     { source: 'smart', reason: 'not installed' },
     { source: 'metrics', reason: 'unreadable /proc' },
