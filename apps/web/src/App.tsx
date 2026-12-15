@@ -1,27 +1,38 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { lazy, Suspense } from 'react';
+import { type ComponentType, lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { ApiError, isForcedDemo } from './api/client';
 import { useSession } from './api/queries';
 import { DemoBanner } from './components/DemoBanner';
 import { Hoot } from './components/Hoot';
+import { UpdateReady } from './components/UpdateReady';
 import { AppProvider } from './context/AppContext';
 import { LoginPage, LoginSurface } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
+import { lazyPageLoaded } from './pwa/register';
 
-const AgentsPage = lazy(() => import('./pages/AgentsPage').then((m) => ({ default: m.AgentsPage })));
-const ActionsPage = lazy(() => import('./pages/ActionsPage').then((m) => ({ default: m.ActionsPage })));
-const AppsPage = lazy(() => import('./pages/AppsPage').then((m) => ({ default: m.AppsPage })));
-const AssistantPage = lazy(() => import('./pages/AssistantPage').then((m) => ({ default: m.AssistantPage })));
-const BackupsPage = lazy(() => import('./pages/BackupsPage').then((m) => ({ default: m.BackupsPage })));
-const HostDetailPage = lazy(() => import('./pages/HostDetailPage').then((m) => ({ default: m.HostDetailPage })));
-const HostsPage = lazy(() => import('./pages/HostsPage').then((m) => ({ default: m.HostsPage })));
-const LogsPage = lazy(() => import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })));
-const MonitorsPage = lazy(() => import('./pages/MonitorsPage').then((m) => ({ default: m.MonitorsPage })));
-const NetworkPage = lazy(() => import('./pages/NetworkPage').then((m) => ({ default: m.NetworkPage })));
-const SecurityPage = lazy(() => import('./pages/SecurityPage').then((m) => ({ default: m.SecurityPage })));
-const ServicesPage = lazy(() => import('./pages/ServicesPage').then((m) => ({ default: m.ServicesPage })));
-const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+/** A page whose code loads on first visit. Loading clears the one-time reload after a failed load (register.ts). */
+function page(load: () => Promise<ComponentType>) {
+  return lazy(async () => {
+    const Page = await load();
+    lazyPageLoaded();
+    return { default: Page };
+  });
+}
+
+const AgentsPage = page(() => import('./pages/AgentsPage').then((m) => m.AgentsPage));
+const ActionsPage = page(() => import('./pages/ActionsPage').then((m) => m.ActionsPage));
+const AppsPage = page(() => import('./pages/AppsPage').then((m) => m.AppsPage));
+const AssistantPage = page(() => import('./pages/AssistantPage').then((m) => m.AssistantPage));
+const BackupsPage = page(() => import('./pages/BackupsPage').then((m) => m.BackupsPage));
+const HostDetailPage = page(() => import('./pages/HostDetailPage').then((m) => m.HostDetailPage));
+const HostsPage = page(() => import('./pages/HostsPage').then((m) => m.HostsPage));
+const LogsPage = page(() => import('./pages/LogsPage').then((m) => m.LogsPage));
+const MonitorsPage = page(() => import('./pages/MonitorsPage').then((m) => m.MonitorsPage));
+const NetworkPage = page(() => import('./pages/NetworkPage').then((m) => m.NetworkPage));
+const SecurityPage = page(() => import('./pages/SecurityPage').then((m) => m.SecurityPage));
+const ServicesPage = page(() => import('./pages/ServicesPage').then((m) => m.ServicesPage));
+const SettingsPage = page(() => import('./pages/SettingsPage').then((m) => m.SettingsPage));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -73,6 +84,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter basename={import.meta.env.BASE_URL}>
         <DemoBanner />
+        <UpdateReady />
         <Routes>
           <Route path="/login" element={isForcedDemo() ? <Navigate to="/" replace /> : <LoginPage />} />
           <Route element={<AuthGate />}>
