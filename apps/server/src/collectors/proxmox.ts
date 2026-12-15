@@ -1,9 +1,9 @@
 import { isIP } from 'node:net';
-import type { BackupsView, HostDetail, PendingChange, StoragePool, Usage } from '@keepwatch/shared';
+import type { BackupsView, HostDetail, PendingChange, Status, StoragePool, Usage } from '@keepwatch/shared';
 import { z } from 'zod';
 import type { Config } from '../config';
 import { readSecret } from '../config';
-import { diskStatus, percent, usagePct } from '../rules';
+import { type DiskCheck, type DiskThresholds, diskCheck, diskReason, percent, usagePct } from '../rules';
 import type { MetricSample } from '../store/db';
 import { bucket, epoch, HOUR, iso } from '../time';
 import { batch, type Fetch, flag, num, obj, type RecordData, record, records, sourceJson, str } from './http';
@@ -116,6 +116,7 @@ export function mapGuest(
   pending: RecordData[],
   snapshots: RecordData[],
   address?: string,
+  thresholds?: DiskThresholds,
 ): HostDetail {
   const vmid = num(summary.vmid);
   if (vmid === undefined) throw new CollectorError('Proxmox guest has no VM ID');
@@ -124,11 +125,11 @@ export function mapGuest(
   const paused = data.status === 'paused' || data.qmpstatus === 'paused';
   const online = data.status === 'running' && !paused;
   const disk = usage(data.disk, data.maxdisk);
-  const pct = usagePct(disk);
+  const full = diskCheck(disk, thresholds);
   const cpu = num(data.cpu);
   const status = online
-    ? pct !== undefined && pct > 90
-      ? diskStatus(pct)
+    ? full.status === 'warn' || full.status === 'crit'
+      ? full.status
       : 'ok'
     : data.status === 'stopped' || paused
       ? 'down'
@@ -140,14 +141,7 @@ export function mapGuest(
     parentId: nodeId(node),
     vmid,
     status,
-    reason:
-      status === 'down'
-        ? paused
-          ? 'Guest paused'
-          : 'Guest stopped'
-        : pct !== undefined && pct > 90
-          ? `Disk ${Math.round(pct)}%`
-          : undefined,
+    reason: status === 'down' ? (paused ? 'Guest paused' : 'Guest stopped') : diskReason(full),
     ip: address ?? guestIp(config),
     os: str(config.ostype),
     uptimeSeconds: num(data.uptime),
@@ -170,7 +164,7 @@ export function mapGuest(
   };
 }
 
-function mapPools(storage: RecordData[]): StoragePool[] {
+function mapPools(storage: RecordData[], thresholds?: DiskThresholds): StoragePool[] {
   return storage.flatMap((row) => {
     const id = str(row.storage);
     const size = usage(row.used, row.total);
@@ -181,13 +175,31 @@ function mapPools(storage: RecordData[]): StoragePool[] {
         name: id,
         type: str(row.type) ?? 'unknown',
         usage: size,
-        status: flag(row.active) ? diskStatus(usagePct(size)) : 'unknown',
+        status: flag(row.active) ? diskCheck(size, thresholds).status : 'unknown',
       },
     ];
   });
 }
 
-function mapNode(summary: RecordData, status: RecordData, storage: RecordData[], details?: HostDetail): HostDetail {
+/** The fullest of a node's root disk and storage pools: worst status, then highest use. */
+function worstDisk(checks: DiskCheck[]): DiskCheck {
+  const rank: Record<Status, number> = { unknown: -1, ok: 0, warn: 1, crit: 2, down: 3 };
+  return checks.reduce<DiskCheck>(
+    (worst, check) =>
+      rank[check.status] > rank[worst.status] || (check.status === worst.status && (check.pct ?? 0) > (worst.pct ?? 0))
+        ? check
+        : worst,
+    { status: 'unknown', byFreeSpace: false },
+  );
+}
+
+function mapNode(
+  summary: RecordData,
+  status: RecordData,
+  storage: RecordData[],
+  details?: HostDetail,
+  thresholds?: DiskThresholds,
+): HostDetail {
   const name = str(summary.node);
   if (!name) throw new CollectorError('Proxmox node has no name');
   const online = summary.status === 'online';
@@ -206,15 +218,15 @@ function mapNode(summary: RecordData, status: RecordData, storage: RecordData[],
   const cpu = num(status.cpu ?? summary.cpu);
   const root = obj(status.rootfs);
   const mem = obj(status.memory);
-  const pools = mapPools(storage);
+  const pools = mapPools(storage, thresholds);
   const disk = usage(root.used, root.total) ?? usage(summary.disk, summary.maxdisk);
-  const maxDisk = Math.max(usagePct(disk) ?? 0, ...pools.map((pool) => usagePct(pool.usage) ?? 0));
+  const full = worstDisk([disk, ...pools.map((pool) => pool.usage)].map((item) => diskCheck(item, thresholds)));
   return {
     id: nodeId(name),
     name,
     kind: 'hypervisor',
-    status: diskStatus(maxDisk),
-    reason: maxDisk > 90 ? `Disk ${Math.round(maxDisk)}%` : undefined,
+    status: full.status === 'unknown' ? 'ok' : full.status,
+    reason: diskReason(full),
     ip: ip(summary.ip),
     model: str(obj(status.cpuinfo).model),
     uptimeSeconds: num(status.uptime ?? summary.uptime),
@@ -252,7 +264,7 @@ function averageHistory(hostId: string, rows: RecordData[], step: number, before
   return [...points.values()].map(({ sample }) => sample);
 }
 
-async function guests(get: PveGet, path: string, name: string, kind: GuestKind) {
+async function guests(get: PveGet, path: string, name: string, kind: GuestKind, thresholds?: DiskThresholds) {
   const list = await get(`${path}/${kind}`, records);
   return batch(
     list.filter(({ template }) => !flag(template)),
@@ -268,7 +280,7 @@ async function guests(get: PveGet, path: string, name: string, kind: GuestKind) 
         get(`${guest}/snapshot`, records),
         readGuestIp(get, guest, kind, config.agent),
       ]);
-      return mapGuest(kind, name, summary, current, config, pending, snapshots, address);
+      return mapGuest(kind, name, summary, current, config, pending, snapshots, address, thresholds);
     },
   );
 }
@@ -321,6 +333,7 @@ export function proxmoxCollector(config: ProxmoxConfig, timeZone = 'UTC', fetche
                 {},
                 [],
                 previous.find(({ id }) => id === nodeId(name)),
+                ctx.disk,
               ),
               ...previous
                 .filter(({ parentId }) => parentId === nodeId(name))
@@ -337,9 +350,9 @@ export function proxmoxCollector(config: ProxmoxConfig, timeZone = 'UTC', fetche
         }
         const status = await get(`${path}/status`, record);
         const storage = await get(`${path}/storage`, records);
-        const host = mapNode(row, status, storage);
-        const vms = await guests(get, path, name, 'qemu');
-        const containers = await guests(get, path, name, 'lxc');
+        const host = mapNode(row, status, storage, undefined, ctx.disk);
+        const vms = await guests(get, path, name, 'qemu', ctx.disk);
+        const containers = await guests(get, path, name, 'lxc', ctx.disk);
         if (now - (historyFetched.get(name) ?? -Infinity) >= HOUR) {
           const month = await get(`${path}/rrddata?timeframe=month`, records);
           const day = await get(`${path}/rrddata?timeframe=day`, records);

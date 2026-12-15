@@ -2,7 +2,7 @@ import { isIP } from 'node:net';
 import type { HostDetail, PortBinding, ServiceSummary, Usage } from '@keepwatch/shared';
 import { z } from 'zod';
 import { type Config, readSecret } from '../config';
-import { diskStatus, percent, usagePct } from '../rules';
+import { type DiskThresholds, diskCheck, diskReason, percent } from '../rules';
 import { epoch } from '../time';
 import { batch, type Fetch, num, obj, type RecordData, records, SourceHttpError, sourceJson, str } from './http';
 import { hostMetrics } from './metrics';
@@ -62,12 +62,13 @@ function container(row: RecordData, hostId: string, legacy: boolean): ServiceSum
   };
 }
 
-function mapSystem(system: RecordData, stats: RecordData, id: string): HostDetail {
+function mapSystem(system: RecordData, stats: RecordData, id: string, thresholds?: DiskThresholds): HostDetail {
   const info = obj(system.info);
   const up = system.status === 'up';
   const address = str(system.host);
   const disk = up ? usage(stats.du, stats.d, GB) : undefined;
-  const pct = usagePct(disk) ?? num(info.dp);
+  const full = diskCheck(disk ?? num(info.dp), thresholds);
+  const diskTripped = full.status === 'warn' || full.status === 'crit';
   const cpu = num(stats.cpu ?? info.cpu);
   const mem = Array.isArray(stats.mem) ? (stats.mem as unknown[]) : [];
   return {
@@ -75,19 +76,8 @@ function mapSystem(system: RecordData, stats: RecordData, id: string): HostDetai
     name: str(system.name) ?? id,
     ip: address && isIP(address) ? address : undefined,
     kind: 'device',
-    status: up
-      ? pct !== undefined && pct > 90
-        ? diskStatus(pct)
-        : 'ok'
-      : system.status === 'down'
-        ? 'down'
-        : 'unknown',
-    reason:
-      system.status === 'down'
-        ? 'Beszel system is down'
-        : up && pct !== undefined && pct > 90
-          ? `Disk ${Math.round(pct)}%`
-          : undefined,
+    status: up ? (diskTripped ? full.status : 'ok') : system.status === 'down' ? 'down' : 'unknown',
+    reason: system.status === 'down' ? 'Beszel system is down' : up ? diskReason(full) : undefined,
     model: str(info.m),
     uptimeSeconds: up ? num(info.u) : undefined,
     cpuPct: up && cpu !== undefined ? percent(cpu) : undefined,
@@ -161,7 +151,7 @@ export function beszelCollector(config: BeszelConfig, fetcher: Fetch = fetch): C
         const id = str(system.id);
         if (!id || !/^[a-z0-9_-]+$/i.test(id)) throw new CollectorError('Beszel system has an invalid ID');
         const stats = system.status === 'up' ? obj((await latest('system_stats', id))?.stats) : {};
-        const host = mapSystem(system, stats, id);
+        const host = mapSystem(system, stats, id, ctx.disk);
         const historical =
           containers === undefined && system.status === 'up' ? (await latest('container_stats', id))?.stats : undefined;
         const rows = containers?.filter((row) => row.system === id) ?? records.safeParse(historical).data ?? [];

@@ -316,6 +316,7 @@ export class Keepwatch {
         hosts: () => this.collection.get('proxmox')?.hosts ?? [],
         apps: () => this.snapshot.apps.apps,
         network: () => this.network(),
+        disk: config.rules.disk,
       },
       (status, part) => this.record(status, part),
     );
@@ -814,7 +815,7 @@ export class Keepwatch {
     const findings = this.history
       .dateFindings(
         [
-          ...ruleFindings(details, monitors, backups.items),
+          ...ruleFindings(details, monitors, backups.items, this.config.rules.disk),
           ...(this.securityChecks?.findings(hosts, now) ?? []),
           // Rising bad sectors compare against the daily value about a week ago.
           ...nasFindings(

@@ -18,7 +18,7 @@ import type {
 import { z } from 'zod';
 import type { Config } from '../config';
 import { readSecret } from '../config';
-import { diskStatus, percent, usagePct } from '../rules';
+import { type DiskThresholds, diskStatus, percent, usagePct } from '../rules';
 import type { MetricSample } from '../store/db';
 import { calendarDay, epoch, iso, recentDays } from '../time';
 import { type Fetch, num, obj, type RecordData, records, sourceJson, str } from './http';
@@ -142,7 +142,7 @@ export function mapDisk(row: RecordData): Disk | undefined {
   };
 }
 
-export function mapVolumes(storage: RecordData): NonNullable<HostDetail['volumes']> {
+export function mapVolumes(storage: RecordData, thresholds?: DiskThresholds): NonNullable<HostDetail['volumes']> {
   const pools = records.safeParse(storage.storagePools).data ?? [];
   return (records.safeParse(storage.volumes).data ?? []).flatMap((row) => {
     const id = str(row.id);
@@ -157,7 +157,7 @@ export function mapVolumes(storage: RecordData): NonNullable<HostDetail['volumes
         layout: label,
         redundancy,
         usage,
-        status: worst(health(row.status), health(pool.status), diskStatus(usagePct(usage))),
+        status: worst(health(row.status), health(pool.status), diskStatus(usage, thresholds)),
       },
     ];
   });
@@ -458,7 +458,7 @@ export function synologyCollector(config: SynologyConfig, timeZone = 'UTC', fetc
         const hostname = str(network?.server_name) ?? str(network?.hostname) ?? address;
         const hostId = `nas:${hostname}`;
         const disks = (records.safeParse(storage.disks).data ?? []).flatMap((row) => mapDisk(row) ?? []);
-        const volumes = mapVolumes(storage);
+        const volumes = mapVolumes(storage, ctx.disk);
         const model = str(dsm.model);
         const cpu = obj(load?.cpu);
         const mem = obj(load?.memory);

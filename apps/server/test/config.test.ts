@@ -18,6 +18,7 @@ test('missing config enables an offline demo with defaults', async () => {
     });
     expect(config.collectors.proxmox.enabled).toBe(false);
     expect(config.mcp.http_path).toBe('/mcp');
+    expect(config.rules.disk).toEqual({ warn_free_pct: 10, crit_free_pct: 5 });
   } finally {
     await rm(dir, { recursive: true });
   }
@@ -31,6 +32,14 @@ test('loads the example and converts durations, paths, and timezone', async () =
   expect(parseConfig('server: {data_dir: ~/observatory}').server.data_dir).toBe(join(homedir(), 'observatory'));
   expect(() => parseConfig('collectors: {checks: {interval: 0s}}')).toThrow('collectors.checks.interval');
   expect(() => parseConfig('collectors: {proxmox: {enabled: true}}')).toThrow('collectors.proxmox');
+  expect(parseConfig('rules: {disk: {warn_free_gb: 20, crit_free_gb: 5}}').rules.disk).toEqual({
+    warn_free_pct: 10,
+    crit_free_pct: 5,
+    warn_free_gb: 20,
+    crit_free_gb: 5,
+  });
+  expect(() => parseConfig('rules: {disk: {warn_free_pct: 5, crit_free_pct: 10}}')).toThrow('rules.disk.crit_free_pct');
+  expect(() => parseConfig('rules: {disk: {warn_free_gb: 5, crit_free_gb: 20}}')).toThrow('rules.disk.crit_free_gb');
 });
 
 test('resolves file and env references on every use', async () => {
