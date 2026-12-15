@@ -151,6 +151,41 @@ collectors:
 
 With `upnp: true` (the default), Keepwatch also reads UPnP port mappings from the router over the LAN, without a login.
 
+## Cable modem
+
+Reads the signal and provisioning status of a DOCSIS cable modem. The modem shows as a host and sits between the
+internet and the router on the network map. Its summary lists the channels, error rates and 24 h trends.
+
+`kind` picks the driver. Only `hitron` (Hitron CODA series) exists so far. It needs no login: it GETs the JSON pages
+the modem's own status page reads (`data/getSysInfo.asp`, `dsinfo.asp`, `usinfo.asp`, `dsofdminfo.asp`,
+`usofdminfo.asp`, `getCMInit.asp`, `getLinkStatus.asp`, `system_model.asp`). It never posts a form, so it can't reboot
+the modem or reset its counters. Most cable modems answer on `192.168.100.1` from the LAN side of the router.
+
+```yaml
+collectors:
+  modem:
+    enabled: true
+    kind: hitron
+    url: http://192.168.100.1
+    interval: 5m
+```
+
+Findings, with deliberately loose limits (most cable operators treat these as out of spec):
+
+| Finding | When |
+| --- | --- |
+| Modem signal level off | A downstream channel outside -7..+7 dBmV (warn) or -10..+10 dBmV (critical). |
+| Modem signal noisy | A 256QAM downstream channel below 33 dB SNR. |
+| Modem upstream power high | An SC-QAM upstream channel above 51 dBmV. OFDMA power is shown, not judged. |
+| Modem OFDM not locked | An OFDM channel without PLC, NCP or MDC1 lock. |
+| Modem errors rising | 1 or more uncorrectable codewords a minute, averaged over the last hour. |
+| Modem lost channels | A channel seen in the last 24 h is gone. |
+| Modem not provisioned | A provisioning step did not succeed, or network access is not permitted (critical). |
+| modem restarted | The uptime went back (the general restart rule). |
+
+History keeps the lowest and highest downstream power, the lowest SNR, error rates, and power and SNR per channel
+(`modemPower:<channel>`, `modemSnr:<channel>`).
+
 ## Outside probe
 
 The outside probe is a small Cloudflare Worker you deploy to your own account. It checks which forwarded ports answer

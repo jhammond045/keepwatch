@@ -157,6 +157,8 @@ export function hostKindLabel(kind: HostKind): string {
       return 'NAS';
     case 'router':
       return 'Router';
+    case 'modem':
+      return 'Modem';
     case 'device':
       return 'Device';
   }
@@ -249,6 +251,8 @@ export function hostGlyph(host: Pick<HostSummary, 'id' | 'kind'> | undefined): I
       return 'nas';
     case 'router':
       return 'router';
+    case 'modem':
+      return 'plug';
     case 'hypervisor':
       return 'server';
     case 'lxc':

@@ -1,7 +1,7 @@
 /**
- * Builds NetworkView from live hosts, backups and every collector's NetworkPart: an internet node, the router with its
- * forwards, hypervisors wrapping their guests, NAS and devices, and a cloud node per cloud backup destination. Collector
- * edges may name hosts by id, name or IP; they are resolved to map nodes here and dropped when nothing matches.
+ * Builds NetworkView from live hosts, backups and every collector's NetworkPart: an internet node, a cable modem, the
+ * router with its forwards, hypervisors wrapping their guests, NAS and devices, and a cloud node per cloud backup
+ * destination. Collector edges may name hosts by id, name or IP; they are resolved to map nodes here and dropped when nothing matches.
  */
 import { isIP } from 'node:net';
 import type {
@@ -39,6 +39,7 @@ export interface NetworkInput {
 
 const LANE: Record<NodeKind, number> = {
   internet: 0,
+  modem: 0,
   router: 1,
   hypervisor: 2,
   vm: 2,
@@ -99,6 +100,8 @@ function layout(hosts: HostDetail[], backups: BackupsView | undefined): Topology
   const guestsOf = (id: string) => hosts.filter((h) => h.parentId === id && guest(h));
   const orphans = hosts.filter((h) => guest(h) && !(h.parentId && ids.has(h.parentId)));
   const nodes: TopologyNode[] = [place({ id: 'internet', label: 'Internet', kind: 'internet', status: 'ok' })];
+  // A cable modem sits between the internet and the router.
+  for (const h of hosts.filter((h) => h.kind === 'modem')) nodes.push(place(toNode(h)));
   for (const h of hosts.filter((h) => h.kind === 'router')) nodes.push(place(toNode(h)));
   // Guests fill a two-column grid (lanes 2 and 3) inside their hypervisor; each hypervisor starts a fresh row band.
   // A hypervisor takes the row above its guests (its group header); guests fill lanes 2 and 3 in pairs.

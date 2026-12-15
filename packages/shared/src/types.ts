@@ -22,7 +22,7 @@ export interface Usage {
 
 /* ------------------------------------------------------------------ hosts */
 
-export type HostKind = 'hypervisor' | 'vm' | 'lxc' | 'nas' | 'router' | 'device';
+export type HostKind = 'hypervisor' | 'vm' | 'lxc' | 'nas' | 'router' | 'modem' | 'device';
 
 export interface HostSummary {
   id: string;
@@ -111,6 +111,48 @@ export interface HostDetail extends HostSummary {
   history?: { cpu?: Series; memoryPct?: Series; diskPct?: Series };
   backups?: BackupItem[];
   snapshots?: { name: string; time: string; description?: string }[];
+  /** Cable modem signal and provisioning (modem collector). */
+  modem?: ModemView;
+}
+
+/* ------------------------------------------------------------------ modem */
+
+export interface ModemChannel {
+  /** Stable key: "down:5", "up:1", "ofdm:0", "ofdma:1". */
+  id: string;
+  direction: 'down' | 'up';
+  type: 'sc-qam' | 'ofdm' | 'ofdma';
+  /** Channel id as the modem reports it. */
+  channel: string;
+  frequencyHz?: number;
+  /** "256QAM", "4K FFT"… */
+  modulation?: string;
+  /** Receive power (downstream) or transmit power (upstream). */
+  powerDbmv?: number;
+  snrDb?: number;
+  /** Codeword counters since the modem started. */
+  corrected?: number;
+  uncorrected?: number;
+  /** OFDM: PLC, NCP and MDC1 all locked. */
+  locked?: boolean;
+  status: Status;
+}
+
+export interface ModemView {
+  /** Driver that read it ("hitron"). */
+  driver: string;
+  channels: ModemChannel[];
+  /** Provisioning steps in order; `ok` false when the step did not succeed. */
+  provisioning: { step: string; value: string; ok: boolean }[];
+  /** Modem to router link, short ("Up · 1000Mbps Full"). */
+  link?: string;
+  /** Channels seen in the last 24 h that are missing now. */
+  lost: string[];
+  /** Downstream codewords per minute since the previous run, all channels. */
+  correctedPerMin?: number;
+  uncorrectedPerMin?: number;
+  /** 24 h hourly history, oldest first (filled by the server). */
+  history?: { uncorrectedPerMin?: Series; snrMin?: Series; powerMin?: Series; powerMax?: Series };
 }
 
 /* --------------------------------------------------------------- services */

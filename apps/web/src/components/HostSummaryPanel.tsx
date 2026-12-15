@@ -14,6 +14,7 @@ import { historyWindow } from '../lib/historyWindow';
 import { metrics, reading, usageLabel } from '../lib/hostComparison';
 import { DriveBays } from './DriveBays';
 import { Icon } from './Icon';
+import { ModemPanel } from './ModemPanel';
 import { StatusIcon } from './Ring';
 import { useInbox } from './Shell';
 import { Trend } from './Trend';
@@ -141,6 +142,7 @@ export function HostSummaryPanel({
   return (
     <div className="kw-stack">
       {h.disks?.length ? <DriveBays host={h} key={h.id} /> : null}
+      {h.modem && <ModemPanel modem={h.modem} />}
       {history && (
         <div className="kw-metric-row">
           {metrics.map((key) => {
@@ -223,7 +225,7 @@ export function HostSummaryPanel({
               </dl>
             </section>
           )}
-          {services.length || (!guests.length && !h.pools?.length) ? (
+          {services.length || (!guests.length && !h.pools?.length && !h.modem) ? (
             <section className="kw-panel">
               <div className="kw-heading">
                 <h2>Containers</h2>

@@ -79,6 +79,13 @@ collectors:
   #   upnp: true
   #   interval: 10m
 
+  # Cable modem: DOCSIS signal, errors and provisioning. Hitron CODA reads its status pages without a login.
+  # modem:
+  #   enabled: true
+  #   kind: hitron
+  #   url: http://192.168.100.1
+  #   interval: 5m
+
   # Outside probe: your own Cloudflare Worker (apps/probe-worker). It only probes the caller's IP.
   # probe:
   #   enabled: true
