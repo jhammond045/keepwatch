@@ -1,7 +1,34 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+import { buildShell, PUBLIC_SHELL } from './src/pwa/routes';
+
+/** Builds the service worker to `sw.js` with this build's app shell (hashed assets and public shell files). */
+function pwa(): Plugin {
+  const placeholder = /(["'])__KW_SHELL__\1/;
+  return {
+    name: 'keepwatch-pwa',
+    apply: 'build',
+    buildStart() {
+      this.emitFile({ type: 'chunk', id: new URL('./src/pwa/sw.ts', import.meta.url).pathname, fileName: 'sw.js' });
+    },
+    generateBundle(_options, bundle) {
+      const worker = bundle['sw.js'];
+      if (worker?.type !== 'chunk' || !placeholder.test(worker.code)) return this.error('sw.js was not built');
+      // A classic worker script can't import, so the worker must stand alone.
+      if (worker.imports.length || worker.dynamicImports.length) return this.error('sw.js must not import chunks');
+      const files = Object.keys(bundle).filter((file) => file !== 'sw.js');
+      // Hashed names cover the build; public shell files are hashed by content.
+      const hash = createHash('sha256').update(files.sort().join('\n'));
+      for (const file of PUBLIC_SHELL) hash.update(readFileSync(new URL(`./public/${file}`, import.meta.url)));
+      const version = hash.digest('hex').slice(0, 12);
+      const shell = JSON.stringify(buildShell(files, version));
+      worker.code = worker.code.replace(placeholder, () => JSON.stringify(shell));
+    },
+  };
+}
 
 export default defineConfig({
   // The static demo on GitHub Pages lives under /keepwatch/; everything else serves from the root.
@@ -9,6 +36,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    pwa(),
     process.env.VITE_DEMO === '1' && {
       name: 'keepwatch-demo-preview',
       apply: 'build',

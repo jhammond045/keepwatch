@@ -142,6 +142,18 @@ curl -s http://127.0.0.1:8762/api/health
 
 Without owner login this returns `{"ok":true,...}`. With owner login it returns 401 until you sign in.
 
+## Add to Home Screen
+
+Keepwatch installs on a phone like an app, full screen with its own icon.
+
+- **iPhone and iPad:** open Keepwatch in Safari, tap **Share**, then **Add to Home Screen**.
+- **Android:** open it in Chrome, open the menu, then tap **Install app** (or **Add to Home screen**).
+
+Over HTTPS (see [security.md](security.md#https-with-a-reverse-proxy)) or on `localhost`, a small service worker keeps
+the app's own files on the phone so it opens fast, and shows "Can't reach Keepwatch" when it can't reach your lab.
+It never stores lab data: the API, live events, sign-in and MCP always go straight to the server. On plain HTTP the
+browser has no service worker, so the app just loads from the network.
+
 ## Next
 
 - [Set up daily security scans](security-scans.md) to check host packages, app dependencies and running Docker images.

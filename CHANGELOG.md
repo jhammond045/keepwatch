@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Add Keepwatch to your phone's home screen: web app manifest, icons, full-screen layout clear of the notch, and an
+  offline screen. The service worker only keeps the app's static files, never lab data.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 
