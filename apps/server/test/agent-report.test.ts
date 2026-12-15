@@ -3,16 +3,18 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collect } from '../../agent/src/collect';
-import { fakeRun, fullOutputs } from '../../agent/test/fakes';
+import { fakeMetrics, fakeRun, fullOutputs } from '../../agent/test/fakes';
 import { addAgentToken, agentHost, listAgentTokens, revokeAgentToken } from '../src/agent-tokens';
 import {
   AgentInbox,
   type AgentReport,
   agentCollector,
+  agentMetricId,
   agentReport,
   handleAgentReport,
   mapAgentReports,
 } from '../src/collectors/agent';
+import { withAgent } from '../src/store/live-hosts';
 
 const dir = mkdtempSync(join(tmpdir(), 'kw-agent-'));
 const tokensFile = join(dir, 'agent-tokens.json');
@@ -26,7 +28,10 @@ const options = {
   since: new Date(now - 3600_000),
   now: new Date(now),
 };
-const sample = () => collect(fakeRun(fullOutputs), options);
+const sample = () => {
+  const run = fakeRun(fullOutputs);
+  return collect(run, { ...options, metrics: fakeMetrics(run) });
+};
 
 const post = (body: string, token?: string, headers: Record<string, string> = {}) =>
   new Request('http://keepwatch.example.test/api/agent/report', {
@@ -172,6 +177,65 @@ test('mapping: services, host firewall, logs, SMART disks and edges from known p
   expect(part.warning).toBeUndefined();
 });
 
+test('usage: the root file system is the disk, the others are pools, history goes under the agent id', async () => {
+  const report = agentReport.parse(await sample());
+  const part = mapAgentReports([{ report, receivedAt: now }], [], now);
+  const GiB = 1024 ** 3;
+  expect(part.hosts?.[0]).toMatchObject({
+    status: 'ok',
+    cpuPct: 40,
+    uptimeSeconds: 123456,
+    memory: { used: 2_000_000 * 1024, total: 8_000_000 * 1024 },
+    disk: { used: 45_000_000 * 1024, total: 58_126_208 * 1024 },
+  });
+  expect(part.hosts?.[0]?.pools?.map((p) => [p.id, p.name, p.type, p.status])).toEqual([
+    ['fs:/boot/efi', '/boot/efi', 'vfat', 'ok'],
+    ['fs:/srv/media library', '/srv/media library', 'xfs', 'ok'],
+  ]);
+  const id = agentMetricId('web-01');
+  expect(id).toBe('agent:web-01');
+  const metrics = Object.fromEntries((part.metrics ?? []).map((m) => [m.metric, m]));
+  expect(Object.keys(metrics).sort()).toEqual([
+    'cpu',
+    'diskPct',
+    'load1',
+    'memoryPct',
+    'poolPct:fs:/boot/efi',
+    'poolPct:fs:/srv/media library',
+    'uptime',
+  ]);
+  expect(metrics.cpu).toEqual({ hostId: id, metric: 'cpu', ts: now / 1000, value: 40 });
+  expect(metrics.memoryPct?.value).toBe(25);
+  expect(metrics.load1?.value).toBe(0.52);
+
+  // A file system over 90% marks the host, like Beszel does.
+  const full = agentReport.parse({
+    ...report,
+    metrics: { filesystems: [{ mount: '/data', type: 'ext4', used: 97 * GiB, total: 100 * GiB }] },
+  });
+  expect(mapAgentReports([{ report: full, receivedAt: now }], [], now).hosts?.[0]).toMatchObject({
+    status: 'crit',
+    reason: '/data 97%',
+    disk: undefined,
+  });
+  // A stale report sends no usage and records nothing.
+  const stale = mapAgentReports([{ report, receivedAt: now - 10 * 60_000 }], [], now);
+  expect(stale.hosts?.[0]?.cpuPct).toBeUndefined();
+  expect(stale.metrics).toEqual([]);
+});
+
+test('usage is validated: percentages, counts and list sizes', async () => {
+  const report = await sample();
+  const bad = (metrics: unknown) => agentReport.safeParse({ ...report, metrics }).success;
+  expect(bad({ cpuPct: 101 })).toBe(false);
+  expect(bad({ memory: { used: -1, total: 10 } })).toBe(false);
+  expect(bad({ load: [1, 2] })).toBe(false);
+  expect(
+    bad({ filesystems: Array.from({ length: 33 }, () => ({ mount: '/', type: 'ext4', used: 1, total: 2 })) }),
+  ).toBe(false);
+  expect(bad({ cpuPct: 12.5, load: [0, 0, 0] })).toBe(true);
+});
+
 test('stale agents turn unknown and are named in the warning; failed SMART health is crit', () => {
   const report: AgentReport = {
     hostId: 'nas-01',
@@ -196,4 +260,34 @@ test('the collector hands journal lines to the log store once', async () => {
   expect(again.logs).toEqual([]);
   expect(again.services?.length).toBeGreaterThan(0);
   expect(again.items).toBe('1 agent');
+});
+
+test('the agent fills usage another collector lacks, and never replaces it', () => {
+  const guest = {
+    id: 'pve:qemu:122',
+    name: 'web-01',
+    kind: 'vm' as const,
+    status: 'ok' as const,
+    cpuPct: 12,
+    memory: { used: 1, total: 4 },
+  };
+  const agent = {
+    id: 'pve:qemu:122',
+    name: 'web-01',
+    kind: 'device' as const,
+    status: 'ok' as const,
+    cpuPct: 40,
+    memory: { used: 2, total: 8 },
+    disk: { used: 3, total: 10 },
+    uptimeSeconds: 50,
+    disks: [{ id: 'sda', status: 'ok' as const }],
+  };
+  expect(withAgent(guest, agent)).toMatchObject({
+    kind: 'vm',
+    cpuPct: 12,
+    memory: { used: 1, total: 4 },
+    disk: { used: 3, total: 10 },
+    uptimeSeconds: 50,
+    disks: [{ id: 'sda' }],
+  });
 });

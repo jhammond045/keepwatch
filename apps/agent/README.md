@@ -7,6 +7,7 @@ A small read-only agent for Linux hosts. It shows Keepwatch what Proxmox and Bes
 
 | Source | Command | What is sent |
 | --- | --- | --- |
+| Usage | reads `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/uptime`, `/proc/self/mounts`; `df -P -k -- <mounts>` | CPU % since the last report, memory, load, uptime, used and total bytes per local file system |
 | Containers | `docker ps --all --format <fixed template>` | id, name, image, state, published ports |
 | Listening sockets | `ss -Htulnp`, `ss -Htn state established` | protocol, port, process name, loopback only, peer addresses |
 | Host firewall | `nft -j list ruleset`, else `iptables-save -t filter` | rule summaries for input, forward and output, without comments |
@@ -14,7 +15,9 @@ A small read-only agent for Linux hosts. It shows Keepwatch what Proxmox and Bes
 | Disks | `smartctl --scan --json`, `smartctl --json --all -n standby` | model, size, health, reallocated and pending sectors, temperature, hours |
 
 It never sends environment variables, command lines, container labels or mounts, firewall rule comments, disk serial
-numbers, or secret values. The docker template only asks for the listed fields. journald only returns the time,
+numbers, or secret values. It reads only the five `/proc` files listed (1 MB each at most). `df` only gets local disk
+file systems (ext4, xfs, btrfs, zfs, vfat and the like), so tmpfs, overlay, squashfs, network and pseudo file systems
+are never read, and a hung network mount can't stall it. The first report samples CPU over one second. The docker template only asks for the listed fields. journald only returns the time,
 message, priority and unit. Journal messages are masked with the server's rules (values after `password=`, `token:`,
 JSON keys like `"secret": …`, `Bearer …`), plus any `Authorization` value in full and `user:pass@` in URLs. Each tool
 is taken from `/usr/bin`, `/usr/sbin`, `/bin` or `/sbin` (never `PATH`) and runs with a 10 s deadline (then SIGTERM,
@@ -107,8 +110,10 @@ Each host may send one report per half the server's `interval`, one at a time, a
 once. A report must be JSON, at most 256 KB, and fully sent within 10 s. Log lines more than 5 minutes ahead or
 older than 24 hours are dropped, their source is always `agent/<unit>`, and each host keeps at most its newest
 5 000 lines. Keepwatch keeps the latest report per host in memory (at most 256 hosts) and maps it to services
-(containers and listening daemons), host firewall rules, logs, SMART disks, and map edges from peers it already
-knows (any host Keepwatch shows). A host goes `unknown` after three missed intervals and is dropped after ten, or
+(containers and listening daemons), host firewall rules, logs, SMART disks, usage, and map edges from peers it
+already knows (any host Keepwatch shows). Usage only fills what another collector lacks: the root file system is the
+host's disk and the others show as pools. Its history is kept under its own id, so it never mixes with Proxmox or
+Beszel history for the same host. A host goes `unknown` after three missed intervals and is dropped after ten, or
 as soon as its token is revoked.
 
 ## Develop
@@ -118,4 +123,5 @@ bun test apps/agent
 bunx tsc -p apps/agent/tsconfig.json
 ```
 
-Tests use invented command output and a fake runner. They never read the real host's firewall, journal or disks.
+Tests use invented command output, invented `/proc` files and a fake runner. They never read the real host's firewall,
+journal, disks or `/proc`.

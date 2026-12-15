@@ -7,7 +7,7 @@ import { loadConfig } from '../src/config';
 import { send } from '../src/index';
 import { fitReport } from '../src/report';
 import { commandRunner, resolveTool } from '../src/run';
-import { fakeRun, fullOutputs, iptablesOut } from './fakes';
+import { fakeMetrics, fakeRun, fullOutputs, iptablesOut } from './fakes';
 
 const options = {
   hostId: 'web-01',
@@ -20,7 +20,8 @@ const token = 'A'.repeat(43);
 
 test('collect reads every source and only runs read-only commands', async () => {
   const calls: string[][] = [];
-  const report = await collect(fakeRun(fullOutputs, calls), options);
+  const run = fakeRun(fullOutputs, calls);
+  const report = await collect(run, { ...options, metrics: fakeMetrics(run) });
   expect(report).toMatchObject({
     hostId: 'web-01',
     at: '2026-10-15T11:00:00.000Z',
@@ -32,8 +33,16 @@ test('collect reads every source and only runs read-only commands', async () => 
   expect(report.firewall?.backend).toBe('nft');
   expect(report.journal).toHaveLength(3);
   expect(report.disks?.map((d) => d.device)).toEqual(['/dev/sda', '/dev/nvme0']);
+  expect(report.metrics).toMatchObject({ cpuPct: 40, cpus: 2, uptimeSeconds: 123456 });
   expect(report.skipped).toBeUndefined();
-  expect([...new Set(calls.map((argv) => argv[0]))].sort()).toEqual(['docker', 'journalctl', 'nft', 'smartctl', 'ss']);
+  expect([...new Set(calls.map((argv) => argv[0]))].sort()).toEqual([
+    'df',
+    'docker',
+    'journalctl',
+    'nft',
+    'smartctl',
+    'ss',
+  ]);
   for (const argv of calls) expect(argv.join(' ')).not.toMatch(/\b(rm|kill|stop|restart|delete|-F|--flush|-D)\b/);
 });
 
@@ -45,7 +54,7 @@ test('missing tools are skipped with a reason; iptables is the firewall fallback
       'iptables-save': { ok: true, code: 0, stdout: iptablesOut },
       journalctl: { ok: true, code: 1, stdout: '' },
     }),
-    options,
+    { ...options, metrics: async () => 'unreadable /proc' },
   );
   expect(report.firewall?.backend).toBe('iptables');
   expect(report.containers).toBeUndefined();
@@ -54,6 +63,7 @@ test('missing tools are skipped with a reason; iptables is the firewall fallback
     { source: 'docker', reason: 'not installed' },
     { source: 'journal', reason: 'exit 1' },
     { source: 'smart', reason: 'not installed' },
+    { source: 'metrics', reason: 'unreadable /proc' },
   ]);
 });
 

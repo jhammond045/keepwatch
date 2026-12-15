@@ -5,7 +5,7 @@
  */
 
 export type Protocol = 'tcp' | 'udp';
-export type Source = 'docker' | 'sockets' | 'firewall' | 'journal' | 'smart';
+export type Source = 'docker' | 'sockets' | 'firewall' | 'journal' | 'smart' | 'metrics';
 
 export interface Container {
   id: string;
@@ -60,6 +60,27 @@ export interface SmartDisk {
   powerOnHours?: number;
 }
 
+export interface Filesystem {
+  mount: string;
+  type: string;
+  /** Bytes. `total` is used + available, so the percentage matches `df` (root's reserved blocks count as full). */
+  used: number;
+  total: number;
+}
+
+export interface HostMetrics {
+  /** Busy share of all CPUs since the previous report (or over one second for the first). */
+  cpuPct?: number;
+  cpus?: number;
+  /** Bytes. Used is total minus what the kernel says is available. */
+  memory?: { used: number; total: number };
+  /** 1, 5 and 15 minute load averages. */
+  load?: [number, number, number];
+  uptimeSeconds?: number;
+  /** Local disk file systems only: no tmpfs, overlay, squashfs, network or pseudo file systems. */
+  filesystems?: Filesystem[];
+}
+
 export interface AgentReport {
   hostId: string;
   hostname?: string;
@@ -71,6 +92,7 @@ export interface AgentReport {
   firewall?: FirewallSummary;
   journal?: JournalLine[];
   disks?: SmartDisk[];
+  metrics?: HostMetrics;
   skipped?: { source: Source; reason: string }[];
 }
 
@@ -93,6 +115,7 @@ export function fitReport(report: AgentReport, max = maxReportBytes - 4096): Age
       listening: next.listening?.length ?? 0,
       containers: next.containers?.length ?? 0,
       disks: next.disks?.length ?? 0,
+      filesystems: next.metrics?.filesystems?.length ?? 0,
     };
     const [key, length] = Object.entries(lengths).sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
     if (length <= 1) break;
@@ -101,6 +124,8 @@ export function fitReport(report: AgentReport, max = maxReportBytes - 4096): Age
     if (key === 'listening') next.listening = half(next.listening);
     if (key === 'containers') next.containers = half(next.containers);
     if (key === 'disks') next.disks = half(next.disks);
+    if (key === 'filesystems' && next.metrics)
+      next.metrics = { ...next.metrics, filesystems: half(next.metrics.filesystems) };
   }
   return next;
 }

@@ -1,4 +1,5 @@
 /** Invented command output (documentation IP ranges, made-up names) and a fake runner keyed by argv. */
+import { linuxMetrics, type ReadFile } from '../src/metrics';
 import type { Run, RunResult } from '../src/run';
 
 export const dockerOut = [
@@ -169,6 +170,65 @@ export const smartNvmeOut = JSON.stringify({
   nvme_smart_health_information_log: { media_errors: 0 },
 });
 
+/* Two /proc/stat samples: 400 of 1000 jiffies busy in between (iowait counts as idle). */
+export const statBefore = `cpu  1000 0 500 8000 500 0 0 0 0 0
+cpu0 500 0 250 4000 250 0 0 0 0 0
+cpu1 500 0 250 4000 250 0 0 0 0 0
+intr 1 2 3
+`;
+export const statAfter = `cpu  1300 0 600 8500 600 0 0 0 0 0
+cpu0 650 0 300 4250 300 0 0 0 0 0
+cpu1 650 0 300 4250 300 0 0 0 0 0
+intr 1 2 3
+`;
+
+export const meminfoOut = `MemTotal:        8000000 kB
+MemFree:          500000 kB
+MemAvailable:    6000000 kB
+Buffers:          100000 kB
+Cached:          4000000 kB
+SwapTotal:       2000000 kB
+`;
+
+export const mountsOut = [
+  '/dev/sda2 / ext4 rw,relatime 0 0',
+  'proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0',
+  'tmpfs /run tmpfs rw,nosuid,nodev,size=812000k,mode=755 0 0',
+  '/dev/sda1 /boot/efi vfat rw,relatime 0 0',
+  '/dev/sdb1 /srv/media\\040library xfs rw,relatime 0 0',
+  '/dev/sda2 /var/lib/docker/bind ext4 rw,relatime 0 0',
+  'overlay /var/lib/docker/overlay2/abc/merged overlay rw,relatime,lowerdir=/x 0 0',
+  '/dev/loop3 /snap/core/1 squashfs ro,nodev,relatime 0 0',
+  'nas.example.test:/backup /mnt/backup nfs4 rw,relatime 0 0',
+].join('\n');
+
+export const dfOut = `Filesystem     1024-blocks      Used Available Capacity Mounted on
+/dev/sda2         61255492  45000000  13126208      78% /
+/dev/sda1           523248      6220    517028       2% /boot/efi
+/dev/sdb1       1952560688 1600000000 352560688      82% /srv/media library
+`;
+
+export const procOut: Record<string, string | string[]> = {
+  '/proc/stat': [statBefore, statAfter],
+  '/proc/meminfo': meminfoOut,
+  '/proc/loadavg': '0.52 0.48 0.40 1/512 12345\n',
+  '/proc/uptime': '123456.78 234567.89\n',
+  '/proc/self/mounts': mountsOut,
+};
+
+/** Reads invented /proc files; a list returns its entries in turn (the last one repeats). */
+export function fakeRead(files: Record<string, string | string[]>, reads: string[] = []): ReadFile {
+  const turns = new Map<string, number>();
+  return async (path) => {
+    reads.push(path);
+    const value = files[path];
+    if (!Array.isArray(value)) return value;
+    const turn = turns.get(path) ?? 0;
+    turns.set(path, turn + 1);
+    return value[Math.min(turn, value.length - 1)];
+  };
+}
+
 export const fullOutputs: Record<string, RunResult> = {
   docker: { ok: true, code: 0, stdout: dockerOut },
   'ss -H -t -u': { ok: true, code: 0, stdout: listeningOut },
@@ -178,6 +238,7 @@ export const fullOutputs: Record<string, RunResult> = {
   'smartctl --scan': { ok: true, code: 0, stdout: smartScanOut },
   'smartctl --json --all -n standby -d sat /dev/sda': { ok: true, code: 4, stdout: smartSdaOut },
   'smartctl --json --all -n standby -d nvme /dev/nvme0': { ok: true, code: 0, stdout: smartNvmeOut },
+  'df -P -k': { ok: true, code: 0, stdout: dfOut },
 };
 
 /** Matches the longest key that prefixes the joined argv; unknown commands are "not installed". */
@@ -191,3 +252,6 @@ export function fakeRun(outputs: Record<string, RunResult>, calls: string[][] = 
     return key ? (outputs[key] as RunResult) : { ok: false, reason: 'not installed' };
   };
 }
+
+/** A Linux metrics reader over invented /proc files that never waits. */
+export const fakeMetrics = (run: Run, files = procOut) => linuxMetrics(run, fakeRead(files), async () => {});
