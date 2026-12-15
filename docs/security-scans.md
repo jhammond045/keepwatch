@@ -1,7 +1,7 @@
 # Daily security scans
 
 Open **Security** to see the last check and the next run. Select a host and review **Advisories** for
-published fixes, **Updates** for APT candidates, or **Coverage** for checked apps, image tags and container
+published fixes, **Updates** for APT or pacman candidates, or **Coverage** for checked apps, image tags and container
 names. Filter by host packages, applications or Docker images, then expand a package to see the advisory IDs.
 Search by CVE, package, severity or container.
 After applying updates, use **Scan now** to verify the result. Manual scans require owner login.
@@ -13,6 +13,7 @@ After applying updates, use **Scan now** to verify the result. Manual scans requ
    The scanner must be available in `/usr/local/bin`, `/usr/bin`, `/bin` or `~/.local/bin` for the account doing
    the check. Allow several GB for its cache and access to the Trivy database mirrors. Trivy checks for fresh
    vulnerability data before scanning. It may also download the Java index when it encounters JARs.
+   On Arch Linux, see [Arch Linux hosts](#arch-linux-hosts). Trivy is then only needed for apps and images.
 2. For a remote machine, set up key-based SSH from the Keepwatch service account and verify the host key.
    Use a dedicated unprivileged login where possible. Keepwatch uses batch mode and strict host key checking.
    Only destinations in your config are contacted. An agent token or Proxmox inventory entry alone grants
@@ -74,6 +75,29 @@ published fixes, security repository updates, unsupported OS versions, missing c
 Other APT updates are informational. [Notifications](notifications.md) can send a new alert while the original
 finding remains open. A new or changed row can mean a newly matched package, a reclassified advisory or
 a newly published fix. Detection depends on feed publication and the next successful run.
+
+## Arch Linux hosts
+
+Trivy has no Arch Linux advisory data, so on a host whose `/etc/os-release` names `arch` in `ID` or `ID_LIKE`
+(Arch, Manjaro, EndeavourOS, Omarchy and similar) Keepwatch checks host packages with tools from the official repos:
+
+```sh
+sudo pacman -S --needed arch-audit pacman-contrib
+```
+
+- **Advisories** come from [arch-audit](https://gitlab.archlinux.org/archlinux/arch-audit), which downloads the
+  [Arch Security Team tracker](https://security.archlinux.org) on each run and matches it against the local package
+  database. Each row shows the package, its installed version (from `pacman -Q`), the advisory's severity and its
+  AVG and CVE IDs. A fixed version appears only once the fix has reached the stable repositories. Fixes still in
+  `[testing]` show as not yet fixed. The tracker covers official repository packages only. AUR and other custom
+  repository packages are not checked. The host needs access to `security.archlinux.org`.
+- **Updates** come from `checkupdates`, which syncs a private copy of the sync databases in a temporary directory
+  and never touches the system database. Candidates that fix an Arch advisory are marked as security updates.
+  Keepwatch never runs `pacman -Sy`, `-Syu` or anything else that changes the system.
+- **Reboot** is reported when the running kernel's modules are gone from `/usr/lib/modules`, which is what happens
+  when a kernel package upgrade replaces it. Hooks that keep old module directories hide this signal.
+- If `arch-audit` or `checkupdates` is missing or fails, Coverage shows the gap and keeps the last known results.
+- Application and Docker image checks still use Trivy and are unchanged. Without either, Arch hosts need no Trivy.
 
 ## Optional Docker image helper
 

@@ -1,6 +1,7 @@
 import type { ScanTarget, SecurityScan } from '@keepwatch/shared';
 import { z } from 'zod';
 import { runningApps } from './apps';
+import { archLike, archPackages, archReboot, archUpdates } from './arch';
 import type { ScanHost } from './config';
 import { parseImages, parsePackages, parseUpdates, template } from './parse';
 import type { Run } from './runner';
@@ -137,6 +138,25 @@ async function updates(run: Run, scan: SecurityScan, now: number) {
     );
 }
 
+async function pacmanUpdates(run: Run, scan: SecurityScan, host: ScanTarget) {
+  scan.updates = await archUpdates(run, host.risks);
+  scan.updatesAt = scan.attemptedAt;
+}
+
+/** Trivy has no Arch Linux data. arch-audit reads the Arch Security Team tracker and the local package database. */
+async function archHost(run: Run, scan: SecurityScan, previous?: SecurityScan): Promise<ScanTarget> {
+  const target: Target = { kind: 'host', id: 'host', label: 'Host packages' };
+  try {
+    const { packages, risks } = await archPackages(run);
+    return { ...target, checkedAt: scan.attemptedAt, packages, risks };
+  } catch {
+    scan.warnings.push(
+      'arch-audit is unavailable or failed. Install it from the Arch repositories and allow access to security.archlinux.org.',
+    );
+    return failed(target, previous, 'Arch advisory check failed');
+  }
+}
+
 function failed(target: Target, previous: SecurityScan | undefined, error: string): ScanTarget {
   const { path: _path, ...summary } = target;
   const last = previous?.targets.find((t) => t.kind === target.kind && t.id === target.id);
@@ -154,22 +174,35 @@ export async function scanHost(config: ScanHost, run: Run, now: Date, previous?:
     updates: previous?.updates ?? [],
     updatesAt: previous?.updatesAt,
   };
+  let arch = previous?.packageManager === 'pacman';
   try {
     scan.kernel = (await output(run, 'uname', '-r')).slice(0, 100);
     scan.bootKernel = await bootKernel(run);
     const release = await output(run, 'cat', '/etc/os-release');
     scan.os = /^PRETTY_NAME=["']?([^"'\n]+)/m.exec(release)?.[1]?.slice(0, 100);
-    const reboot = await run(['test', '-f', '/var/run/reboot-required']);
-    if (!scan.kernel || !scan.os || (reboot.code !== 0 && reboot.code !== 1)) throw new Error('Incomplete versions');
-    scan.reboot = reboot.code === 0;
+    arch = archLike(release);
+    if (!scan.kernel || !scan.os) throw new Error('Incomplete versions');
+    if (arch) scan.reboot = await archReboot(run, scan.kernel);
+    else {
+      const reboot = await run(['test', '-f', '/var/run/reboot-required']);
+      if (reboot.code !== 0 && reboot.code !== 1) throw new Error('Incomplete versions');
+      scan.reboot = reboot.code === 0;
+    }
   } catch {
     scan.reboot = previous?.reboot;
     scan.warnings.push('Could not read server versions or reboot status. Check access to the host.');
   }
+  scan.packageManager = arch ? 'pacman' : 'apt';
+  const archTarget = arch ? await archHost(run, scan, previous) : undefined;
   try {
-    await updates(run, scan, now.getTime());
+    if (archTarget) await pacmanUpdates(run, scan, archTarget);
+    else await updates(run, scan, now.getTime());
   } catch {
-    scan.warnings.push('APT updates unavailable. Check package sources or use the system package manager.');
+    scan.warnings.push(
+      archTarget
+        ? 'Pacman updates unavailable. Install pacman-contrib for checkupdates and check mirror access.'
+        : 'APT updates unavailable. Check package sources or use the system package manager.',
+    );
   }
 
   const targets: Target[] = [
@@ -209,8 +242,9 @@ export async function scanHost(config: ScanHost, run: Run, now: Date, previous?:
         if (target.kind === 'image') scan.targets.push({ ...target, error: 'Docker inventory unavailable' });
     }
   }
+  const trivy = targets.some((t) => !(t.kind === 'host' && archTarget) && !(t.kind === 'image' && bundle));
   try {
-    scan.databaseAt = await database(run, now.getTime());
+    if (trivy) scan.databaseAt = await database(run, now.getTime());
   } catch {
     scan.warnings.push(
       'Trivy or its current advisory database is unavailable. Check the installation and database download.',
@@ -221,6 +255,10 @@ export async function scanHost(config: ScanHost, run: Run, now: Date, previous?:
   let remainingBytes = 32 * 1024 * 1024;
   for (const target of targets) {
     const { path: _path, ...summary } = target;
+    if (target.kind === 'host' && archTarget) {
+      scan.targets.push(archTarget);
+      continue;
+    }
     const viaSocket = target.kind === 'image' && bundle;
     if (!scan.databaseAt && !viaSocket) {
       scan.targets.push(failed(target, previous, 'No current advisory database'));

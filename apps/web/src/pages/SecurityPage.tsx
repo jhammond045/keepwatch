@@ -58,6 +58,11 @@ function RiskRow({ target, risk }: { target: ScanTarget; risk: PackageRisk }) {
                 {id}
                 {risk.changed?.includes(id) && !target.error ? ' (new)' : ''}
               </a>
+            ) : /^AVG-\d+$/.test(id) ? (
+              <a key={id} href={`https://security.archlinux.org/${id}`} target="_blank" rel="noopener noreferrer">
+                {id}
+                {risk.changed?.includes(id) && !target.error ? ' (new)' : ''}
+              </a>
             ) : (
               <span key={id}>{id}</span>
             ),
@@ -232,9 +237,13 @@ function Report({ scan, name, running }: { scan: SecurityScan; name: string; run
         {tab === 'Updates' && (
           <>
             <p className="kw-muted">
-              {scan.updatesAt
-                ? `APT candidates checked ${date(scan.updatesAt)}. Security repository updates appear first.`
-                : 'No APT results available.'}
+              {scan.packageManager === 'pacman'
+                ? scan.updatesAt
+                  ? `Pacman updates checked ${date(scan.updatesAt)}. Fixes for Arch advisories appear first.`
+                  : 'No pacman results available.'
+                : scan.updatesAt
+                  ? `APT candidates checked ${date(scan.updatesAt)}. Security repository updates appear first.`
+                  : 'No APT results available.'}
             </p>
             {scan.updatesAt && !scan.updates.length && <p>No upgrades listed in the local package index.</p>}
             <PagedList
@@ -407,11 +416,11 @@ export function SecurityPage() {
             published fixes.
           </p>
           <p>
-            Install Trivy on each Linux host, add it under <code>collectors.security.hosts</code> in{' '}
-            <code>keepwatch.yaml</code> and enable the collector. Restart Keepwatch to run the first check.
+            Install Trivy on each Linux host (arch-audit on Arch), add it under <code>collectors.security.hosts</code>{' '}
+            in <code>keepwatch.yaml</code> and enable the collector. Restart Keepwatch to run the first check.
           </p>
           <p className="kw-muted">
-            Keepwatch reports known advisories, APT upgrades and pending reboots. Updates stay manual.
+            Keepwatch reports known advisories, APT or pacman upgrades and pending reboots. Updates stay manual.
           </p>
         </section>
       )}
