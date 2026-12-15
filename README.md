@@ -147,6 +147,9 @@ Follow a security finding from the briefing to the affected package, trace a con
 
 ![Phone views of Overview, Security, Network and Backups](docs/screenshots/phone-set.png)
 
+Add it to your home screen to open it like an app: **Share → Add to Home Screen** in Safari, or **Install app** in
+Chrome. See [install.md](docs/install.md#add-to-home-screen).
+
 ## Safe by design
 
 - **Read-only by default.** Collectors only read. Actions are off until you set `actions.enabled`.

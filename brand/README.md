@@ -21,6 +21,7 @@ download the [widescreen captions](film/keepwatch.vtt) or [vertical captions](fi
 | Asset | Use |
 | --- | --- |
 | [App icon](mark.svg) and [Hoot](hoot-mark.svg) | The main Keepwatch identity |
+| [Maskable app icon](mark-maskable.svg) | Home screen icons. Hoot sits in the safe zone of a full-bleed square |
 | [Hoot with a shield](hoot-security.svg) | Security reports and illustrations about daily scans |
 | [Social card](social-preview.png) | Link previews at 1280 × 640 |
 | [Desktop and phone banner](../docs/images/hero.png) | The home lab briefing and a security report at 1920 × 960 |

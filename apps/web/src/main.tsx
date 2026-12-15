@@ -12,7 +12,9 @@ import './styles/orchard-services.css';
 import './styles/orchard-management.css';
 import './styles/orchard-backups.css';
 import './styles/orchard-network.css';
+import './styles/standalone.css';
 import { App } from './App';
+import { registerServiceWorker } from './pwa/register';
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {
@@ -24,3 +26,5 @@ createRoot(rootEl).render(
     <App />
   </StrictMode>,
 );
+
+registerServiceWorker();

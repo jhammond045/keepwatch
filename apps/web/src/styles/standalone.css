@@ -1,0 +1,51 @@
+/* Installed app (Add to Home Screen). The iOS status bar is translucent there, so keep content clear of it and of
+   the notch. The bottom dock already pads for the home indicator. */
+@media (display-mode: standalone) {
+  .gl {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+  .gl::after {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: env(safe-area-inset-top, 0px);
+    background: var(--bg);
+    z-index: 40;
+    pointer-events: none;
+  }
+  .kw-rail {
+    padding-top: calc(16px + env(safe-area-inset-top, 0px));
+  }
+}
+
+/* "Update ready" pill: a new build's service worker is waiting. Top centre, clear of the toast and the tab bar. */
+.kw-update {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 6px 0 16px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 18px 40px -16px rgba(35, 38, 49, 0.6);
+}
+.kw-update button {
+  height: 30px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}

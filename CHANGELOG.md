@@ -19,6 +19,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   on the modem's host page, and findings for out-of-spec signal, rising errors, lost channels and failed
   provisioning. The modem sits between the internet and the router on the network map. When the modem can't be
   read, Settings says why, with a hint such as "is its status page turned off?". The demo lab has a modem too.
+- Add Keepwatch to your phone's home screen: web app manifest, icons, full-screen layout clear of the notch, and an
+  offline screen over HTTPS. The service worker only keeps the app's static files, never lab data, and after an
+  upgrade open tabs show Update ready instead of switching under you.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 - Security scans on Arch Linux and Arch-based hosts: host packages are checked against the Arch Security Team
