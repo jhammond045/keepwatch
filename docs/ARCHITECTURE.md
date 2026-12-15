@@ -46,9 +46,11 @@ Needs you until you approve or deny them.
 
 ## Storage
 
-SQLite in `data_dir`: metrics (raw for 48 h, hourly for 90 days, daily for 2 years), apps (manual entries and
-accepted discoveries), collector runs, findings, action history. Migrations run at start. Demo mode uses its own
-database.
+SQLite in `data_dir`: metrics (one-minute samples, then hourly and daily rollups that keep the average, min and max),
+apps (manual entries and accepted discoveries), collector runs, uptime checks, findings, action history, and logs in
+`logs.db`. Each tier's retention comes from the `history` config block (by default raw for 48 h, hourly for 90 days,
+daily for 2 years). Range queries (`GET /api/metrics`) read from the finest tier that covers the range and return at
+most 400 points (`apps/server/src/store/ranges.ts`). Migrations run at start. Demo mode uses its own database.
 
 ## MCP
 

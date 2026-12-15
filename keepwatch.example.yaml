@@ -118,6 +118,16 @@ collectors:
   #   tokens_file: ~/.config/keepwatch/agent-tokens.json
   #   interval: 30s
 
+# How long history is kept (defaults shown). Sizes per tier are in docs/configuration.md.
+# history:
+#   raw: 48h        # one-minute samples
+#   hourly: 90d     # hourly average, min and max
+#   daily: 2y       # daily average, min and max
+#   checks: 90d     # uptime results per day
+#   runs: 90d       # collector runs
+#   logs: 14d
+#   log_lines: 50000
+
 # Allow Keepwatch to change the lab. Off by default; every run still needs your approval.
 # actions:
 #   enabled: false

@@ -11,11 +11,14 @@ import type {
   CollectorStatus,
   Drift,
   Finding,
+  HistoryMetric,
+  HistoryRange,
   HostDetail,
   HostKind,
   HostSummary,
   Monitor,
   OverviewView,
+  RangeSeries,
   ScanTarget,
   SecurityView,
   ServiceSummary,
@@ -485,4 +488,80 @@ export function security(set: DemoSet = 'typical'): SecurityView {
       };
     }),
   };
+}
+
+/** Range lengths and the steps the server picks for them with default retention. */
+const RANGES: Record<HistoryRange, { seconds: number; step: number }> = {
+  '24h': { seconds: DAY, step: 300 },
+  '7d': { seconds: 7 * DAY, step: 3600 },
+  '30d': { seconds: 30 * DAY, step: 7200 },
+  '90d': { seconds: 90 * DAY, step: 21_600 },
+  '1y': { seconds: 365 * DAY, step: DAY },
+};
+
+/** Deterministic noise in [-1, 1]. */
+const noise = (n: number) => {
+  const h = Math.sin(n * 12.9898) * 43_758.5453;
+  return (h - Math.floor(h)) * 2 - 1;
+};
+
+/** The fixture samples a demo range is shaped from: hourly where the fixture has them for 24 h, daily otherwise. */
+function rangeAnchors(lab: Lab, id: string, metric: HistoryMetric, range: HistoryRange) {
+  const host = (lab.hosts as RawHost[]).find((h) => h.id === id);
+  const hist = (lab.history as Record<string, { cpu: number[]; ram: number[]; disk: number[] }>)[id];
+  if (metric === 'latencyMs') {
+    const monitor = lab.monitors.find((m) => m.id === id);
+    return monitor && { values: monitor.series, step: 3600, spread: 0.08, percent: false };
+  }
+  if (metric === 'cpu') {
+    const hourly = host?.kind === 'iot' ? undefined : (host?.cpu as number[] | undefined);
+    if (range === '24h' && hourly) return { values: hourly, step: 3600, spread: 3, percent: true };
+    return hist && { values: hist.cpu, step: DAY, spread: 3, percent: true };
+  }
+  if (metric === 'memoryPct') return hist && { values: hist.ram, step: DAY, spread: 1.5, percent: true };
+  if (metric === 'diskPct') return hist && { values: hist.disk, step: DAY, spread: 0.3, percent: true };
+  return undefined;
+}
+
+/**
+ * A believable demo series over `range`, shaped by the fixture's own samples and ending at their latest value. Longer
+ * ranges than the fixture covers walk its samples back and forth. Everything is invented.
+ */
+export function metricRange(
+  id: string,
+  metric: HistoryMetric,
+  range: HistoryRange,
+  set: DemoSet = 'typical',
+): RangeSeries {
+  const { seconds, step } = RANGES[range];
+  const count = seconds / step;
+  const empty = () => Array.from({ length: count }, (): number | null => null);
+  const result: RangeSeries = { range, stepSeconds: step, values: empty(), min: empty(), max: empty() };
+  const anchors = rangeAnchors(demoLab[set], id, metric, range);
+  const last = (anchors?.values.length ?? 0) - 1;
+  if (!anchors || last < 0) return result;
+  const seed = [...`${id}:${metric}`].reduce((sum, c) => sum + c.charCodeAt(0), 0);
+  const period = 2 * last;
+  for (let i = 0; i < count; i++) {
+    let at = last - ((count - 1 - i) * step) / anchors.step;
+    if (!period) at = 0;
+    else if (at < 0) at = ((at % period) + period) % period;
+    if (at > last) at = period - at;
+    const low = Math.floor(at);
+    const from = anchors.values[low] ?? 0;
+    const to = anchors.values[Math.min(low + 1, last)] ?? from;
+    const scale = anchors.percent ? anchors.spread : Math.max(from, 1) * anchors.spread;
+    // Averages over longer buckets wobble less, but their lowest and highest samples spread wider.
+    const calm = Math.sqrt(Math.min(1, 3600 / step));
+    const wide = 1 + Math.log2(Math.max(1, step / 3600)) / 2;
+    const ending = i === count - 1 ? 0 : calm;
+    const clamp = (v: number) =>
+      Math.round((anchors.percent ? Math.min(100, Math.max(0, v)) : Math.max(0, v)) * 10) / 10;
+    const value = clamp(from + (to - from) * (at - low) + noise(seed + i) * scale * ending);
+    const spike = noise(seed + i + 0.5) > 0.92 ? 6 : 1.5;
+    result.values[i] = value;
+    result.min[i] = clamp(value - Math.abs(noise(seed + i + 0.25)) * scale * wide);
+    result.max[i] = clamp(value + Math.abs(noise(seed + i + 0.75)) * scale * wide * spike);
+  }
+  return result;
 }

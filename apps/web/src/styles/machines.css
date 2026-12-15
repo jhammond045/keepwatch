@@ -507,3 +507,31 @@
   padding: 6px 9px;
   font-size: 12px;
 }
+
+/* History range: a small segmented control above host charts and beside monitor latency. */
+.kw-range-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+.kw-mode.kw-range {
+  flex: none;
+  max-width: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  gap: 2px;
+}
+.kw-mode.kw-range button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+.kw-heading:has(> .kw-range) {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (pointer: coarse) {
+  .kw-mode.kw-range button {
+    min-height: 40px;
+  }
+}

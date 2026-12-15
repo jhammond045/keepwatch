@@ -9,6 +9,7 @@ Restart Keepwatch after you edit it.
 Value types used below:
 
 - **duration**: a number and a unit, `s`, `m`, `h` or `d`, from 1 s to 1 d. Examples: `30s`, `10m`, `1h`.
+- **retention**: a whole number and a unit, `h`, `d`, `w` or `y` (365 days). Examples: `48h`, `90d`, `6w`, `2y`.
 - **path**: a file or directory path. `~/` expands to your home directory. Relative paths resolve from the working
   directory of the process.
 - **secret ref**: a path to a file that holds the secret, or `env:NAME` to read an environment variable. Secret values
@@ -177,6 +178,55 @@ Uptime checks. Every app URL is checked without extra config.
 | `enabled` | bool | `true` | |
 | `interval` | duration | `60s` | |
 | `extra` | list | `[]` | Extra targets: `{name, kind, target, hostId?}`. `kind` is `http`, `tcp` or `ping`. |
+
+## `history`
+
+How long Keepwatch keeps history in `data_dir`. Defaults match earlier releases. Old rows are removed once an hour, so
+the database stops growing once each tier is full.
+
+| Key | Type | Default | Range | What |
+| --- | --- | --- | --- | --- |
+| `history.raw` | retention | `48h` | 2h–30d | One-minute samples. The 24 h charts use them when they reach back 24 h, else hourly rollups. |
+| `history.hourly` | retention | `90d` | 7d–2y | Hourly rollups: average, lowest and highest sample. |
+| `history.daily` | retention | `2y` | 30d–10y | Daily rollups: average, lowest and highest sample. |
+| `history.checks` | retention | `90d` | 30d–10y | Uptime check results per day. The monitor strip shows the last 90 days. |
+| `history.runs` | retention | `90d` | 1d–2y | Collector run results. |
+| `history.logs` | retention | `14d` | 1d–1y | Log lines from every collector and agent, in `logs.db`. |
+| `history.log_lines` | number | `50000` | 1 000–5 000 000 | Most log lines kept. The newest win. Each agent host also keeps at most 5 000. |
+
+`raw` must not be longer than `hourly`, and `hourly` not longer than `daily`.
+
+### Ranges
+
+Host charts and monitor latency offer 24 h, 7 d, 30 d, 90 d and 1 y (`GET /api/metrics?id=…&metric=…&range=7d`).
+Keepwatch reads each range from the finest tier that still reaches back that far, and returns at most 400 points.
+Each point also carries the lowest and highest sample in it, so short spikes stay visible. With the defaults:
+
+| Range | Tier | Step | Points |
+| --- | --- | --- | --- |
+| 24 h | raw | 5 min | 288 |
+| 7 d | hourly | 1 h | 168 |
+| 30 d | hourly | 2 h | 360 |
+| 90 d | hourly | 6 h | 360 |
+| 1 y | daily | 1 day | 365 |
+
+A range longer than a tier keeps falls back to the next tier: with `raw: 12h`, the 24 h chart uses hourly points.
+
+### Database size
+
+Each series is one metric of one host or check. A host records about 3 to 6 (CPU, memory, disk, and one per NAS disk
+or volume). Each uptime check records 2 (latency and up). Samples are stored at most once a minute, whatever the
+collector interval. Measured sizes, including the time index:
+
+| Tier | Per row | Per series per day kept | Per series with the default |
+| --- | --- | --- | --- |
+| raw | ~56 B | ~80 KB | 48 h: ~160 KB |
+| hourly | ~76 B | ~1.8 KB | 90 d: ~165 KB |
+| daily | ~78 B | ~80 B | 2 y: ~57 KB |
+
+So the defaults take about 380 KB per series, or 1.5 to 2.5 MB per host. Raw samples are the expensive tier: `raw: 7d`
+costs about 560 KB per series, `raw: 30d` about 2.4 MB. Hourly is cheap to keep long: `hourly: 1y` is about 670 KB
+per series. Log lines take roughly 200 to 400 bytes each, so 50 000 lines is about 10 to 20 MB.
 
 ## `actions`
 

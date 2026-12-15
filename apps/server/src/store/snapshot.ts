@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { DemoSet } from '@keepwatch/fixtures';
 import { agents as demoAgents, demoSchedules } from '@keepwatch/fixtures/actions';
-import { security as demoSecurity } from '@keepwatch/fixtures/api';
+import { metricRange as demoMetricRange, security as demoSecurity } from '@keepwatch/fixtures/api';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
   ActionPlan,
@@ -14,6 +14,8 @@ import type {
   BackupsView,
   CollectorStatus,
   Drift,
+  HistoryMetric,
+  HistoryRange,
   HostDetail,
   HostSummary,
   KeepwatchEvent,
@@ -21,6 +23,7 @@ import type {
   LogsView,
   Monitor,
   NetworkView,
+  RangeSeries,
   SecurityView,
   Series,
 } from '@keepwatch/shared';
@@ -62,6 +65,7 @@ import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
 import { mergeLiveHosts, uniqueHost, withAgent } from './live-hosts';
 import { LogStore } from './logs';
+import { historyRanges, planRange } from './ranges';
 
 type EventAreas = Extract<KeepwatchEvent, { type: 'snapshot' }>['changed'];
 const eventAreas = [
@@ -171,9 +175,10 @@ export class Keepwatch {
     option: { memory?: boolean; actionsPassive?: boolean } = {},
   ) {
     const dataDir = config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir;
-    this.history = new History(dataDir, option.memory);
+    const { history } = config;
+    this.history = new History(dataDir, option.memory, history);
     this.sessions = this.history;
-    this.logStore = new LogStore(dataDir, option.memory);
+    this.logStore = new LogStore(dataDir, option.memory, history.log_lines, history.logs / DAY);
     // One report per half server interval per host.
     this.agentInbox = new AgentInbox(config.collectors.keepwatch_agent.interval * 500);
     this.cloud = new CloudBackup(config.cloud_backup, {
@@ -518,6 +523,27 @@ export class Keepwatch {
     return { stepSeconds, values: [...Array.from({ length: samples - values.length }, () => null), ...values] };
   }
 
+  /** A metric over `range`, from the finest tier that reaches back that far, with each bucket's min and max. */
+  metricsRange(id: string, metric: HistoryMetric, range: HistoryRange): RangeSeries {
+    if (this.config.mode !== 'live') return demoMetricRange(id, metric, range, this.set);
+    const now = epoch(new Date());
+    const { tier, step, count } = planRange(historyRanges[range], this.config.history);
+    const start = bucket(now, step) - (count - 1) * step;
+    const empty = () => Array.from({ length: count }, (): number | null => null);
+    const series: RangeSeries = { range, stepSeconds: step, values: empty(), min: empty(), max: empty() };
+    // As in liveSeries: Beszel's readings for a host win over the host's own.
+    const metricId = this.snapshot.metricIds?.get(id);
+    for (const source of metricId ? [id, metricId] : [id]) {
+      for (const row of this.history.buckets(source, metric, tier, step, start, now)) {
+        const index = (row.ts - start) / step;
+        series.values[index] = row.value;
+        series.min[index] = row.min;
+        series.max[index] = row.max;
+      }
+    }
+    return series;
+  }
+
   private liveSeries(
     id: string,
     metricId: string | undefined,
@@ -594,7 +620,7 @@ export class Keepwatch {
   private maintain(now: Date, hasImport: boolean) {
     const hour = bucket(epoch(now), HOUR);
     if (hour === this.lastMaintenance && !hasImport) return;
-    const [oldestCheckDay] = recentDays(now, this.config.lab.timezone, 90);
+    const [oldestCheckDay] = recentDays(now, this.config.lab.timezone, Math.ceil(this.config.history.checks / DAY));
     this.history.maintain(epoch(now), oldestCheckDay ?? '');
     this.lastMaintenance = hour;
   }

@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import type { Band } from '../lib/historyRange';
 import type { RingTone } from './Ring';
 
 const TONE_COLOR: Record<RingTone, string> = {
@@ -19,6 +20,8 @@ interface TrendProps {
   max?: number | null;
   dot?: boolean;
   className?: string;
+  /** Lowest and highest sample behind each point, drawn as a faint band around the line. */
+  band?: Band;
 }
 
 export function Trend({
@@ -31,6 +34,7 @@ export function Trend({
   max = null,
   dot = true,
   className = '',
+  band,
 }: TrendProps) {
   const uid = useId().replace(/:/g, '');
   const numeric = values.filter((v): v is number => v !== null && Number.isFinite(v));
@@ -58,8 +62,11 @@ export function Trend({
   }
 
   const pad = 5;
-  const lo = min ?? Math.min(...numeric, base ?? Number.POSITIVE_INFINITY);
-  const hi = max ?? Math.max(...numeric, base ?? Number.NEGATIVE_INFINITY);
+  const extremes = [...(band?.min ?? []), ...(band?.max ?? [])].filter(
+    (v): v is number => v !== null && Number.isFinite(v),
+  );
+  const lo = min ?? Math.min(...numeric, ...extremes, base ?? Number.POSITIVE_INFINITY);
+  const hi = max ?? Math.max(...numeric, ...extremes, base ?? Number.NEGATIVE_INFINITY);
   const span = hi - lo || 1;
   const count = values.length;
 
@@ -88,6 +95,27 @@ export function Trend({
   });
   const last = segments.at(-1);
   if (!last) return null;
+  // The band breaks at gaps like the line: upper edge left to right, lower edge back.
+  const bands: string[] = [];
+  let upper: string[] = [];
+  let lower: string[] = [];
+  const closeBand = () => {
+    if (upper.length) bands.push(`M${upper.join(' L')} L${lower.reverse().join(' L')} Z`);
+    upper = [];
+    lower = [];
+  };
+  values.forEach((_, i) => {
+    const low = band?.min[i];
+    const high = band?.max[i];
+    if (low == null || high == null || !Number.isFinite(low) || !Number.isFinite(high)) {
+      closeBand();
+      return;
+    }
+    const x = toX(i).toFixed(1);
+    upper.push(`${x} ${toY(high).toFixed(1)}`);
+    lower.push(`${x} ${toY(low).toFixed(1)}`);
+  });
+  closeBand();
   const line = segments.map((s) => s.path).join(' ');
   const area = segments.map((s) => `${s.path} L${s.end} ${height} L${s.start} ${height} Z`).join(' ');
   const col = TONE_COLOR[tone];
@@ -108,7 +136,11 @@ export function Trend({
         </linearGradient>
       </defs>
       {base !== null && <path className="base" d={`M${pad} ${toY(base).toFixed(1)} H${width - pad}`} />}
-      <path className="fill" d={area} fill={`url(#${uid})`} />
+      {bands.length ? (
+        <path className="band" d={bands.join(' ')} fill={col} fillOpacity={0.16} />
+      ) : (
+        <path className="fill" d={area} fill={`url(#${uid})`} />
+      )}
       <path className="line" d={line} stroke={col} vectorEffect="non-scaling-stroke" />
       {segments
         .filter((s) => s.start === s.end)
