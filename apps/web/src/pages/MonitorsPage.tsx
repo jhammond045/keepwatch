@@ -1,27 +1,37 @@
-import type { HostSummary, Monitor } from '@keepwatch/shared';
+import type { HistoryRange, HostSummary, Monitor } from '@keepwatch/shared';
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useHosts, useMonitors } from '../api/queries';
+import { useHosts, useMetricRange, useMonitors } from '../api/queries';
 import { Drifts } from '../components/Drifts';
 import { Icon } from '../components/Icon';
 import { PageState } from '../components/PageState';
+import { RangePicker } from '../components/RangePicker';
 import { Bars90, StatusIcon } from '../components/Ring';
 import { Sheet } from '../components/Sheet';
 import { Shell } from '../components/Shell';
 import { Trend } from '../components/Trend';
 import { hostDisplayName, shortUrl, statusToTone } from '../lib/format';
+import { bandOf, chartBounds, trimBand } from '../lib/historyRange';
+import { historyWindow } from '../lib/historyWindow';
 
 const latency = (m: Monitor) =>
   m.responseMs != null ? `${m.responseMs} ms` : m.status === 'crit' || m.status === 'down' ? 'Down' : '—';
 const uptime = (m: Monitor) => (m.uptime30d == null ? '—' : `${m.uptime30d}%`);
 const status = { ok: 'Up', warn: 'Degraded', crit: 'Critical', down: 'Down', unknown: 'Unknown' };
 
-function Latency({ m }: { m: Monitor }) {
-  const points = m.latency24h?.values ?? [];
-  const samples = points.filter((val): val is number => val != null && Number.isFinite(val));
-  if (!samples.length) return <div className="kw-empty-slot">No latency samples yet.</div>;
-  const hi = Math.ceil(Math.max(...samples)),
-    lo = Math.floor(Math.min(...samples));
+function Latency({ m, range }: { m: Monitor; range: HistoryRange }) {
+  // 24 h comes with the monitor; longer ranges are fetched when picked.
+  const custom = range !== '24h';
+  const { data, isPending, isError } = useMetricRange(m.id, 'latencyMs', range, custom);
+  if (custom && isPending) return <div className="kw-empty-slot">Loading…</div>;
+  if (custom && isError) return <div className="kw-empty-slot">Could not load latency.</div>;
+  const series = custom ? data : m.latency24h;
+  const chart = historyWindow(series);
+  const band = trimBand(bandOf(series), chart?.values.length ?? 0);
+  const bounds = chart && chartBounds(chart.values, band);
+  if (!chart || !bounds) return <div className="kw-empty-slot">No latency samples yet.</div>;
+  const hi = Math.ceil(bounds.hi),
+    lo = Math.floor(bounds.lo);
   const labels = hi === lo ? [hi] : [hi, Math.round((hi + lo) * 5) / 10, lo];
   return (
     <div className="kw-latency">
@@ -31,7 +41,8 @@ function Latency({ m }: { m: Monitor }) {
         ))}
       </div>
       <Trend
-        values={points}
+        values={chart.values}
+        band={band}
         width={308}
         height={164}
         tone={m.status === 'down' || m.status === 'crit' ? 'crit' : 'sky'}
@@ -40,7 +51,7 @@ function Latency({ m }: { m: Monitor }) {
         max={hi}
       />
       <div className="kw-meta">
-        <small>24 h ago</small>
+        <small>{chart.axisStart}</small>
         <small>Now</small>
       </div>
     </div>
@@ -48,11 +59,12 @@ function Latency({ m }: { m: Monitor }) {
 }
 function Inspection({ m, host, details }: { m: Monitor; host?: HostSummary; details?: () => void }) {
   const go = useNavigate();
+  const [range, setRange] = useState<HistoryRange>('24h');
   return (
     <>
       <div className="kw-heading">
         <h2>{m.name}</h2>
-        <small className="kw-muted">24 h</small>
+        <RangePicker value={range} onChange={setRange} />
       </div>
       <div className="kw-meta">
         <span className="kw-inline">
@@ -66,7 +78,7 @@ function Inspection({ m, host, details }: { m: Monitor; host?: HostSummary; deta
         </span>
         <b className={`kw-note t-${statusToTone(m.status)}`}>{latency(m)}</b>
       </div>
-      <Latency m={m} />
+      <Latency m={m} range={range} />
       {details ? (
         <button type="button" className="btn primary" onClick={details}>
           <Icon name="arrRight" size={16} />

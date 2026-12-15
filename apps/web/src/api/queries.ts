@@ -1,4 +1,4 @@
-import type { KeepwatchEvent, LogsQuery } from '@keepwatch/shared';
+import type { HistoryMetric, HistoryRange, KeepwatchEvent, LogsQuery } from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { isRunActive, runPollInterval } from '../lib/runFlow';
@@ -16,6 +16,7 @@ export const queryKeys = {
   services: ['services'] as const,
   apps: ['apps'] as const,
   monitors: ['monitors'] as const,
+  metrics: (id: string, metric: HistoryMetric, range: HistoryRange) => ['metrics', id, metric, range] as const,
   backups: ['backups'] as const,
   security: ['security'] as const,
   findings: ['findings'] as const,
@@ -94,6 +95,16 @@ export function useMonitors() {
     queryKey: queryKeys.monitors,
     queryFn: () => apiClient.getMonitors(),
     staleTime: 15_000,
+  });
+}
+
+/** One metric over a chosen range. Off until `enabled`, so charts on their default range need no extra request. */
+export function useMetricRange(id: string, metric: HistoryMetric, range: HistoryRange, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.metrics(id, metric, range),
+    queryFn: () => apiClient.getMetrics(id, metric, range),
+    enabled: enabled && Boolean(id),
+    staleTime: 60_000,
   });
 }
 

@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Configurable history: a `history` block sets how long one-minute samples, hourly and daily rollups, check results,
   collector runs and logs are kept. Rollups now keep each hour's and day's min and max, so spikes survive.
   `GET /api/metrics` serves host metrics and monitor latency over 24 h, 7 d, 30 d, 90 d or 1 y.
+- Host metrics and monitor latency have a range picker (24h to 1y). Longer ranges draw each point's min and max as a
+  faint band, so spikes stay visible.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 
