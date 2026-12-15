@@ -65,7 +65,7 @@ and approvals. Switch to **Timeline** for recent events, or follow a trend under
 ### Daily security scans
 
 Open [Security in the demo](https://declan-watts.github.io/keepwatch/security/) and select a host.
-**Advisories** shows affected packages and published fixes. **Updates** lists available APT upgrades,
+**Advisories** shows affected packages and published fixes. **Updates** lists available APT or pacman upgrades,
 with security updates first. **Coverage** shows which apps and images were checked and where a scan fell short.
 
 ![Hoot flags new critical advisories for a Docker image. The report shows installed and fixed versions for the host, app and container.](docs/screenshots/security.png)
@@ -171,7 +171,7 @@ More in [docs/security.md](docs/security.md).
 | Cable modem (Hitron) | DOCSIS channel power, SNR, errors and provisioning |
 | Outside probe | which ports answer from the internet (a Cloudflare Worker you deploy) |
 | keepwatch-agent | CPU, memory, disk and uptime, containers and ports, listening sockets, host firewall, logs, SMART |
-| Security | Trivy advisories, end-of-support warnings, server versions and APT updates |
+| Security | Trivy and Arch advisories, end-of-support warnings, server versions, APT and pacman updates |
 | Uptime checks | HTTP, TCP and ping |
 | rclone | cloud backup copies, with progress and history |
 | AI agents | Claude Code and Codex sessions, systemd timers (metadata only) |
