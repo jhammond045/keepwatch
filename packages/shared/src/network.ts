@@ -5,7 +5,17 @@ import type { AppAuth, Series, Severity, Status } from './types';
 
 /* ------------------------------------------------------------------ map */
 
-export type NodeKind = 'internet' | 'router' | 'hypervisor' | 'vm' | 'lxc' | 'nas' | 'device' | 'cloud' | 'storage';
+export type NodeKind =
+  | 'internet'
+  | 'modem'
+  | 'router'
+  | 'hypervisor'
+  | 'vm'
+  | 'lxc'
+  | 'nas'
+  | 'device'
+  | 'cloud'
+  | 'storage';
 
 export interface TopologyNode {
   id: string;
