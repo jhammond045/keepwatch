@@ -6,6 +6,7 @@ import { agentReport } from '../../server/src/collectors/agent';
 import { collect } from '../src/collect';
 import { loadConfig } from '../src/config';
 import { send } from '../src/index';
+import type { MetricsReader } from '../src/metrics';
 import { fitReport } from '../src/report';
 import { commandRunner, type Run, resolveTool } from '../src/run';
 import { fakeMetrics, fakeRun, fullOutputs, iptablesOut, smartNvmeOut, smartSdaOut } from './fakes';
@@ -90,6 +91,19 @@ test('a runner or a source that throws is skipped; the other sources are still s
     { source: 'smart', reason: 'cannot run' },
     { source: 'metrics', reason: 'failed' },
   ]);
+});
+
+test('a source that throws before returning a promise is skipped like one that rejects', async () => {
+  const run = fakeRun(fullOutputs);
+  const throws: MetricsReader = () => {
+    throw new Error('sync boom');
+  };
+  const rejects: MetricsReader = () => Promise.reject(new Error('async boom'));
+  for (const metrics of [throws, rejects]) {
+    const report = await collect(run, { ...options, metrics });
+    expect(report.skipped).toEqual([{ source: 'metrics', reason: 'failed' }]);
+    expect(report.containers).toHaveLength(4);
+  }
 });
 
 test('fitReport drops the oldest journal lines first, then halves the longest list', () => {
