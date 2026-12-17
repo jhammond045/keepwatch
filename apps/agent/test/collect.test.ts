@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentReport } from '../../server/src/collectors/agent';
 import { collect } from '../src/collect';
-import { configFile, loadConfig, loadTools, localConfigFile, systemConfigFile } from '../src/config';
+import { configFile, loadConfig, loadTools, localConfigFile, systemConfigFile, tokenFile } from '../src/config';
 import { send } from '../src/index';
 import type { MetricsReader } from '../src/metrics';
 import { fitReport } from '../src/report';
@@ -163,15 +163,37 @@ test('config from env and yaml; env wins; token file; bad values rejected', () =
 test('tools: absolute paths for the macOS tools only', () => {
   const env = { KEEPWATCH_AGENT_CONFIG: '/etc/keepwatch/agent.yaml' };
   const yaml = (text: string) => () => text;
-  expect(loadTools(env, () => undefined)).toEqual({});
-  expect(loadTools(env, yaml('url: https://keepwatch.example.test\n'))).toEqual({});
-  expect(loadTools(env, yaml('tools:\n  smartctl: /usr/local/opt/smartmontools/sbin/smartctl\n'))).toEqual({
+  expect(loadTools(env, () => undefined, undefined, 'darwin')).toEqual({});
+  expect(loadTools(env, yaml('url: https://keepwatch.example.test\n'), undefined, 'darwin')).toEqual({});
+  expect(
+    loadTools(env, yaml('tools:\n  smartctl: /usr/local/opt/smartmontools/sbin/smartctl\n'), undefined, 'darwin'),
+  ).toEqual({
     smartctl: '/usr/local/opt/smartmontools/sbin/smartctl',
   });
-  expect(() => loadTools(env, yaml('tools:\n  lsof: /tmp/lsof\n'))).toThrow('only socketfilterfw, smartctl, docker');
-  expect(() => loadTools(env, yaml('tools:\n  docker: docker\n'))).toThrow('absolute path for docker');
-  expect(() => loadTools(env, yaml('tools:\n  docker: /usr/../tmp/docker\n'))).toThrow('absolute path');
-  expect(() => loadTools(env, yaml('tools: [docker]\n'))).toThrow('map of tool name');
+  expect(() => loadTools(env, yaml('tools:\n  lsof: /tmp/lsof\n'), undefined, 'darwin')).toThrow(
+    'only socketfilterfw, smartctl, docker',
+  );
+  expect(() => loadTools(env, yaml('tools:\n  docker: docker\n'), undefined, 'darwin')).toThrow(
+    'absolute path for docker',
+  );
+  expect(() => loadTools(env, yaml('tools:\n  docker: /usr/../tmp/docker\n'), undefined, 'darwin')).toThrow(
+    'absolute path',
+  );
+  expect(() => loadTools(env, yaml('tools: [docker]\n'), undefined, 'darwin')).toThrow('map of tool name');
+});
+
+test('tools: on Linux the config is not read for them, so a bad or macOS-only entry never stops the agent', () => {
+  const reads: string[] = [];
+  const read = (file: string) => {
+    reads.push(file);
+    return 'tools:\n  lsof: relative\n';
+  };
+  expect(loadTools({}, read, undefined, 'linux')).toEqual({});
+  // As root, not even a config file a user could change is looked at.
+  const root = { root: true, controlled: () => undefined, exists: () => true };
+  expect(loadTools({ KEEPWATCH_AGENT_CONFIG: '/home/demo/kw.yaml' }, read, root, 'linux')).toEqual({});
+  expect(reads).toEqual([]);
+  expect(() => loadTools({}, read, undefined, 'darwin')).toThrow('only socketfilterfw');
 });
 
 test('as root, the config is never read from the working directory, only from a file root controls', () => {
@@ -190,8 +212,8 @@ test('as root, the config is never read from the working directory, only from a 
   const verified = (file: string) => (file.startsWith('/etc/') ? `/private${file}` : undefined);
   const root = { root: true, controlled: verified, exists: () => true };
   expect(configFile({}, root)).toBe(`/private${systemConfigFile}`);
-  expect(loadTools({}, read, root)).toEqual({ smartctl: '/Library/Keepwatch/smartctl' });
-  expect(loadTools({ KEEPWATCH_AGENT_CONFIG: '/etc/kw.yaml' }, read, root)).toEqual({
+  expect(loadTools({}, read, root, 'darwin')).toEqual({ smartctl: '/Library/Keepwatch/smartctl' });
+  expect(loadTools({ KEEPWATCH_AGENT_CONFIG: '/etc/kw.yaml' }, read, root, 'darwin')).toEqual({
     smartctl: '/Library/Keepwatch/smartctl',
   });
   expect(reads).toEqual(['/private/etc/keepwatch/agent.yaml', '/private/etc/kw.yaml']);
@@ -199,7 +221,7 @@ test('as root, the config is never read from the working directory, only from a 
 
   // A relative path, or a file a user could change, is refused rather than read.
   expect(() => configFile({ KEEPWATCH_AGENT_CONFIG: 'keepwatch-agent.yaml' }, root)).toThrow('absolute path');
-  expect(() => loadTools({ KEEPWATCH_AGENT_CONFIG: '/Users/demo/kw.yaml' }, read, root)).toThrow(
+  expect(() => loadTools({ KEEPWATCH_AGENT_CONFIG: '/Users/demo/kw.yaml' }, read, root, 'darwin')).toThrow(
     'must be owned by root',
   );
   expect(() => loadConfig({ KEEPWATCH_AGENT_CONFIG: '/Users/demo/kw.yaml' }, read, root)).toThrow(
@@ -208,6 +230,37 @@ test('as root, the config is never read from the working directory, only from a 
   expect(reads).toHaveLength(2);
   // No system file at all: env only, as before.
   expect(configFile({}, { ...root, controlled: () => undefined, exists: () => false })).toBeUndefined();
+});
+
+test('as root, the token file must be absolute, root-controlled and readable only by root', () => {
+  const yaml = (tokenFile: string) =>
+    `url: https://keepwatch.example.test\nhost_id: web-01\ntoken_file: ${tokenFile}\n`;
+  const reads: string[] = [];
+  const files = (tokenFile: string) => (file: string) => {
+    reads.push(file);
+    return file === '/private/etc/keepwatch/agent.yaml' ? yaml(tokenFile) : `${token}\n`;
+  };
+  const verified = (file: string) => (file.startsWith('/etc/') ? `/private${file}` : undefined);
+  const root = { root: true, controlled: verified, secret: verified, exists: () => true };
+
+  // The verified real path is what gets read.
+  expect(loadConfig({}, files('/etc/keepwatch/agent.token'), root).token).toBe(token);
+  expect(reads).toEqual(['/private/etc/keepwatch/agent.yaml', '/private/etc/keepwatch/agent.token']);
+
+  // Relative, or not one only root can change and read: refused, and never read.
+  reads.length = 0;
+  expect(() => loadConfig({}, files('agent.token'), root)).toThrow('token_file to an absolute path');
+  expect(() => loadConfig({}, files('/Users/demo/agent.token'), root)).toThrow('readable only by root');
+  expect(reads).toEqual(['/private/etc/keepwatch/agent.yaml', '/private/etc/keepwatch/agent.yaml']);
+  // A missing file is just no token.
+  expect(() =>
+    loadConfig({}, files('/Users/demo/agent.token'), { ...root, exists: (file) => !file.startsWith('/Users/') }),
+  ).toThrow('Set KEEPWATCH_AGENT_TOKEN');
+  // The env token wins, and then the file isn't checked at all.
+  expect(loadConfig({ KEEPWATCH_AGENT_TOKEN: token }, files('agent.token'), root).token).toBe(token);
+
+  // As a user, the path is read as given.
+  expect(tokenFile('agent.token', { root: false })).toBe('agent.token');
 });
 
 test('as root, a config file a user owns is refused on a real file system', () => {

@@ -50,6 +50,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A Proxmox guest that Beszel also watches is judged on Beszel's disk figure, the one it shows.
 - A NAS volume that is only full says how much is free ("volume1 12 GB free") instead of "volume1 failing".
 - The lab's hosts-up history counts the same hosts as the overview, NAS, router and agent-only hosts included.
+- `keepwatch-agent` binaries no longer read `.env` or `bunfig.toml` from the directory they start in. As root, the
+  agent reads its config and `token_file` only from files root controls, and the token file must be mode 0600.
 
 ## 0.1.0 (2026-12-11)
 

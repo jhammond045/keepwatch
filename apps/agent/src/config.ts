@@ -4,13 +4,20 @@
  *
  *   url: https://keepwatch.example.test   # KEEPWATCH_URL
  *   host_id: web-01                       # KEEPWATCH_HOST_ID
- *   token_file: /etc/keepwatch/agent.token # or KEEPWATCH_AGENT_TOKEN
+ *   token_file: /etc/keepwatch/agent.token # or KEEPWATCH_AGENT_TOKEN (as root: root's, mode 0600)
  *   interval: 60s
  *   tools:                                 # macOS only, optional: absolute paths (as root, root-owned)
  *     smartctl: /opt/homebrew/sbin/smartctl
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { darwinToolDirs, rootControlledPath, type ToolPaths } from './run';
+import {
+  currentPlatform,
+  darwinToolDirs,
+  type Platform,
+  rootControlledPath,
+  rootSecretPath,
+  type ToolPaths,
+} from './run';
 
 export interface AgentConfig {
   url: string;
@@ -50,6 +57,8 @@ export interface ConfigTrust {
   root?: boolean;
   /** The verified real path of a file only root can change, or undefined. Swappable for tests. */
   controlled?: (file: string) => string | undefined;
+  /** As `controlled`, for the token file, which must also be unreadable by group and others. Swappable for tests. */
+  secret?: (file: string) => string | undefined;
   exists?: (file: string) => boolean;
 }
 
@@ -81,9 +90,15 @@ function readYaml(env: Env, read: Read, trust?: ConfigTrust) {
 /**
  * `tools` from the config file: absolute paths for the tools macOS keeps outside the system directories (smartctl,
  * docker, socketfilterfw). As root, each must still pass the same root check as a tool found by search. Empty when
- * unset.
+ * unset, and on Linux, where the file isn't even read for it.
  */
-export function loadTools(env: Env = process.env, read: Read = readText, trust?: ConfigTrust): ToolPaths {
+export function loadTools(
+  env: Env = process.env,
+  read: Read = readText,
+  trust?: ConfigTrust,
+  platform: Platform = currentPlatform(),
+): ToolPaths {
+  if (platform !== 'darwin') return {};
   const tools = readYaml(env, read, trust).tools;
   if (tools === undefined || tools === null) return {};
   if (typeof tools !== 'object' || Array.isArray(tools)) throw new Error('tools: use a map of tool name to path.');
@@ -98,7 +113,27 @@ export function loadTools(env: Env = process.env, read: Read = readText, trust?:
   );
 }
 
-export function loadConfig(env: Env = process.env, read: Read = readText, trust?: ConfigTrust): AgentConfig {
+/**
+ * The token file to read. As root it must be absolute, a file only root can change (as the config is) and readable
+ * by no one else: otherwise a user could read the token, or swap in their own. The verified real path gets read.
+ * Undefined when it doesn't exist.
+ */
+export function tokenFile(file: string, trust: ConfigTrust = { root: isRoot() }): string | undefined {
+  if (!trust.root) return file;
+  if (!file.startsWith('/')) throw new Error('As root, set token_file to an absolute path.');
+  const real = (trust.secret ?? rootSecretPath)(file);
+  if (real) return real;
+  if (!(trust.exists ?? existsSync)(file)) return;
+  throw new Error(
+    `As root, ${file} must be owned by root and readable only by root (mode 0600), in directories only root can change.`,
+  );
+}
+
+export function loadConfig(
+  env: Env = process.env,
+  read: Read = readText,
+  trust: ConfigTrust = { root: isRoot() },
+): AgentConfig {
   const yaml = readYaml(env, read, trust);
 
   const url = text(env.KEEPWATCH_URL) ?? text(yaml.url);
@@ -111,8 +146,12 @@ export function loadConfig(env: Env = process.env, read: Read = readText, trust?
   if (!hostId || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$/.test(hostId))
     throw new Error('Set KEEPWATCH_HOST_ID (or host_id) to the host id the token was made for.');
 
-  const tokenFile = text(yaml.token_file);
-  const token = text(env.KEEPWATCH_AGENT_TOKEN) ?? (tokenFile ? text(read(tokenFile)) : text(yaml.token));
+  const file = text(yaml.token_file);
+  const fromFile = () => {
+    const real = file ? tokenFile(file, trust) : undefined;
+    return real ? text(read(real)) : undefined;
+  };
+  const token = text(env.KEEPWATCH_AGENT_TOKEN) ?? (file ? fromFile() : text(yaml.token));
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token))
     throw new Error('Set KEEPWATCH_AGENT_TOKEN (or token_file) to the token from `cli.ts agent-token add`.');
 
