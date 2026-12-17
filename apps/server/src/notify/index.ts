@@ -4,7 +4,14 @@
  * The store calls `onSnapshot` after every publish. A finding at or above `min_severity` is sent once per id (again
  * if severity rises or its revision changes), a waiting approval once per id, and a finding gone for 15 minutes counts as resolved.
  * Quiet hours hold everything but crit and send one digest afterwards. At most 10 messages go out per 10 minutes;
- * the overflow becomes one summary. Sent ids and held messages live in `notify.db` so a restart doesn't resend.
+ * the overflow becomes one summary.
+ *
+ * Outbox: every message not sent yet is a row in `notify.db`, written in the same transaction that records the
+ * change, so a change is either recorded and queued or neither. One drain at a time sends them: after each snapshot,
+ * at `start()`, and on a timer when the rate window frees or quiet hours begin or end. Quiet hours are checked when a
+ * message is queued and again before anything goes. A rate slot is taken (and kept in `notify.db`) when a message is
+ * tried, and its rows leave the outbox only after the attempt. Each message is tried once: a failed channel is
+ * logged, not retried. A restart in the middle of a send sends that message again.
  */
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
@@ -15,6 +22,20 @@ import type { NotifyConfig } from './config';
 
 export type { NotifyResult, NotifyView } from '@keepwatch/shared';
 export { type NotifyConfig, notifySchema } from './config';
+
+/** What a waiting message is about. */
+export interface Subject {
+  type: MessageType;
+  /** The finding a finding or resolved message is about. Unset for approvals and for messages held before v3. */
+  findingId?: string;
+  /** The finding's host, if it has one. */
+  hostId?: string;
+  /**
+   * False when Keepwatch cannot tell the host: a message held before v3, or a resolution for a finding recorded
+   * before v3 and not seen since. `hostId` is then unset without meaning "no host".
+   */
+  hostKnown: boolean;
+}
 
 export interface NotifierDeps {
   dataDir: string;
@@ -29,9 +50,18 @@ export interface NotifierDeps {
   now?: () => Date;
   /** Receives one short line per failed send (kind, host, error code). Never a secret. */
   log?: (line: string) => void;
+  /** Runs `wake` after `ms`; returns a cancel. Tests pass a fake clock. */
+  timer?: (wake: () => void, ms: number) => () => void;
+  /**
+   * Checked right before each waiting message goes: true drops it for good, without using a rate slot. A digest or
+   * summary is built from what is left.
+   */
+  suppress?: (subject: Subject) => boolean;
 }
 
 export interface Notifier {
+  /** Sends what an earlier run left waiting. Only the process that notifies calls it, once its state is ready. */
+  start(): void;
   onSnapshot(findings: readonly Finding[], approvals: readonly Approval[]): Promise<void>;
   /** Owner's "Send test": every channel, now, ignoring quiet hours and the rate limit. */
   test(): Promise<NotifyResult>;
@@ -50,7 +80,36 @@ const MIGRATIONS = [
    CREATE TABLE approvals (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
    CREATE TABLE held (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL);`,
   `ALTER TABLE findings ADD COLUMN revision TEXT;`,
+  // One outbox for every message not sent yet, with what it is about; recent send times for the rate limit. Rows
+  // from before keep host_known = 0: their host was never recorded. `held` stays, empty, for older releases.
+  `ALTER TABLE findings ADD COLUMN host_id TEXT;
+   ALTER TABLE findings ADD COLUMN host_known INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE outbox (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL, finding_id TEXT, host_id TEXT,
+     host_known INTEGER NOT NULL, held INTEGER NOT NULL
+   );
+   CREATE INDEX outbox_held ON outbox (held, id);
+   CREATE TABLE sent (at INTEGER NOT NULL);`,
 ];
+
+/**
+ * Messages in `held` move to the outbox, held, with their host unknown: the ones v2 held at the upgrade, and any an
+ * older release held after a downgrade.
+ */
+const ADOPT_HELD = `CREATE TABLE IF NOT EXISTS held (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL);
+  INSERT INTO outbox (message, host_known, held)
+    SELECT message, json_extract(message, '$.type') = 'approval', 1 FROM held ORDER BY id;
+  DELETE FROM held;`;
+
+type OutboxRow = {
+  id: number;
+  message: string;
+  type: MessageType;
+  finding_id: string | null;
+  host_id: string | null;
+  host_known: number;
+  held: number;
+};
 
 const words = (text: string, max = 8) => text.split(/\s+/).filter(Boolean).slice(0, max).join(' ');
 const worst = (messages: Message[]) =>
@@ -67,15 +126,30 @@ function minuteOfDay(date: Date, timeZone: string) {
   return get('hour') * 60 + get('minute');
 }
 
-/** True inside `HH:MM-HH:MM` (lab time). The range may wrap midnight. */
-export function inQuietHours(range: string | undefined, date: Date, timeZone: string) {
-  if (!range) return false;
+/** `HH:MM-HH:MM` as minutes of the day. */
+function quietRange(range: string) {
   const [from = 0, to = 0] = range.split('-').map((part) => {
     const [hour, minute] = part.split(':').map(Number);
     return (hour ?? 0) * 60 + (minute ?? 0);
   });
+  return { from, to };
+}
+
+/** True inside `HH:MM-HH:MM` (lab time). The range may wrap midnight. */
+export function inQuietHours(range: string | undefined, date: Date, timeZone: string) {
+  if (!range) return false;
+  const { from, to } = quietRange(range);
   const now = minuteOfDay(date, timeZone);
   return from < to ? now >= from && now < to : now >= from || now < to;
+}
+
+/** When quiet hours next begin or end after `date`. Recomputed on every wake, so a DST change only delays it. */
+function nextQuietEdge(range: string, date: Date, timeZone: string) {
+  const { from, to } = quietRange(range);
+  const target = inQuietHours(range, date, timeZone) ? to : from;
+  const minutes = (target - minuteOfDay(date, timeZone) + 1440) % 1440 || 1440;
+  const t = date.getTime();
+  return t - (t % 60_000) + minutes * 60_000;
 }
 
 function findingPath(link: Finding['link']) {
@@ -85,11 +159,31 @@ function findingPath(link: Finding['link']) {
   return link.page === 'app' ? '/apps' : `/${link.page}`;
 }
 
+/**
+ * Many messages as one. Approvals are listed first so a long night of findings never hides one behind "+N more";
+ * otherwise oldest first.
+ */
+function bundle(type: Extract<MessageType, 'digest' | 'summary'>, parts: Message[], at: string, link?: string) {
+  const total = parts.length;
+  const count = total === 1 ? '1 alert' : `${total} alerts`;
+  const ordered = [...parts.filter((m) => m.type === 'approval'), ...parts.filter((m) => m.type !== 'approval')];
+  const shown = ordered.map((m) => m.title).slice(0, total > 3 ? 2 : 3);
+  return {
+    type,
+    severity: worst(parts),
+    title: type === 'digest' ? `${count} during quiet hours` : `${total} more alerts`,
+    basedOn: total > shown.length ? [...shown, `+${total - shown.length} more`] : shown,
+    link,
+    at,
+  } satisfies Message;
+}
+
 export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifier {
   const fetcher: Fetch = deps.fetch ?? ((url, init) => fetch(url, init));
   const now = deps.now ?? (() => new Date());
   const base = deps.publicUrl?.replace(/\/+$/, '');
   const link = (path: string) => (base ? `${base}${path}` : undefined);
+  const quietAt = (at: Date) => inQuietHours(config.quiet_hours, at, deps.timezone);
 
   if (!deps.memory) mkdirSync(deps.dataDir, { recursive: true });
   const db = new Database(deps.memory ? ':memory:' : join(deps.dataDir, 'notify.db'), { strict: true });
@@ -101,33 +195,39 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
       db.exec(sql);
       db.exec(`PRAGMA user_version = ${index + 1}`);
     }
+    db.exec(ADOPT_HELD);
   })();
   // Collectors start empty: count downtime as "still seen" so a restart doesn't resolve and resend everything.
   db.query('UPDATE findings SET seen = max(seen, ?)').run(now().getTime());
 
-  /** Messages waiting for room in the rate window, and send times inside it. */
-  let queue: Message[] = [];
-  let sentAt: number[] = [];
   let last: NotifyResult | undefined;
   let closed = false;
 
-  const bundle = (type: MessageType, title: string, messages: Message[], at: string): Message => ({
-    type,
-    severity: worst(messages),
-    title,
-    basedOn:
-      messages.length > 3
-        ? [...messages.slice(0, 2).map((m) => m.title), `+${messages.length - 2} more`]
-        : messages.map((m) => m.title),
-    link: link('/'),
-    at,
+  const subject = (row: OutboxRow): Subject => ({
+    type: row.type,
+    findingId: row.finding_id ?? undefined,
+    hostId: row.host_id ?? undefined,
+    hostKnown: row.host_known === 1,
   });
 
-  /** Changes since the last snapshot, recorded so each one is only sent once. */
-  const detect = db.transaction((findings: readonly Finding[], approvals: readonly Approval[], at: Date) => {
+  const enqueue = (message: Message, held: boolean, about?: Omit<Subject, 'type'>) =>
+    db
+      .query('INSERT INTO outbox (message, finding_id, host_id, host_known, held) VALUES (?, ?, ?, ?, ?)')
+      .run(
+        JSON.stringify(message),
+        about?.findingId ?? null,
+        about?.hostId ?? null,
+        about?.hostKnown === false ? 0 : 1,
+        held ? 1 : 0,
+      );
+
+  /** Changes since the last snapshot, recorded and queued in one transaction so each one is sent once. */
+  const record = db.transaction((findings: readonly Finding[], approvals: readonly Approval[], at: Date) => {
     const t = at.getTime();
     const iso = at.toISOString();
-    const fresh: Message[] = [];
+    const quiet = quietAt(at);
+    const add = (message: Message, about?: Omit<Subject, 'type'>) =>
+      enqueue(message, quiet && message.severity !== 'crit', about);
     for (const finding of findings) {
       if (RANK[finding.severity] < RANK[config.min_severity]) continue;
       const row = db
@@ -138,26 +238,41 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
       const revision = finding.notificationRevision ?? null;
       const rises = !row || RANK[finding.severity] > RANK[row.severity] || revision !== row.revision;
       if (rises) {
-        fresh.push({
-          type: 'finding',
-          severity: finding.severity,
-          title: words(finding.title),
-          basedOn: finding.basedOn.slice(0, 3),
-          link: link(findingPath(finding.link)),
-          at: iso,
-        });
+        add(
+          {
+            type: 'finding',
+            severity: finding.severity,
+            title: words(finding.title),
+            basedOn: finding.basedOn.slice(0, 3),
+            link: link(findingPath(finding.link)),
+            at: iso,
+          },
+          { findingId: finding.id, hostId: finding.hostId, hostKnown: true },
+        );
       }
       db.query(
-        'INSERT INTO findings (id, severity, title, seen, revision) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET severity = excluded.severity, title = excluded.title, seen = excluded.seen, revision = excluded.revision',
-      ).run(finding.id, rises ? finding.severity : (row?.severity ?? finding.severity), finding.title, t, revision);
+        'INSERT INTO findings (id, severity, title, seen, revision, host_id, host_known) VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT (id) DO UPDATE SET severity = excluded.severity, title = excluded.title, seen = excluded.seen, revision = excluded.revision, host_id = excluded.host_id, host_known = 1',
+      ).run(
+        finding.id,
+        rises ? finding.severity : (row?.severity ?? finding.severity),
+        finding.title,
+        t,
+        revision,
+        finding.hostId ?? null,
+      );
     }
     const gone = db
-      .query<{ id: string; title: string }, [number]>('SELECT id, title FROM findings WHERE seen < ?')
+      .query<{ id: string; title: string; host_id: string | null; host_known: number }, [number]>(
+        'SELECT id, title, host_id, host_known FROM findings WHERE seen < ?',
+      )
       .all(t - RESOLVE_AFTER_MS);
-    for (const { id, title } of gone) {
+    for (const { id, title, host_id, host_known } of gone) {
       db.query('DELETE FROM findings WHERE id = ?').run(id);
       if (config.resolved) {
-        fresh.push({ type: 'resolved', severity: 'info', title: words(`Resolved: ${title}`), basedOn: [], at: iso });
+        add(
+          { type: 'resolved', severity: 'info', title: words(`Resolved: ${title}`), basedOn: [], at: iso },
+          { findingId: id, hostId: host_id ?? undefined, hostKnown: host_known === 1 },
+        );
       }
     }
     if (config.approvals) {
@@ -169,7 +284,7 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
         const what = approval.plan
           ? `${approval.plan.runbookId} on ${approval.plan.hostId}`
           : (approval.tool ?? approval.kind);
-        fresh.push({
+        add({
           type: 'approval',
           severity: 'warn',
           title: 'Approval waiting',
@@ -180,7 +295,6 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
       }
     }
     db.query('DELETE FROM approvals WHERE at < ?').run(t - KEEP_APPROVALS_MS);
-    return fresh;
   });
 
   const deliver = async (message: Message, test: boolean) => {
@@ -199,44 +313,167 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
     return last;
   };
 
-  /** Sends what fits in the rate window; the rest becomes one summary in the last free slot. */
-  const flush = async (at: Date) => {
-    const t = at.getTime();
-    sentAt = sentAt.filter((time) => time > t - RATE_WINDOW_MS);
-    const room = RATE_LIMIT - sentAt.length;
-    if (!queue.length || room <= 0) return;
-    const rest = queue.slice(room - 1);
-    const batch =
-      queue.length <= room
-        ? queue
-        : [...queue.slice(0, room - 1), bundle('summary', `${rest.length} more alerts`, rest, at.toISOString())];
-    queue = [];
-    sentAt.push(...batch.map(() => t));
-    for (const message of batch) await deliver(message, false);
+  /** Free slots in the rate window. Send times are kept in `notify.db`, so a restart doesn't reset the window. */
+  const room = (t: number) => {
+    db.query('DELETE FROM sent WHERE at <= ?').run(t - RATE_WINDOW_MS);
+    return RATE_LIMIT - (db.query<{ n: number }, []>('SELECT count(*) AS n FROM sent').get()?.n ?? 0);
   };
 
-  return {
-    async onSnapshot(findings, approvals) {
-      if (closed || !config.enabled || !config.channels.length) return;
+  /** In quiet hours, a non-crit message still waiting (for room) is held for the digest. */
+  const holdIfQuiet = (at: Date) => {
+    if (quietAt(at))
+      db.query("UPDATE outbox SET held = 1 WHERE held = 0 AND json_extract(message, '$.severity') != 'crit'").run();
+  };
+
+  /**
+   * The next message to send, built now from what is waiting: each message on its own, oldest first, then the held
+   * ones as one digest (outside quiet hours), or, in the last free slot, one summary of everything. A suppressed
+   * message is dropped here.
+   */
+  const next = (at: Date, free: number) => {
+    const rows = db
+      .query<OutboxRow, [number]>(
+        "SELECT *, json_extract(message, '$.type') AS type FROM outbox WHERE held = 0 OR ? = 0 ORDER BY held, id",
+      )
+      .all(quietAt(at) ? 1 : 0);
+    const dropped = deps.suppress ? rows.filter((row) => deps.suppress?.(subject(row))) : [];
+    if (dropped.length)
+      db.transaction(() => {
+        for (const { id } of dropped) db.query('DELETE FROM outbox WHERE id = ?').run(id);
+      })();
+    const gone = new Set(dropped);
+    const waiting = gone.size ? rows.filter((row) => !gone.has(row)) : rows;
+    const held = waiting.filter((row) => row.held);
+    const [first] = waiting;
+    if (!first) return undefined;
+    const units = waiting.length - held.length + (held.length ? 1 : 0);
+    const iso = at.toISOString();
+    const parts = (list: OutboxRow[]) => list.map((row) => JSON.parse(row.message) as Message);
+    if (units > free && free === 1)
+      return { message: bundle('summary', parts(waiting), iso, link('/')), rows: waiting };
+    if (!first.held) return { message: JSON.parse(first.message) as Message, rows: [first] };
+    return { message: bundle('digest', parts(held), iso, link('/')), rows: held };
+  };
+
+  /** Sends while there is room and something waits. Rows leave the outbox once their send was tried. */
+  const sendWaiting = async () => {
+    while (!closed) {
       const at = now();
-      const fresh = detect(findings, approvals, at);
-      const quiet = inQuietHours(config.quiet_hours, at, deps.timezone);
-      for (const message of fresh) {
-        if (quiet && message.severity !== 'crit') {
-          db.query('INSERT INTO held (message) VALUES (?)').run(JSON.stringify(message));
-        } else queue.push(message);
-      }
-      if (!quiet) {
-        const held = db
-          .query<{ message: string }, []>('DELETE FROM held RETURNING message')
-          .all()
-          .map(({ message }) => JSON.parse(message) as Message);
-        if (held.length) {
-          const count = held.length === 1 ? '1 alert' : `${held.length} alerts`;
-          queue.push(bundle('digest', `${count} during quiet hours`, held, at.toISOString()));
+      const t = at.getTime();
+      holdIfQuiet(at);
+      const free = room(t);
+      if (free <= 0) return;
+      const out = next(at, free);
+      if (!out) return;
+      db.query('INSERT INTO sent (at) VALUES (?)').run(t);
+      await deliver(out.message, false);
+      if (closed) return;
+      db.transaction(() => {
+        for (const { id } of out.rows) db.query('DELETE FROM outbox WHERE id = ?').run(id);
+      })();
+    }
+  };
+
+  /**
+   * When a drain could next send something that waits: the rate window frees, quiet hours end with a digest held, or
+   * quiet hours begin while a message waits for room (so it joins the digest). Undefined when nothing waits. `at`
+   * itself when there is work already: a message ready with room, or one to hold now that quiet hours have begun.
+   * Everything here is read at one `at`, so no boundary can fall between two reads.
+   */
+  const wakeAt = (at: Date) => {
+    const t = at.getTime();
+    const counts = db
+      .query<{ total: number; held: number; loose: number }, []>(
+        "SELECT count(*) AS total, coalesce(sum(held), 0) AS held, coalesce(sum(held = 0 AND json_extract(message, '$.severity') != 'crit'), 0) AS loose FROM outbox",
+      )
+      .get();
+    if (!counts?.total) return undefined;
+    const quiet = quietAt(at);
+    // In quiet hours only a crit not held yet can use a free slot.
+    const ready = quiet ? counts.total - counts.held - counts.loose : counts.total;
+    if ((ready && room(t) > 0) || (quiet && counts.loose)) return t;
+    const times: number[] = [];
+    if (ready) {
+      const oldest = db.query<{ at: number | null }, []>('SELECT min(at) AS at FROM sent').get()?.at;
+      if (oldest != null) times.push(oldest + RATE_WINDOW_MS);
+    }
+    if (config.quiet_hours && ((quiet && counts.held) || (!quiet && counts.loose)))
+      times.push(nextQuietEdge(config.quiet_hours, at, deps.timezone));
+    return times.length ? Math.min(...times) : undefined;
+  };
+
+  const timer =
+    deps.timer ??
+    ((wake: () => void, ms: number) => {
+      const handle = setTimeout(wake, ms);
+      handle.unref?.();
+      return () => clearTimeout(handle);
+    });
+  let cancelWake: (() => void) | undefined;
+  /** Work that is due already: a boundary passed after the drain's last look. Sent with no timer. */
+  const due = () => {
+    const at = now();
+    const wake = wakeAt(at);
+    return wake !== undefined && wake <= at.getTime();
+  };
+  /** A wake at least a second away, so a due wake that finds nothing to do can never spin. */
+  const planWake = () => {
+    cancelWake?.();
+    cancelWake = undefined;
+    const at = now();
+    const wake = closed ? undefined : wakeAt(at);
+    if (wake === undefined) return;
+    cancelWake = timer(
+      () => {
+        cancelWake = undefined;
+        kick();
+      },
+      Math.max(wake - at.getTime(), 1000),
+    );
+  };
+
+  /** A drain nobody awaits: a failure is logged by name only. */
+  const kick = () => {
+    void drain().catch((error: unknown) =>
+      deps.log?.(`notify: drain failed (${error instanceof Error ? error.name : 'error'})`),
+    );
+  };
+
+  /** One drain at a time; a snapshot during a send just asks for another pass. */
+  let draining: Promise<void> | undefined;
+  let dirty = false;
+  const drain = (): Promise<void> => {
+    dirty = true;
+    if (draining) return draining;
+    const run = async () => {
+      try {
+        await Promise.resolve();
+        // A few extra passes while work is due (a boundary passed mid-drain); past that, the timer takes over.
+        let extra = 3;
+        while (dirty && !closed) {
+          dirty = false;
+          await sendWaiting();
+          if (!dirty && !closed && extra-- > 0 && due()) dirty = true;
         }
+      } finally {
+        draining = undefined;
+        if (!closed) planWake();
       }
-      await flush(at);
+    };
+    draining = run();
+    return draining;
+  };
+
+  const active = () => !closed && config.enabled && config.channels.length > 0;
+
+  return {
+    start() {
+      if (active()) kick();
+    },
+    async onSnapshot(findings, approvals) {
+      if (!active()) return;
+      record(findings, approvals, now());
+      await drain();
     },
     async test() {
       const at = now().toISOString();
@@ -265,6 +502,7 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
     close() {
       if (closed) return;
       closed = true;
+      cancelWake?.();
       db.close();
     },
   };

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,7 +7,14 @@ import { join } from 'node:path';
 import type { Approval, Finding } from '@keepwatch/shared';
 import { parseConfig } from '../src/config';
 import { type Fetch, request, SIGNATURE_HEADER } from '../src/notify/channels';
-import { createNotifier, inQuietHours, type Notifier, type NotifyConfig, notifySchema } from '../src/notify/index';
+import {
+  createNotifier,
+  inQuietHours,
+  type Notifier,
+  type NotifyConfig,
+  notifySchema,
+  type Subject,
+} from '../src/notify/index';
 
 /** Invented channels and secrets only. Nothing here contacts a real service: every send goes to `fakeFetch`. */
 const TOKEN = 'tk_fake_ntfy_token_123';
@@ -51,7 +59,41 @@ function fakeFetch(respond: (url: string) => Response | Promise<Response> = () =
 
 function clock(start: string) {
   let at = new Date(start).getTime();
-  return { now: () => new Date(at), advance: (ms: number) => (at += ms) };
+  let jump = 0;
+  return {
+    /** Each read returns the time, then moves it on by what `afterNextRead` asked for, once. */
+    now: () => {
+      const read = new Date(at);
+      at += jump;
+      jump = 0;
+      return read;
+    },
+    advance: (ms: number) => (at += ms),
+    /** A boundary that passes right after the next read, between two reads of one drain. */
+    afterNextRead: (ms: number) => {
+      jump = ms;
+    },
+  };
+}
+
+/** One pending wake at a time, like the notifier's. `fire` runs it and waits for the drain it starts. */
+function fakeTimer() {
+  const pending: { wake: () => void; ms: number }[] = [];
+  return {
+    pending,
+    timer: (wake: () => void, ms: number) => {
+      const entry = { wake, ms };
+      pending.push(entry);
+      return () => {
+        pending.splice(pending.indexOf(entry) >>> 0, 1);
+      };
+    },
+    async fire() {
+      const entry = pending.shift();
+      entry?.wake();
+      await Bun.sleep(1);
+    },
+  };
 }
 
 const MIN = 60_000;
@@ -59,7 +101,15 @@ const ntfy = { kind: 'ntfy', url: 'https://ntfy.example.test', topic: TOPIC } as
 
 function setup(
   overrides: Partial<Record<keyof NotifyConfig, unknown>> = {},
-  options: { start?: string; publicUrl?: string; demo?: boolean; dataDir?: string; fetch?: Fetch } = {},
+  options: {
+    start?: string;
+    publicUrl?: string;
+    demo?: boolean;
+    dataDir?: string;
+    fetch?: Fetch;
+    suppress?: (subject: Subject) => boolean;
+    timer?: (wake: () => void, ms: number) => () => void;
+  } = {},
 ) {
   const config = notifySchema.parse({ enabled: true, channels: [ntfy], ...overrides });
   const time = clock(options.start ?? '2026-12-11T12:00:00Z');
@@ -74,6 +124,8 @@ function setup(
     fetch: options.fetch ?? fake.fetch,
     now: time.now,
     log: (line) => logs.push(line),
+    suppress: options.suppress,
+    timer: options.timer ?? fakeTimer().timer,
   });
   notifiers.push(notifier);
   return { notifier, time, calls: fake.calls, logs };
@@ -194,7 +246,7 @@ describe('notifier', () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]?.body).toMatchObject({
       title: '3 alerts during quiet hours',
-      message: 'Disk a nearly full\nDisk b nearly full\nApproval waiting',
+      message: 'Approval waiting\nDisk a nearly full\nDisk b nearly full',
       priority: 4,
     });
     await notifier.onSnapshot([finding('a'), finding('b')], []);
@@ -242,6 +294,450 @@ describe('notifier', () => {
       await second.notifier.onSnapshot([finding('a')], [approval('x')]);
       expect(first.calls).toHaveLength(2);
       expect(second.calls).toHaveLength(0);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('a digest lists approvals first, so many held findings never hide one', async () => {
+    const { notifier, calls, time } = setup({ quiet_hours: '22:00-07:00' }, { start: '2026-12-11T23:00:00Z' });
+    const many = Array.from({ length: 250 }, (_, i) => finding(`f${i}`));
+    await notifier.onSnapshot(many, []);
+    time.advance(MIN);
+    await notifier.onSnapshot(many, [approval('x')]);
+    time.advance(8 * 60 * MIN);
+    await notifier.onSnapshot(many, [approval('x')]);
+    expect(calls.map((call) => [call.body.title, call.body.message])).toEqual([
+      ['251 alerts during quiet hours', 'Approval waiting\nDisk f0 nearly full\n+249 more'],
+    ]);
+  });
+
+  test('a rate-limited message held back by quiet hours that start meanwhile joins the digest', async () => {
+    const { notifier, calls, time } = setup({ quiet_hours: '22:00-07:00' }, { start: '2026-12-11T21:50:00Z' });
+    const ten = Array.from({ length: 10 }, (_, i) => finding(`f${i}`));
+    await notifier.onSnapshot(ten, []);
+    expect(calls).toHaveLength(10);
+    time.advance(5 * MIN); // 21:55: the window is full, so it waits.
+    await notifier.onSnapshot([...ten, finding('late')], []);
+    time.advance(11 * MIN); // 22:06: room again, but quiet hours have begun.
+    await notifier.onSnapshot([...ten, finding('late')], []);
+    expect(calls).toHaveLength(10);
+    time.advance(9 * 60 * MIN);
+    await notifier.onSnapshot([...ten, finding('late')], []);
+    expect(calls.slice(10).map((call) => [call.body.title, call.body.message])).toEqual([
+      ['1 alert during quiet hours', 'Disk late nearly full'],
+    ]);
+  });
+
+  test('quiet hours that begin while the window is full hold what waits, even with no room yet', async () => {
+    const { notifier, calls, time } = setup({ quiet_hours: '22:00-22:05' }, { start: '2026-12-11T21:50:00Z' });
+    const ten = Array.from({ length: 10 }, (_, i) => finding(`f${i}`));
+    await notifier.onSnapshot(ten, []);
+    time.advance(9 * MIN); // 21:59: no room, so both wait.
+    const all = [...ten, finding('x'), finding('y')];
+    await notifier.onSnapshot(all, []);
+    time.advance(2 * MIN); // 22:01: still no room, but quiet hours have begun.
+    await notifier.onSnapshot(all, []);
+    time.advance(9 * MIN); // 22:10: room, and quiet hours are over.
+    await notifier.onSnapshot(all, []);
+    expect(calls.slice(10).map((call) => [call.body.title, call.body.message])).toEqual([
+      ['2 alerts during quiet hours', 'Disk x nearly full\nDisk y nearly full'],
+    ]);
+  });
+
+  test('fresh messages go before the morning digest, as before the outbox', async () => {
+    const { notifier, calls, time } = setup({ quiet_hours: '22:00-07:00' }, { start: '2026-12-11T23:00:00Z' });
+    const warnings = Array.from({ length: 4 }, (_, i) => finding(`w${i}`));
+    await notifier.onSnapshot(warnings, []);
+    time.advance(8 * 60 * MIN);
+    const crits = Array.from({ length: 10 }, (_, i) => finding(`c${i}`, 'crit'));
+    await notifier.onSnapshot([...warnings, ...crits], []);
+    // Nine crits on their own; the tenth and the digest's four share the last slot, as upstream sends them.
+    expect(calls.map((call) => call.body.title)).toEqual([
+      ...crits.slice(0, 9).map((f) => `Disk ${f.id} nearly full`),
+      '5 more alerts',
+    ]);
+    expect(calls[9]?.body).toMatchObject({ message: 'Disk c9 nearly full\nDisk w0 nearly full\n+3 more', priority: 5 });
+  });
+
+  test('a timer sends what waits once the window frees or quiet hours end; close cancels it', async () => {
+    const wake = fakeTimer();
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T21:00:00Z', timer: wake.timer },
+    );
+    const ten = Array.from({ length: 10 }, (_, i) => finding(`f${i}`, 'crit'));
+    await notifier.onSnapshot(ten, []);
+    time.advance(MIN);
+    await notifier.onSnapshot([...ten, finding('late', 'crit')], []);
+    expect(calls).toHaveLength(10);
+    expect(wake.pending.map(({ ms }) => ms)).toEqual([9 * MIN]);
+    time.advance(9 * MIN);
+    await wake.fire();
+    expect(calls.map((call) => call.body.title).slice(10)).toEqual(['Disk late nearly full']);
+    expect(wake.pending).toEqual([]);
+
+    time.advance(60 * MIN); // 22:10: a warning is held; the timer is set for 07:00.
+    await notifier.onSnapshot([...ten, finding('late', 'crit'), finding('w')], []);
+    expect(wake.pending.map(({ ms }) => ms)).toEqual([(8 * 60 + 50) * MIN]);
+    time.advance((8 * 60 + 50) * MIN);
+    await wake.fire();
+    expect(calls.at(-1)?.body.title).toBe('1 alert during quiet hours');
+    expect(wake.pending).toEqual([]);
+
+    time.advance(MIN);
+    const more = Array.from({ length: 10 }, (_, i) => finding(`m${i}`, 'crit'));
+    const all = [...ten, finding('late', 'crit'), finding('w'), ...more];
+    await notifier.onSnapshot(all, []);
+    await notifier.onSnapshot([...all, finding('last', 'crit')], []);
+    expect(wake.pending).toHaveLength(1);
+    notifier.close();
+    expect(wake.pending).toEqual([]);
+  });
+
+  test('a waiting message wakes the timer when quiet hours begin, so it joins the digest', async () => {
+    const wake = fakeTimer();
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T21:55:00Z', timer: wake.timer },
+    );
+    const ten = Array.from({ length: 10 }, (_, i) => finding(`f${i}`));
+    await notifier.onSnapshot(ten, []);
+    time.advance(MIN);
+    await notifier.onSnapshot([...ten, finding('late')], []);
+    // 21:56: the edge at 22:00 comes before the room at 22:05.
+    expect(wake.pending.map(({ ms }) => ms)).toEqual([4 * MIN]);
+    time.advance(4 * MIN);
+    await wake.fire();
+    expect(wake.pending.map(({ ms }) => ms)).toEqual([9 * 60 * MIN]);
+    time.advance(9 * 60 * MIN);
+    await wake.fire();
+    expect(calls.slice(10).map((call) => call.body.title)).toEqual(['1 alert during quiet hours']);
+  });
+
+  test('the rate window opening between two reads of one drain still sends what waits', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-race-'));
+    try {
+      const first = setup({}, { dataDir });
+      const eleven = Array.from({ length: 11 }, (_, i) => finding(`f${i}`));
+      await first.notifier.onSnapshot(eleven.slice(0, 10), []);
+      await first.notifier.onSnapshot(eleven, []);
+      first.notifier.close();
+      // The drain finds no room a millisecond before the window frees; the window frees before it plans a wake.
+      const wake = fakeTimer();
+      const second = setup({}, { dataDir, start: '2026-12-11T12:09:59.999Z', timer: wake.timer });
+      second.time.afterNextRead(1);
+      second.notifier.start();
+      await Bun.sleep(1);
+      expect(second.calls.map((call) => call.body.title)).toEqual(['Disk f10 nearly full']);
+      expect(wake.pending).toEqual([]);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('quiet hours ending between two reads of one drain still send the digest', async () => {
+    const wake = fakeTimer();
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T23:00:00Z', timer: wake.timer },
+    );
+    await notifier.onSnapshot([finding('a')], []);
+    expect(calls).toHaveLength(0);
+    time.advance(8 * 60 * MIN - 1); // 06:59:59.999: still quiet when the drain looks, over when it plans.
+    time.afterNextRead(1);
+    await wake.fire();
+    expect(calls.map((call) => call.body.title)).toEqual(['1 alert during quiet hours']);
+    expect(wake.pending).toEqual([]);
+  });
+
+  test('quiet hours beginning between two reads of one drain, window full, still hold what waits', async () => {
+    const wake = fakeTimer();
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T21:52:00Z', timer: wake.timer },
+    );
+    const ten = Array.from({ length: 10 }, (_, i) => finding(`f${i}`));
+    await notifier.onSnapshot(ten, []);
+    time.advance(3 * MIN); // 21:55: no room, so it waits.
+    await notifier.onSnapshot([...ten, finding('late')], []);
+    expect(wake.pending.map(({ ms }) => ms)).toEqual([5 * MIN]);
+    time.advance(5 * MIN - 1); // 21:59:59.999: not quiet yet when the drain looks, quiet when it plans.
+    time.afterNextRead(1);
+    await wake.fire();
+    // Held for the digest, with a wake set for the end of quiet hours.
+    expect(wake.pending.map(({ ms }) => ms)).toEqual([9 * 60 * MIN]);
+    time.advance(9 * 60 * MIN);
+    await wake.fire();
+    expect(calls.slice(10).map((call) => [call.body.title, call.body.message])).toEqual([
+      ['1 alert during quiet hours', 'Disk late nearly full'],
+    ]);
+  });
+
+  test('start sends what an earlier run left waiting, with no snapshot needed', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-start-'));
+    try {
+      const first = setup({}, { dataDir });
+      const eleven = Array.from({ length: 11 }, (_, i) => finding(`f${i}`));
+      await first.notifier.onSnapshot(eleven.slice(0, 10), []);
+      await first.notifier.onSnapshot(eleven, []);
+      first.notifier.close();
+      const wake = fakeTimer();
+      const second = setup({}, { dataDir, start: '2026-12-11T12:05:00Z', timer: wake.timer });
+      second.notifier.start();
+      await Bun.sleep(1);
+      expect(second.calls).toHaveLength(0);
+      expect(wake.pending.map(({ ms }) => ms)).toEqual([5 * MIN]);
+      second.time.advance(5 * MIN);
+      await wake.fire();
+      expect(second.calls.map((call) => call.body.title)).toEqual(['Disk f10 nearly full']);
+      const off = setup({ enabled: false }, { dataDir, timer: wake.timer });
+      off.notifier.start();
+      await Bun.sleep(1);
+      expect(wake.pending).toEqual([]);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('the rate limit holds across a restart', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-rate-'));
+    try {
+      const first = setup({}, { dataDir });
+      const ten = Array.from({ length: 10 }, (_, i) => finding(`f${i}`));
+      await first.notifier.onSnapshot(ten, []);
+      expect(first.calls).toHaveLength(10);
+      first.notifier.close();
+      const second = setup({}, { dataDir, start: '2026-12-11T12:05:00Z' });
+      await second.notifier.onSnapshot([...ten, finding('late')], []);
+      expect(second.calls).toHaveLength(0);
+      second.time.advance(5 * MIN);
+      await second.notifier.onSnapshot([...ten, finding('late')], []);
+      expect(second.calls.map((call) => call.body.title)).toEqual(['Disk late nearly full']);
+      const db = new Database(join(dataDir, 'notify.db'));
+      expect(db.query<{ n: number }, []>('SELECT count(*) AS n FROM sent').get()?.n).toBe(1);
+      db.close();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('a change is recorded and queued together: a failed queue write loses nothing', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-fault-'));
+    try {
+      const { notifier, calls } = setup({ quiet_hours: '22:00-07:00' }, { dataDir, start: '2026-12-11T23:00:00Z' });
+      await notifier.onSnapshot([], []);
+      const db = new Database(join(dataDir, 'notify.db'));
+      db.exec("CREATE TRIGGER fail BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
+      await expect(notifier.onSnapshot([finding('a')], [approval('x')])).rejects.toThrow('disk full');
+      expect(db.query('SELECT 1 FROM findings').all()).toEqual([]);
+      expect(db.query('SELECT 1 FROM approvals').all()).toEqual([]);
+      db.exec('DROP TRIGGER fail');
+      db.close();
+      await notifier.onSnapshot([finding('a')], [approval('x')]);
+      notifier.close();
+      const next = setup({ quiet_hours: '22:00-07:00' }, { dataDir, start: '2026-12-12T07:05:00Z' });
+      await next.notifier.onSnapshot([finding('a')], []);
+      expect([...calls, ...next.calls].map((call) => [call.body.title, call.body.message])).toEqual([
+        ['2 alerts during quiet hours', 'Approval waiting\nDisk a nearly full'],
+      ]);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('a send cut short by a restart goes again; nothing is lost', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-restart-'));
+    try {
+      const hung = setup(
+        { quiet_hours: '22:00-07:00' },
+        { dataDir, start: '2026-12-11T06:00:00Z', fetch: () => new Promise<Response>(() => {}) },
+      );
+      await hung.notifier.onSnapshot([finding('a')], []);
+      hung.time.advance(65 * MIN);
+      void hung.notifier.onSnapshot([finding('a')], []);
+      await Bun.sleep(0);
+      hung.notifier.close();
+      const next = setup({ quiet_hours: '22:00-07:00' }, { dataDir, start: '2026-12-11T07:06:00Z' });
+      await next.notifier.onSnapshot([finding('a')], []);
+      expect(next.calls.map((call) => call.body.title)).toEqual(['1 alert during quiet hours']);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('a failed channel is logged and not retried', async () => {
+    const { fetch, calls } = fakeFetch(() => new Response('no', { status: 500 }));
+    const { notifier, logs } = setup({}, { fetch });
+    await notifier.onSnapshot([finding('a')], []);
+    await notifier.onSnapshot([finding('a')], []);
+    expect(calls).toHaveLength(1);
+    expect(logs).toEqual(['notify: ntfy ntfy.example.test failed (HTTP 500)']);
+  });
+
+  test('snapshots during a send are queued behind it and each message goes once', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const { fetch, calls } = fakeFetch(async () => {
+      if (first) {
+        first = false;
+        await gate;
+      }
+      return new Response('ok');
+    });
+    const { notifier } = setup({}, { fetch });
+    const sending = notifier.onSnapshot([finding('a')], []);
+    await Bun.sleep(0);
+    const more = notifier.onSnapshot([finding('a'), finding('b')], []);
+    const again = notifier.onSnapshot([finding('a'), finding('b')], [approval('x')]);
+    release();
+    await Promise.all([sending, more, again]);
+    expect(calls.map((call) => call.body.title)).toEqual([
+      'Disk a nearly full',
+      'Disk b nearly full',
+      'Approval waiting',
+    ]);
+  });
+
+  test('suppress is asked right before each send; a dropped message takes no rate slot', async () => {
+    const dropped = new Set<string>();
+    const seen: Subject[] = [];
+    const { fetch, calls } = fakeFetch(() => {
+      dropped.add('b'); // Decided while the first message is out.
+      return new Response('ok');
+    });
+    const { notifier } = setup(
+      {},
+      {
+        fetch,
+        suppress: (subject) => {
+          seen.push(subject);
+          return subject.findingId !== undefined && dropped.has(subject.findingId);
+        },
+      },
+    );
+    const eleven = Array.from({ length: 11 }, (_, i) => finding(`f${i}`, 'warn', { hostId: 'nas' }));
+    await notifier.onSnapshot([finding('a'), finding('b'), ...eleven], [approval('x')]);
+    expect(seen[0]).toEqual({ type: 'finding', findingId: 'a', hostId: undefined, hostKnown: true });
+    expect(seen).toContainEqual({ type: 'finding', findingId: 'f0', hostId: 'nas', hostKnown: true });
+    expect(seen).toContainEqual({ type: 'approval', findingId: undefined, hostId: undefined, hostKnown: true });
+    // a, then nine more alone; b was dropped, so the last slot sums up the remaining three.
+    expect(calls.map((call) => call.body.title)).toEqual([
+      'Disk a nearly full',
+      ...eleven.slice(0, 8).map((f) => `Disk ${f.id} nearly full`),
+      '4 more alerts',
+    ]);
+    expect(calls.at(-1)?.body.message).toBe('Approval waiting\nDisk f8 nearly full\n+2 more');
+  });
+
+  test('a digest is built from what suppress leaves; nothing goes when it leaves nothing', async () => {
+    const dropped = new Set(['a']);
+    const suppress = ({ findingId }: Subject) => findingId !== undefined && dropped.has(findingId);
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T06:00:00Z', suppress },
+    );
+    await notifier.onSnapshot([finding('a'), finding('b')], []);
+    time.advance(65 * MIN);
+    await notifier.onSnapshot([finding('a'), finding('b')], []);
+    expect(calls.map((call) => [call.body.title, call.body.message])).toEqual([
+      ['1 alert during quiet hours', 'Disk b nearly full'],
+    ]);
+    dropped.add('c');
+    time.advance(-61 * MIN);
+    await notifier.onSnapshot([finding('a'), finding('b'), finding('c')], []);
+    time.advance(61 * MIN);
+    await notifier.onSnapshot([finding('a'), finding('b'), finding('c')], []);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('upgrading a v2 notify.db keeps held messages and sent ids, and marks old findings host-unknown', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-v2-'));
+    try {
+      // The schema and rows exactly as v2 wrote them.
+      const old = new Database(join(dataDir, 'notify.db'));
+      old.exec(`CREATE TABLE findings (id TEXT PRIMARY KEY, severity TEXT NOT NULL, title TEXT NOT NULL, seen INTEGER NOT NULL);
+        CREATE TABLE approvals (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+        CREATE TABLE held (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL);
+        ALTER TABLE findings ADD COLUMN revision TEXT;
+        PRAGMA user_version = 2;`);
+      const seen = Date.parse('2026-12-11T23:00:00Z');
+      old.query('INSERT INTO findings VALUES (?, ?, ?, ?, ?)').run('nas:full', 'warn', 'NAS full', seen, null);
+      old.query('INSERT INTO findings VALUES (?, ?, ?, ?, ?)').run('a', 'warn', 'Disk a nearly full', seen, null);
+      old.query('INSERT INTO approvals VALUES (?, ?)').run('x', seen);
+      const held = (type: string, title: string) =>
+        old
+          .query('INSERT INTO held (message) VALUES (?)')
+          .run(JSON.stringify({ type, severity: 'warn', title, basedOn: [], at: '2026-12-11T23:00:00.000Z' }));
+      held('finding', 'NAS full');
+      held('approval', 'Approval waiting');
+      old.close();
+
+      const subjects: Subject[] = [];
+      const { notifier, calls, time } = setup(
+        { quiet_hours: '22:00-07:00', resolved: true },
+        {
+          dataDir,
+          start: '2026-12-12T07:05:00Z',
+          suppress: (subject) => {
+            subjects.push(subject);
+            return false;
+          },
+        },
+      );
+      // `a` is still there and now has a host; `nas:full` cleared during the upgrade.
+      await notifier.onSnapshot([finding('a', 'warn', { hostId: 'pve' })], [approval('x')]);
+      expect(calls.map((call) => [call.body.title, call.body.message])).toEqual([
+        ['2 alerts during quiet hours', 'Approval waiting\nNAS full'],
+      ]);
+      expect(subjects).toEqual([
+        { type: 'finding', findingId: undefined, hostId: undefined, hostKnown: false },
+        { type: 'approval', findingId: undefined, hostId: undefined, hostKnown: true },
+      ]);
+      subjects.length = 0;
+      time.advance(16 * MIN);
+      await notifier.onSnapshot([], []);
+      // Each waiting message is asked about again before every send: compare what was asked, once each.
+      expect([...new Set(subjects.map((subject) => JSON.stringify(subject)))].map((json) => JSON.parse(json))).toEqual([
+        { type: 'resolved', findingId: 'nas:full', hostId: undefined, hostKnown: false },
+        { type: 'resolved', findingId: 'a', hostId: 'pve', hostKnown: true },
+      ]);
+      expect(calls.slice(1).map((call) => call.body.title)).toEqual([
+        'Resolved: NAS full',
+        'Resolved: Disk a nearly full',
+      ]);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('an older release still runs on the upgraded notify.db, and what it held is picked up again', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-down-'));
+    try {
+      const first = setup({ quiet_hours: '22:00-07:00' }, { dataDir, start: '2026-12-11T23:00:00Z' });
+      await first.notifier.onSnapshot([finding('a')], []);
+      first.notifier.close();
+      // What v2 does with this file: skip its migrations (user_version is past them) and hold into `held`.
+      const old = new Database(join(dataDir, 'notify.db'));
+      expect(old.query('SELECT * FROM held').all()).toEqual([]);
+      old.query('INSERT INTO held (message) VALUES (?)').run(
+        JSON.stringify({
+          type: 'finding',
+          severity: 'warn',
+          title: 'NAS full',
+          basedOn: [],
+          at: '2026-12-11T23:30:00Z',
+        }),
+      );
+      old.close();
+      const next = setup({ quiet_hours: '22:00-07:00' }, { dataDir, start: '2026-12-12T07:05:00Z' });
+      await next.notifier.onSnapshot([finding('a')], []);
+      expect(next.calls.map((call) => [call.body.title, call.body.message])).toEqual([
+        ['2 alerts during quiet hours', 'Disk a nearly full\nNAS full'],
+      ]);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }

@@ -306,6 +306,8 @@ export class Keepwatch {
 
   start() {
     this.scheduler.start();
+    // The snapshot is built: send what an earlier run left waiting, then keep its wake-up timer.
+    if (this.notifies) this.notifier.start();
   }
 
   async close() {
@@ -581,7 +583,12 @@ export class Keepwatch {
       return JSON.stringify(before[area]) !== JSON.stringify(after[area]);
     });
     this.snapshot = after;
-    if (this.notifies) void this.notifier.onSnapshot(after.findings, this.actions.approvals()).catch(() => undefined);
+    if (this.notifies)
+      void this.notifier
+        .onSnapshot(after.findings, this.actions.approvals())
+        .catch((error: unknown) =>
+          console.warn(`notify: snapshot failed (${error instanceof Error ? error.name : 'error'})`),
+        );
     if (changed.length) this.emit({ type: 'snapshot', at: now.toISOString(), changed });
   }
 

@@ -181,8 +181,13 @@ test('the server process tells the notifier about every publish; the stdio proce
   for (const actionsPassive of [false, true]) {
     const watch = new Keepwatch(parseConfig(`mode: demo\n${notifyDemo}`), { memory: true, actionsPassive });
     const onSnapshot = mock(async (_findings: readonly Finding[], _approvals: readonly Approval[]) => {});
+    const start = mock(() => {});
     watch.notifier.onSnapshot = onSnapshot;
+    watch.notifier.start = start;
     try {
+      watch.start();
+      // Only the server drains what an earlier run left waiting.
+      expect(start).toHaveBeenCalledTimes(actionsPassive ? 0 : 1);
       watch.switchDemo('incident');
       if (actionsPassive) expect(onSnapshot).not.toHaveBeenCalled();
       else {
