@@ -5,7 +5,19 @@
  * only after the owner approves it (their own click) or decides an Approval (assistant/schedule requests). Nothing
  * runs unless config `actions.enabled` is true. ProxmoxWriter has no generic request method on purpose.
  */
-import type { ActionPlan, HostDetail, PlanStep, Runbook, RunbookId, ServiceSummary } from '@keepwatch/shared';
+import {
+  type ActionPlan,
+  type HostDetail,
+  type PlanStep,
+  RUNBOOK_IDS,
+  type Runbook,
+  type RunbookId,
+  type ServiceSummary,
+} from '@keepwatch/shared';
+import { z } from 'zod';
+
+/** The one runtime check of a runbook id, shared by the HTTP API and MCP. */
+export const runbookIdSchema = z.enum(RUNBOOK_IDS);
 
 /** A refusal the API returns as-is (message + status). Lives here so runbooks don't import the engine. */
 export class ActionError extends Error {
@@ -18,12 +30,17 @@ export class ActionError extends Error {
 }
 
 /**
- * A guest command outlived its deadline and grace: we can't tell what state the guest is in. The engine skips undo
- * and keeps the host locked until `settled` resolves (the command finally exited, or the check gave up).
+ * A command outlived its deadline, or the connection to it was lost: we can't tell what state the target is in. The
+ * engine skips undo and keeps the host locked until `settled` resolves (the command must have exited by then). If the
+ * step has `reconcile`, the host stays locked after that until read-only probes prove it settled, or the owner
+ * releases it.
  */
 export class UnknownStateError extends Error {
-  constructor(readonly settled: Promise<void>) {
-    super('State unknown: check the guest');
+  constructor(
+    readonly settled: Promise<void>,
+    message = 'State unknown: check the guest',
+  ) {
+    super(message);
   }
 }
 
@@ -69,17 +86,62 @@ export interface GuestExec {
   ): Promise<{ exitCode: number; stdout: string; stderr: string; truncated?: boolean }>;
 }
 
+/** A plain Linux host from `actions.ssh.hosts`: the only hosts HostExec can reach. */
+export interface SshTarget {
+  hostId: string;
+  name: string;
+  /** `user@host` or an ssh_config alias. */
+  ssh: string;
+  /** Root commands run as `sudo -n <argv>`. */
+  sudo: boolean;
+  /** System units it may restart. */
+  units: string[];
+  /** `systemctl --user` units it may restart. */
+  userUnits: string[];
+  /** Whose user units: undefined for the SSH user's own, else reached as root with `--machine=<user>@`. */
+  unitUser?: string;
+  docker: boolean;
+}
+
+/** Runs argv on a plain Linux host over SSH (actions/ssh-exec.ts). Never a shell string. */
+export interface HostExec {
+  /** `truncated`: the output was longer than the cap, so it is only the tail. */
+  run(
+    target: SshTarget,
+    argv: string[],
+    timeoutMs: number,
+  ): Promise<{ exitCode: number; stdout: string; stderr: string; truncated?: boolean }>;
+}
+
 export interface ActionContext {
   proxmox: ProxmoxWriter;
   guest: GuestExec;
+  /**
+   * Commands on `actions.ssh` hosts. Only approved steps get the full executor; planning and reconciliation get one
+   * that refuses anything but read-only probes (ssh-exec.ts `readOnlyExec`).
+   */
+  ssh: HostExec;
   hosts(): HostDetail[];
   services(): ServiceSummary[];
   /** Map a Keepwatch host id to a Proxmox guest (undefined for non-guests). */
   target(hostId: string): GuestTarget | undefined;
+  /** Map a Keepwatch host id to a configured SSH host (undefined when it isn't in `actions.ssh.hosts`). */
+  sshTarget(hostId: string): SshTarget | undefined;
   now(): Date;
   signal: AbortSignal;
   /** Append a line to the running step's output. */
   log(line: string): void;
+}
+
+/** What `describe` may read: no executors. */
+export type DescribeContext = Pick<ActionContext, 'hosts' | 'services' | 'target' | 'sshTarget'>;
+
+/** What read-only probes found after a step ended in an unknown state. */
+export interface Reconciled {
+  /** True only when the probes prove nothing from the step is still in progress. */
+  settled: boolean;
+  /** ≤ 6 words for the run result ("nginx.service is active"). */
+  note: string;
 }
 
 export interface ExecStep {
@@ -91,6 +153,18 @@ export interface ExecStep {
   run(ctx: ActionContext): Promise<void>;
   /** Undo this step if a later one fails (e.g. roll back to the snapshot). */
   undo?(ctx: ActionContext): Promise<void>;
+  /**
+   * `change` alters the target, `check` only reads it. Lets the run result tell a failed check after a change, a
+   * partial change and a cancel after a change apart. Unset: the plain "Failed at step N".
+   */
+  effect?: 'change' | 'check';
+  /** Nothing can undo it: the plan warns before approval. */
+  irreversible?: boolean;
+  /**
+   * After this step ended in an unknown state (timeout, lost connection): read-only probes, run once the command must
+   * have exited, that decide whether the host has settled. Gets a context whose executors refuse every change.
+   */
+  reconcile?(ctx: ActionContext): Promise<Reconciled>;
 }
 
 export interface PlannedRunbook {
@@ -105,7 +179,7 @@ export interface PlannedRunbook {
 export interface RunbookImpl {
   id: RunbookId;
   /** Static description + which hosts it can run on now (and why not, via `unavailable`). */
-  describe(ctx: Pick<ActionContext, 'hosts' | 'services' | 'target'>): Runbook;
+  describe(ctx: DescribeContext): Runbook;
   /** Build a plan and its steps. Read-only: may inspect (incl. dry runs via GuestExec), must not change anything. */
   plan(ctx: ActionContext, hostId: string, params: Record<string, string | number | string[]>): Promise<PlannedRunbook>;
 }

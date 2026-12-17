@@ -18,7 +18,34 @@ const migrations = [
       host_id TEXT NOT NULL, name TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (host_id, name)
     ) WITHOUT ROWID;
   `,
+  // A held run keeps its hosts locked: it must outlive the history limit, and recovery finds it by this column.
+  `ALTER TABLE runs ADD COLUMN held TEXT;`,
 ];
+
+/** Runs that still lock hosts or wait on the owner. History retention never deletes them. */
+const LIVE = `status IN ('running', 'awaiting-approval') OR held IS NOT NULL`;
+
+/** What a run left mid-flight becomes after a restart. One write, so a crash can't leave half of it. */
+function recovered(run: ActionRun, now: string): ActionRun {
+  if (run.status === 'awaiting-approval') {
+    return { ...run, status: 'cancelled', finishedAt: now, result: 'Expired on restart' };
+  }
+  if (run.status === 'running') {
+    // Cut off on an SSH host: a command or a daemon's job may still be going there. Hold it like a lost connection.
+    return run.via === 'ssh'
+      ? {
+          ...run,
+          status: 'failed',
+          finishedAt: now,
+          held: 'awaiting-release',
+          result: 'Interrupted by restart: check the host',
+        }
+      : { ...run, status: 'failed', finishedAt: now, result: 'Interrupted by restart' };
+  }
+  // Its probes lived in memory: a restart doesn't make an unknown outcome known. The owner checks and releases it.
+  if (run.held === 'checking') return { ...run, held: 'awaiting-release', result: 'State unknown: check the host' };
+  return run;
+}
 
 export interface SnapshotRow {
   hostId: string;
@@ -47,31 +74,51 @@ export class ActionStore {
       .immediate();
   }
 
-  /** Runs and approvals left mid-flight by a restart can't continue: their steps lived in memory. */
-  recover(now: string) {
-    for (const run of this.runs(KEEP).filter((r) => r.status === 'running' || r.status === 'awaiting-approval')) {
-      this.saveRun({
-        ...run,
-        status: run.status === 'running' ? 'failed' : 'cancelled',
-        finishedAt: now,
-        result: run.status === 'running' ? 'Interrupted by restart' : 'Expired on restart',
-      });
-    }
-    for (const approval of this.approvals(KEEP).filter((a) => a.status === 'pending')) {
-      this.saveApproval({ ...approval, status: 'expired' });
-    }
+  /**
+   * Runs and approvals left mid-flight by a restart can't continue: their steps lived in memory. All in one
+   * transaction, each run in one write. Returns the runs still held: their hosts stay locked until the owner releases
+   * them.
+   */
+  recover(now: string): ActionRun[] {
+    if (this.closed) return [];
+    this.db.transaction(() => {
+      for (const run of this.liveRuns()) {
+        const next = recovered(run, now);
+        if (next !== run) this.saveRun(next);
+      }
+      for (const approval of this.pendingApprovals()) {
+        this.saveApproval({ ...approval, status: 'expired' });
+      }
+    })();
+    return this.heldRuns();
   }
 
   saveRun(run: ActionRun) {
     if (this.closed) return;
     this.db.transaction(() => {
       this.db
-        .query('INSERT OR REPLACE INTO runs VALUES (?, ?, ?, ?, ?)')
-        .run(run.id, run.createdAt, run.hostId, run.status, JSON.stringify(run));
+        .query('INSERT OR REPLACE INTO runs (id, created_at, host_id, status, json, held) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(run.id, run.createdAt, run.hostId, run.status, JSON.stringify(run), run.held ?? null);
       this.db
-        .query('DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY created_at DESC LIMIT ?)')
+        .query(
+          `DELETE FROM runs WHERE NOT (${LIVE}) AND id NOT IN (SELECT id FROM runs ORDER BY created_at DESC LIMIT ?)`,
+        )
         .run(KEEP);
     })();
+  }
+
+  /** Every run still running, awaiting approval or held, however old. */
+  liveRuns(): ActionRun[] {
+    if (this.closed) return [];
+    return this.db
+      .query<{ json: string }, []>(`SELECT json FROM runs WHERE ${LIVE} ORDER BY created_at DESC, rowid DESC`)
+      .all()
+      .map((row) => JSON.parse(row.json) as ActionRun);
+  }
+
+  /** Every held run, however old: the owner must always see them. */
+  heldRuns(): ActionRun[] {
+    return this.liveRuns().filter((run) => run.held);
   }
 
   run(id: string): ActionRun | undefined {
@@ -95,7 +142,9 @@ export class ActionStore {
         .query('INSERT OR REPLACE INTO approvals VALUES (?, ?, ?, ?)')
         .run(approval.id, approval.requestedBy.at, approval.status, JSON.stringify(approval));
       this.db
-        .query('DELETE FROM approvals WHERE id NOT IN (SELECT id FROM approvals ORDER BY created_at DESC LIMIT ?)')
+        .query(
+          `DELETE FROM approvals WHERE status != 'pending' AND id NOT IN (SELECT id FROM approvals ORDER BY created_at DESC LIMIT ?)`,
+        )
         .run(KEEP);
     })();
   }
@@ -104,6 +153,17 @@ export class ActionStore {
     if (this.closed) return;
     const row = this.db.query<{ json: string }, [string]>('SELECT json FROM approvals WHERE id = ?').get(id);
     return row ? (JSON.parse(row.json) as Approval) : undefined;
+  }
+
+  /** Every approval still waiting on the owner, however old: each guards a run that is awaiting approval. */
+  pendingApprovals(): Approval[] {
+    if (this.closed) return [];
+    return this.db
+      .query<{ json: string }, []>(
+        `SELECT json FROM approvals WHERE status = 'pending' ORDER BY created_at DESC, rowid DESC`,
+      )
+      .all()
+      .map((row) => JSON.parse(row.json) as Approval);
   }
 
   approvals(limit = 50): Approval[] {

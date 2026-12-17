@@ -125,6 +125,16 @@ collectors:
 # actions:
 #   enabled: false
 #   plan_ttl: 30m
+#   # Plain Linux hosts without Proxmox, reached with your own ssh config and keys (docs/security.md#ssh-hosts).
+#   ssh:
+#     hosts:
+#       - host_id: web1                    # the Keepwatch host id (e.g. the agent host)
+#         ssh: keepwatch@web1.example.test # or an ~/.ssh/config alias
+#         sudo: true
+#         units: [nginx.service]
+#         user_units: [syncthing.service]
+#         unit_user: alice                 # whose user units (default: the SSH user)
+#         docker: false
 
 # Notifications (off by default). Secrets live in files: a Discord webhook URL, an ntfy token, a webhook key,
 # a Pushover application token and user key.

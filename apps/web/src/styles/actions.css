@@ -440,9 +440,14 @@ button.hrow2:hover {
   background: var(--soft);
   color: var(--ink2);
 }
-.where.w-guest {
+.where.w-guest,
+.where.w-host {
   background: var(--sky-l);
   color: var(--blue);
+}
+.where.w-final {
+  background: var(--amber-l);
+  color: var(--warn);
 }
 .where.w-keepwatch {
   background: var(--violet-l);
@@ -541,6 +546,10 @@ button.hrow2:hover {
   color: var(--brick);
   font-size: 14px;
   font-weight: 600;
+}
+.blockers.warn span {
+  background: var(--amber-l);
+  color: var(--warn);
 }
 .expiry {
   display: inline-flex;

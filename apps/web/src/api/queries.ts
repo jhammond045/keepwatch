@@ -266,8 +266,7 @@ export function useRunPlan() {
 export function useRunControl() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, verb }: { id: string; verb: 'rollback' | 'cancel' }) =>
-      verb === 'rollback' ? actionsApi.rollback(id) : actionsApi.cancel(id),
+    mutationFn: ({ id, verb }: { id: string; verb: 'rollback' | 'cancel' | 'release' }) => actionsApi[verb](id),
     onSuccess: (run) => {
       qc.setQueryData(queryKeys.run(run.id), run);
       void qc.invalidateQueries({ queryKey: queryKeys.actions, exact: true });

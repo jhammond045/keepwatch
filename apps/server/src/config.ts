@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
+import { sshActionsSchema } from './actions/ssh-config';
 import { cloudBackupSchema } from './cloud';
 import { notifySchema } from './notify/config';
 import { securitySchema } from './security/config';
@@ -331,6 +332,8 @@ const configSchema = z
         enabled: z.boolean().default(false),
         /** Minutes a plan stays valid for approval. */
         plan_ttl: duration.prefault('30m'),
+        /** Plain Linux hosts it may run approved plans on over SSH (actions/ssh-config.ts). */
+        ssh: sshActionsSchema.prefault({}),
       })
       .prefault({}),
     /** How long metrics, checks, collector runs and logs are kept. */
