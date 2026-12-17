@@ -286,9 +286,11 @@ const scope = (hostId: string) => `agent:${encodeURIComponent(hostId)}`;
 
 /**
  * History id for an agent's usage metrics. Kept apart from the host's own id, so a host that Proxmox or Beszel also
- * reports never mixes two sources in one series: theirs win, and the agent's only fill the gaps.
+ * reports never mixes two sources in one series: theirs win, and the agent's only fill the gaps. `/` is outside the
+ * host id grammar (`agentHostId`) and no collector puts it in a host id, so this can never be a real host's id (an
+ * enrolled host may well be called `agent:web-01`).
  */
-export const agentMetricId = scope;
+export const agentMetricId = (hostId: string) => `agent/${hostId}`;
 
 const loopbackIp = (ip: string) => /^127\./.test(ip) || ip === '::1' || ip === 'localhost';
 
