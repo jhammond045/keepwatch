@@ -236,6 +236,37 @@ test('usage is validated: percentages, counts and list sizes', async () => {
   expect(bad({ cpuPct: 12.5, load: [0, 0, 0] })).toBe(true);
 });
 
+/** A report from the agent with this `df` output for the invented mounts (/, /boot/efi, /srv/media library). */
+const withDf = (df: string) => {
+  const run = fakeRun({ ...fullOutputs, 'df -P -k': { ok: true, code: 1, stdout: df } });
+  return collect(run, { ...options, metrics: fakeMetrics(run) });
+};
+
+test('a full root disk (negative available, over 100%) reaches the server and marks the host crit', async () => {
+  const report = agentReport.parse(
+    await withDf('Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 1000 1020 -70 107% /\n'),
+  );
+  expect(report.metrics?.filesystems).toEqual([{ mount: '/', type: 'ext4', used: 1020 * 1024, total: 1020 * 1024 }]);
+  expect(mapAgentReports([{ report, receivedAt: now }], [], now).hosts?.[0]).toMatchObject({
+    status: 'crit',
+    reason: 'Disk 100%',
+  });
+});
+
+test('oversized df numbers are left out by the agent, so the report still passes validation', async () => {
+  const report = await withDf(
+    [
+      'Filesystem 1024-blocks Used Available Capacity Mounted on',
+      '/dev/sda2 1000 400 600 40% /',
+      '/dev/sdb1 99999999999999999999 99999999999999999999 1 100% /srv/media library',
+    ].join('\n'),
+  );
+  expect(report.metrics?.filesystems?.map((fs) => fs.mount)).toEqual(['/']);
+  const parsed = agentReport.safeParse(JSON.parse(JSON.stringify(report)));
+  expect(parsed.success).toBe(true);
+  expect(parsed.data?.metrics).toMatchObject({ cpuPct: 40, uptimeSeconds: 123456 });
+});
+
 test('stale agents turn unknown and are named in the warning; failed SMART health is crit', () => {
   const report: AgentReport = {
     hostId: 'nas-01',

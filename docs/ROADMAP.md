@@ -24,6 +24,8 @@ The first release. Everything is in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Next: 0.2.0
 
+- **Agent usage.** CPU, memory, load, uptime and disk usage from `keepwatch-agent`, filling in hosts that Proxmox and
+  Beszel can't see into.
 - **Notifications.** ntfy, Discord and signed webhooks for new findings and waiting approvals, with quiet hours.
 - **Power schedules.** Turn a guest off at night and on in the morning. You approve the schedule once.
 - **Firewall planner.** Suggest tighter rules from what the map and the agents see, as a plan you approve.

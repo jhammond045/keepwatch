@@ -24,9 +24,15 @@ server's 256 KB cap; the oldest journal lines are dropped first. A missing tool 
 `skipped` with a short reason, and so is a tool that cannot be started or a source that fails. The other sources are
 still sent.
 
-Usage reads only the five `/proc` files listed (1 MB each at most). `df` only gets local disk file systems (ext4, xfs,
-btrfs, zfs, vfat and the like), so tmpfs, overlay, squashfs, network and pseudo file systems are never read, and a hung
-network mount can't stall it. The first report samples CPU over one second.
+Usage reads only the five `/proc` files listed, and stops after the first 1 MB of each. `df` only gets local disk
+file systems (ext4, xfs, btrfs, zfs, vfat and the like), so tmpfs, overlay, squashfs, network and pseudo file systems
+are never read, and a hung network mount can't stall it. File bind mounts such as `/etc/hosts` are not file systems
+and are left out. A full disk counts as 100% even when `df` shows negative space left. A value too large for the
+report is left out and the rest is sent. The first report samples CPU over one second.
+
+Usage is the whole host's, not a container's: `/proc` is not cgroup-aware, so in a container the agent still reports
+the host's CPU and memory, and only sees the file systems mounted into it. Install the agent natively on the host
+(below) rather than in a container.
 
 Run `keepwatch-agent --print` to see exactly what it would send. It prints one report and sends nothing.
 
