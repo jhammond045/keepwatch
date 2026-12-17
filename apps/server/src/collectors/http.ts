@@ -27,6 +27,7 @@ export type RequestFailure =
   | 'redirect'
   | 'tls'
   | 'unexpected'
+  | 'too-large'
   | 'failed';
 
 const failures: Record<RequestFailure, string> = {
@@ -40,6 +41,7 @@ const failures: Record<RequestFailure, string> = {
   redirect: 'answered with a redirect',
   tls: 'TLS handshake failed',
   unexpected: 'returned unexpected data',
+  'too-large': 'sent too much data',
   failed: 'request failed',
 };
 
@@ -101,26 +103,33 @@ export class SourceHttpError extends CollectorError {
   }
 }
 
+/** `maxBytes` caps the response body; bigger bodies are cut off while streaming. No cap unless given. */
+export type SourceOptions = FetchOptions & { maxBytes?: number };
+
 export async function sourceJson<T>(
   source: string,
   fetcher: Fetch,
   url: string,
   schema: z.ZodType<T>,
   signal: AbortSignal,
-  init: FetchOptions = {},
+  { maxBytes, ...init }: SourceOptions = {},
 ): Promise<T> {
   let text: string;
+  // Aborting the request, not just cancelling the body, is what closes the connection on Bun 1.3.
+  const stop = new AbortController();
   try {
     const response = await fetcher(url, {
       ...init,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000), stop.signal]),
       redirect: 'error',
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      // The body is never read; abort first so an endless error page stops downloading, then cancel it.
+      stop.abort();
+      await response.body?.cancel().catch(() => undefined);
       throw new SourceHttpError(source, response.status);
     }
-    text = await response.text();
+    text = maxBytes === undefined ? await response.text() : await readBounded(source, response, maxBytes, stop);
   } catch (error) {
     if (error instanceof CollectorError) throw error;
     throw new SourceRequestError(source, requestFailure(error));
@@ -134,6 +143,31 @@ export async function sourceJson<T>(
   const result = schema.safeParse(json);
   if (result.success) return result.data;
   throw new SourceRequestError(source, 'unexpected');
+}
+
+/** Reads a body as text, stopping the request as soon as it passes `maxBytes` (Content-Length or not). */
+async function readBounded(source: string, response: Response, maxBytes: number, stop: AbortController) {
+  const tooLarge = async () => {
+    stop.abort();
+    await response.body?.cancel().catch(() => undefined);
+    return new SourceRequestError(source, 'too-large');
+  };
+  if (Number(response.headers.get('content-length')) > maxBytes) throw await tooLarge();
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      reader.releaseLock();
+      throw await tooLarge();
+    }
+    chunks.push(value);
+  }
+  return new Blob(chunks).text();
 }
 
 export async function batch<T, U>(rows: T[], limit: number, fn: (row: T) => Promise<U>): Promise<U[]> {
