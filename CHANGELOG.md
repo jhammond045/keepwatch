@@ -13,6 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `GET /api/metrics` serves host metrics, monitor latency and lab hosts up over 24 h, 7 d, 30 d, 90 d or 1 y. The
   database moves to schema 3 on first start, and older releases refuse to open it: back up `keepwatch.db` before
   upgrading if you might roll back.
+- Host metrics and monitor latency have a range picker (24h to 1y). Every range draws each point's min and max as a
+  faint band, so spikes stay visible, and refreshes as new samples arrive.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 

@@ -1,7 +1,8 @@
-import type { KeepwatchEvent, LogsQuery } from '@keepwatch/shared';
+import type { HistoryMetric, HistoryRange, KeepwatchEvent, LogsQuery } from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { isRunActive, runPollInterval } from '../lib/runFlow';
+import { throttle } from '../lib/throttle';
 import { actionsApi, type PlanRequest } from './actionsClient';
 import { apiClient } from './client';
 import type { CreateAppInput, PatchAppInput } from './demoStore';
@@ -16,6 +17,7 @@ export const queryKeys = {
   services: ['services'] as const,
   apps: ['apps'] as const,
   monitors: ['monitors'] as const,
+  metrics: (id: string, metric: HistoryMetric, range: HistoryRange) => ['metrics', id, metric, range] as const,
   backups: ['backups'] as const,
   security: ['security'] as const,
   findings: ['findings'] as const,
@@ -96,6 +98,19 @@ export function useMonitors() {
     staleTime: 15_000,
   });
 }
+
+/** One metric over a chosen range. SSE refreshes it as new samples land (see useKeepwatchEvents). */
+export function useMetricRange(id: string, metric: HistoryMetric, range: HistoryRange) {
+  return useQuery({
+    queryKey: queryKeys.metrics(id, metric, range),
+    queryFn: () => apiClient.getMetrics(id, metric, range),
+    enabled: Boolean(id),
+    staleTime: 60_000,
+  });
+}
+
+/** Range series change at most once a minute, so SSE refreshes them no more often than this. */
+const METRICS_REFRESH_MS = 60_000;
 
 export function useBackups() {
   return useQuery({
@@ -302,6 +317,10 @@ export function useKeepwatchEvents(enabled: boolean): void {
     if (!enabled || typeof EventSource === 'undefined') return;
 
     const es = new EventSource('/api/events');
+    const metricsDue = throttle(METRICS_REFRESH_MS);
+    const refreshMetrics = () => {
+      if (metricsDue()) void qc.invalidateQueries({ queryKey: ['metrics'] });
+    };
     const handleMessage = (ev: MessageEvent<string>) => {
       try {
         const parsed = JSON.parse(ev.data) as KeepwatchEvent;
@@ -314,12 +333,14 @@ export function useKeepwatchEvents(enabled: boolean): void {
           for (const key of parsed.changed) {
             if (key === 'hosts') {
               void qc.invalidateQueries({ queryKey: queryKeys.hosts });
+              refreshMetrics();
             } else if (key === 'services') {
               void qc.invalidateQueries({ queryKey: queryKeys.services });
             } else if (key === 'apps') {
               void qc.invalidateQueries({ queryKey: queryKeys.apps });
             } else if (key === 'monitors') {
               void qc.invalidateQueries({ queryKey: queryKeys.monitors });
+              refreshMetrics();
             } else if (key === 'backups') {
               void qc.invalidateQueries({ queryKey: queryKeys.backups });
             } else if (key === 'security') {
