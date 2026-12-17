@@ -516,3 +516,53 @@ test('collector state survives reopening the database and can be cleared', () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('upgrades a schema 2 database through every migration', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'keepwatch-history-test-'));
+  try {
+    oldDatabase(dir, `INSERT INTO metrics_hourly VALUES ('${hostId}', 'cpu', ${base}, 40, 60);`);
+    const history = new History(dir);
+    try {
+      // 3: rollups keep min and max; an old row reads as its average.
+      expect(history.buckets(hostId, 'cpu', 'hourly', HOUR, base, base)).toEqual([
+        { ts: base, value: 40, min: 40, max: 40 },
+      ]);
+      // 4: collector state (the Deco collector's rejected-password marker).
+      history.setCollectorState('tplink:rejected', 'marker');
+      expect(history.collectorState('tplink:rejected')).toBe('marker');
+      // 5: confirmed check changes.
+      history.record([], [], [], [{ id: 'check:web', ts: base, up: false }]);
+      expect(history.lastCheckStatus()).toEqual(new Map([['check:web', false]]));
+      // 6: mutes and the host id pairs they follow.
+      history.mute({ id: 'host:web-01', hostId: 'web-01', at: '2026-12-01T00:00:00.000Z' });
+      expect(history.mutes(new Date('2026-12-02T00:00:00Z')).map(({ id }) => id)).toEqual(['host:web-01']);
+      history.updateHostAliases([['beszel-1', 'pve:qemu:101']], []);
+      expect(history.hostAliases()).toEqual([['beszel-1', 'pve:qemu:101']]);
+    } finally {
+      history.close();
+    }
+    const db = new Database(join(dir, 'keepwatch.db'), { readonly: true });
+    try {
+      expect(db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version).toBe(6);
+      const tables = db
+        .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all()
+        .map(({ name }) => name);
+      expect(tables).toEqual(
+        expect.arrayContaining(['history_state', 'collector_state', 'check_status', 'mutes', 'host_aliases']),
+      );
+    } finally {
+      db.close();
+    }
+    // Reopening passes the startup column check and runs no migration again.
+    const reopened = new History(dir);
+    try {
+      expect(reopened.collectorState('tplink:rejected')).toBe('marker');
+      expect(reopened.hostAliases()).toEqual([['beszel-1', 'pve:qemu:101']]);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
