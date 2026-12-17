@@ -2,12 +2,13 @@ import { expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { agentReport } from '../../server/src/collectors/agent';
 import { collect } from '../src/collect';
 import { loadConfig } from '../src/config';
 import { send } from '../src/index';
 import { fitReport } from '../src/report';
 import { commandRunner, type Run, resolveTool } from '../src/run';
-import { fakeMetrics, fakeRun, fullOutputs, iptablesOut } from './fakes';
+import { fakeMetrics, fakeRun, fullOutputs, iptablesOut, smartNvmeOut, smartSdaOut } from './fakes';
 
 const options = {
   hostId: 'web-01',
@@ -213,3 +214,34 @@ test('trusted binaries only: PATH is never searched; a run that ignores SIGTERM 
     rmSync(dir, { recursive: true, force: true });
   }
 }, 8000);
+
+test('SMART values outside the server limits are dropped, and the server still accepts the report', async () => {
+  // 255 °C is smartctl's "no sensor"; counters past 2^53 can't cross the wire as exact numbers.
+  const sda = JSON.parse(smartSdaOut);
+  sda.temperature.current = 255;
+  sda.power_on_time.hours = 2 ** 60;
+  sda.ata_smart_attributes.table[0].raw.value = 2 ** 64;
+  const nvme = JSON.parse(smartNvmeOut);
+  nvme.temperature.current = -273;
+  nvme.nvme_smart_health_information_log.media_errors = Number.MAX_SAFE_INTEGER + 2;
+  const run = fakeRun({
+    ...fullOutputs,
+    'smartctl --json --all -n standby -d sat /dev/sda': { ok: true, code: 0, stdout: JSON.stringify(sda) },
+    'smartctl --json --all -n standby -d nvme /dev/nvme0': { ok: true, code: 0, stdout: JSON.stringify(nvme) },
+  });
+  const report = await collect(run, options);
+  const parsed = agentReport.safeParse(JSON.parse(JSON.stringify(report)));
+  expect(parsed.success).toBe(true);
+  expect(parsed.data?.disks).toEqual([
+    { device: '/dev/sda', model: 'Example HDD 8TB', sizeBytes: 8_001_563_222_016, passed: true, pending: 2 },
+    {
+      device: '/dev/nvme0',
+      model: 'Example NVMe 1TB',
+      sizeBytes: 1_000_204_886_016,
+      passed: true,
+      powerOnHours: 3_200,
+    },
+  ]);
+  // The rest of the report is untouched.
+  expect(parsed.data?.containers).toHaveLength(4);
+});
