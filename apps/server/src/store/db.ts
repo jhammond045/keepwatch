@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { App, CollectorStatus, Finding, Series } from '@keepwatch/shared';
 import type { AppPatch } from '../config';
 import { bucket, DAY, HOUR, MINUTE } from '../time';
+import type { Tier, TierRetention } from './ranges';
 
 export interface MetricSample {
   hostId: string;
@@ -16,6 +17,26 @@ export interface CheckSample {
   id: string;
   day: string;
   state: 'u' | 'd' | 'x';
+}
+
+/** How long History keeps each metric tier and collector runs, in seconds. */
+export interface HistoryRetention extends TierRetention {
+  runs: number;
+}
+
+export const defaultRetention: HistoryRetention = {
+  raw: 48 * HOUR,
+  hourly: 90 * DAY,
+  daily: 730 * DAY,
+  runs: 90 * DAY,
+};
+
+/** One bucket of a series: the weighted average and the extremes of the samples in it. */
+export interface Bucket {
+  ts: number;
+  value: number;
+  min: number;
+  max: number;
 }
 
 const migrations = [
@@ -52,12 +73,52 @@ const migrations = [
     ) WITHOUT ROWID;
     CREATE INDEX sessions_by_expiry ON sessions(expires);
   `,
+  // Rollups keep each bucket's extremes so spikes survive downsampling. Older rows stay NULL and read as their average.
+  `
+    ALTER TABLE metrics_hourly ADD COLUMN min REAL;
+    ALTER TABLE metrics_hourly ADD COLUMN max REAL;
+    ALTER TABLE metrics_daily ADD COLUMN min REAL;
+    ALTER TABLE metrics_daily ADD COLUMN max REAL;
+    CREATE INDEX collector_runs_by_time ON collector_runs(ts);
+    -- How far back raw minutes (raw_from) and hourly rows (hourly_from) still hold every sample. Pruning only moves
+    -- these forward, so raising retention later cannot make an already pruned bucket look complete. Earlier releases
+    -- pruned on whole hours and days, so an older database starts at the hour and day holding each tier's oldest row:
+    -- that bucket is complete even when it is still filling. A tier with no rows starts after the newest bucket the
+    -- coarser tier holds, which may have been rolled up from rows since pruned, or at 0 when that is empty too.
+    CREATE TABLE history_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1), raw_from INTEGER NOT NULL, hourly_from INTEGER NOT NULL
+    );
+    INSERT INTO history_state VALUES (
+      1,
+      COALESCE(
+        (SELECT MIN(ts) / ${HOUR} * ${HOUR} FROM metrics),
+        (SELECT MAX(ts) + ${HOUR} FROM metrics_hourly),
+        0
+      ),
+      COALESCE(
+        (SELECT MIN(ts) / ${DAY} * ${DAY} FROM metrics_hourly),
+        (SELECT MAX(ts) + ${DAY} FROM metrics_daily),
+        0
+      )
+    );
+  `,
 ];
+
+/** Columns this build reads and writes. Checked on open, so a database from a build with another schema fails clearly. */
+const requiredColumns: Record<string, string[]> = {
+  metrics_hourly: ['host_id', 'metric', 'ts', 'value', 'samples', 'min', 'max'],
+  metrics_daily: ['host_id', 'metric', 'ts', 'value', 'samples', 'min', 'max'],
+  history_state: ['id', 'raw_from', 'hourly_from'],
+};
 
 export class History {
   private readonly db: Database;
 
-  constructor(dataDir: string, memory = false) {
+  constructor(
+    dataDir: string,
+    memory = false,
+    private readonly retention: HistoryRetention = defaultRetention,
+  ) {
     if (!memory) mkdirSync(dataDir, { recursive: true });
     this.db = new Database(memory ? ':memory:' : join(dataDir, 'keepwatch.db'), { strict: true });
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
@@ -74,6 +135,25 @@ export class History {
         }
       })
       .immediate();
+    this.checkSchema();
+  }
+
+  /**
+   * Fails on open, before any maintenance runs, when a table lacks a column this build needs. That happens when another
+   * build (a fork or an unmerged branch) used the same schema version for different changes.
+   */
+  private checkSchema() {
+    const column = this.db.query<{ name: string }, [string]>('SELECT name FROM pragma_table_info(?)');
+    const missing = Object.entries(requiredColumns).flatMap(([table, columns]) => {
+      const present = new Set(column.all(table).map(({ name }) => name));
+      return columns.filter((name) => !present.has(name)).map((name) => `${table}.${name}`);
+    });
+    if (missing.length) {
+      throw new Error(
+        `Keepwatch database is missing ${missing.join(', ')}. It was probably written by a different Keepwatch build ` +
+          'that shares this schema version. Restore keepwatch.db from a backup or move it aside to start fresh.',
+      );
+    }
   }
 
   close() {
@@ -111,7 +191,9 @@ export class History {
     const insert = this.db.query(
       'INSERT INTO metrics VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
     );
-    const importHour = this.db.query('INSERT OR IGNORE INTO metrics_hourly VALUES (?, ?, ?, ?, ?)');
+    const importHour = this.db.query(
+      'INSERT OR IGNORE INTO metrics_hourly (host_id, metric, ts, value, samples) VALUES (?, ?, ?, ?, ?)',
+    );
     const insertCheck = this.db.query(`
       INSERT INTO check_days VALUES (?, ?, ?, ?, ?)
       ON CONFLICT DO UPDATE SET up = up + excluded.up, degraded = degraded + excluded.degraded, down = down + excluded.down
@@ -130,85 +212,144 @@ export class History {
     })();
   }
 
+  /** How far back each finer tier still holds every sample (see migration 3). */
+  private watermarks() {
+    return (
+      this.db
+        .query<{ raw_from: number; hourly_from: number }, []>('SELECT raw_from, hourly_from FROM history_state')
+        .get() ?? { raw_from: 0, hourly_from: 0 }
+    );
+  }
+
+  /**
+   * Rolls minutes into hours and hours into days, then prunes each tier, check days and collector runs, in one
+   * transaction and in three steps:
+   *
+   * 1. Rebuild every bucket the finer tier still fully held before this pass, by the stored watermark. Older buckets
+   *    are filled when missing (e.g. by an import) but never replaced, so re-imported hours cannot overwrite a finished
+   *    day. The watermark, not this pass's cutoff, decides: samples recorded since the last pass are rolled up before
+   *    a shorter retention prunes them.
+   * 2. Move each watermark forward to this pass's cutoff. It never moves back, so raising retention later cannot make an
+   *    already pruned bucket look complete.
+   * 3. Prune at the cutoffs.
+   */
   maintain(now: number, oldestCheckDay: string) {
     const hour = bucket(now, HOUR);
     const day = bucket(now, DAY);
+    const { raw, hourly, daily, runs } = this.retention;
+    // Cut on whole hours and days, so every bucket at or after a cutoff still has all of its samples.
+    const rawCut = bucket(hour - raw, HOUR);
+    const hourlyCut = bucket(day - hourly, DAY);
     this.db.transaction(() => {
+      const before = this.watermarks();
       this.db
         .query(`
-        INSERT INTO metrics_hourly
-        SELECT host_id, metric, ts / ${HOUR} * ${HOUR}, AVG(value), COUNT(*) FROM metrics
-        WHERE ts < ? GROUP BY host_id, metric, ts / ${HOUR}
-        ON CONFLICT DO UPDATE SET value = excluded.value, samples = excluded.samples
+        INSERT INTO metrics_hourly (host_id, metric, ts, value, samples, min, max)
+        SELECT host_id, metric, ts / ${HOUR} * ${HOUR}, AVG(value), COUNT(*), MIN(value), MAX(value) FROM metrics
+        WHERE ts < $before GROUP BY host_id, metric, ts / ${HOUR}
+        ON CONFLICT DO UPDATE SET value = excluded.value, samples = excluded.samples, min = excluded.min, max = excluded.max
+        WHERE excluded.ts >= $complete
       `)
-        .run(hour);
+        .run({ before: hour, complete: before.raw_from });
       this.db
         .query(`
-        INSERT INTO metrics_daily
-        SELECT host_id, metric, ts / ${DAY} * ${DAY}, SUM(value * samples) / SUM(samples), SUM(samples)
-        FROM metrics_hourly WHERE ts < ? GROUP BY host_id, metric, ts / ${DAY}
-        ON CONFLICT DO UPDATE SET value = excluded.value, samples = excluded.samples
+        INSERT INTO metrics_daily (host_id, metric, ts, value, samples, min, max)
+        SELECT host_id, metric, ts / ${DAY} * ${DAY}, SUM(value * samples) / SUM(samples), SUM(samples),
+          MIN(COALESCE(min, value)), MAX(COALESCE(max, value))
+        FROM metrics_hourly WHERE ts < $before GROUP BY host_id, metric, ts / ${DAY}
+        ON CONFLICT DO UPDATE SET value = excluded.value, samples = excluded.samples, min = excluded.min, max = excluded.max
+        WHERE excluded.ts >= $complete
       `)
-        .run(day);
-      this.db.query('DELETE FROM metrics WHERE ts < ?').run(hour - 48 * HOUR);
-      this.db.query('DELETE FROM metrics_hourly WHERE ts < ?').run(day - 90 * DAY);
-      this.db.query('DELETE FROM metrics_daily WHERE ts < ?').run(day - 730 * DAY);
+        .run({ before: day, complete: before.hourly_from });
+      this.db
+        .query(
+          'INSERT INTO history_state VALUES (1, ?, ?) ON CONFLICT DO UPDATE SET raw_from = excluded.raw_from, hourly_from = excluded.hourly_from',
+        )
+        .run(Math.max(before.raw_from, rawCut), Math.max(before.hourly_from, hourlyCut));
+      this.db.query('DELETE FROM metrics WHERE ts < ?').run(rawCut);
+      this.db.query('DELETE FROM metrics_hourly WHERE ts < ?').run(hourlyCut);
+      this.db.query('DELETE FROM metrics_daily WHERE ts < ?').run(bucket(day - daily, DAY));
       this.db.query('DELETE FROM check_days WHERE day < ?').run(oldestCheckDay);
+      this.db.query('DELETE FROM collector_runs WHERE ts < ?').run(now - runs);
     })();
   }
 
+  /**
+   * How far back each tier covers these series, in seconds before `now`. A finer tier only covers from its watermark
+   * forward: rows older than that are re-imports or late samples, not every sample, and the coarser tier holds the
+   * real figure there. Coarser tiers also count the finer ones beneath them, as `buckets` reads them that way. After a
+   * retention change this can differ from the configured retention until the data catches up.
+   */
+  reach(hostIds: string[], metric: string, now: number): TierRetention {
+    const oldest = (table: string) =>
+      Math.min(
+        ...hostIds.map(
+          (hostId) =>
+            this.db
+              .query<{ ts: number | null }, [string, string]>(
+                `SELECT MIN(ts) AS ts FROM ${table} WHERE host_id = ? AND metric = ?`,
+              )
+              .get(hostId, metric)?.ts ?? Infinity,
+        ),
+      );
+    const { raw_from, hourly_from } = this.watermarks();
+    const raw = Math.max(oldest('metrics'), raw_from);
+    const hourly = Math.min(raw, Math.max(oldest('metrics_hourly'), hourly_from));
+    const daily = Math.min(hourly, oldest('metrics_daily'));
+    const since = (ts: number) => (Number.isFinite(ts) ? Math.max(0, now - ts) : 0);
+    return { raw: since(raw), hourly: since(hourly), daily: since(daily) };
+  }
+
+  /** Evenly spaced averages, oldest first, ending with the bucket that holds `now`. */
   series(hostId: string, metric: string, step: 60 | 3600 | 86400, count: number, now: number): Series {
+    const tier: Tier = step === MINUTE ? 'raw' : step === HOUR ? 'hourly' : 'daily';
     const end = bucket(now, step);
     const start = end - (count - 1) * step;
     const values: Series['values'] = Array.from({ length: count }, () => null);
-
-    const hourBuckets = `
-      WITH raw_hours AS (
-        SELECT ts / ${HOUR} * ${HOUR} AS ts, AVG(value) AS value, COUNT(*) AS samples FROM metrics
-        WHERE host_id = $host AND metric = $metric AND ts BETWEEN $start AND $end GROUP BY 1
-      ), hours AS (
-        SELECT ts, value, samples FROM metrics_hourly
-        WHERE host_id = $host AND metric = $metric AND ts BETWEEN $start AND $end
-        UNION ALL
-        SELECT ts, value, samples FROM raw_hours AS raw
-        WHERE NOT EXISTS (
-          SELECT 1 FROM metrics_hourly
-          WHERE host_id = $host AND metric = $metric AND ts = raw.ts
-        )
-      )
-    `;
-    const query =
-      step === MINUTE
-        ? `
-      SELECT ts, value FROM metrics
-      WHERE host_id = $host AND metric = $metric AND ts BETWEEN $start AND $end
-    `
-        : step === HOUR
-          ? `${hourBuckets} SELECT ts, value FROM hours`
-          : `
-      ${hourBuckets}
-      SELECT ts, value FROM metrics_daily WHERE host_id = $host AND metric = $metric AND ts BETWEEN $start AND $end
-      UNION ALL
-      SELECT hour.ts / ${DAY} * ${DAY}, SUM(hour.value * hour.samples) / SUM(hour.samples) FROM hours AS hour
-      WHERE NOT EXISTS (
-        SELECT 1 FROM metrics_daily
-        WHERE host_id = $host AND metric = $metric AND ts = hour.ts / ${DAY} * ${DAY}
-      )
-      GROUP BY hour.ts / ${DAY}
-    `;
-    const rows = this.db
-      .query<
-        { ts: number; value: number },
-        {
-          host: string;
-          metric: string;
-          start: number;
-          end: number;
-        }
-      >(query)
-      .all({ host: hostId, metric: metric, start: start, end: now });
-    for (const row of rows) values[(row.ts - start) / step] = row.value;
+    for (const row of this.buckets(hostId, metric, tier, step, start, now)) values[(row.ts - start) / step] = row.value;
     return { stepSeconds: step, values };
+  }
+
+  /**
+   * Buckets of `step` seconds between `start` and `end`, read from `tier`. Recent hours and days that are not rolled up
+   * yet are built from the finer tier, so the newest bucket is never empty. `step` must be a whole multiple of the
+   * tier's own step, and `start` a multiple of `step`.
+   */
+  buckets(hostId: string, metric: string, tier: Tier, step: number, start: number, end: number): Bucket[] {
+    const where = 'host_id = $host AND metric = $metric AND ts BETWEEN $start AND $end';
+    const raw = `SELECT ts, value, 1 AS samples, value AS min, value AS max FROM metrics WHERE ${where}`;
+    const hours = `
+      SELECT ts, value, samples, COALESCE(min, value) AS min, COALESCE(max, value) AS max FROM metrics_hourly
+      WHERE ${where}
+      UNION ALL
+      SELECT ts / ${HOUR} * ${HOUR}, AVG(value), COUNT(*), MIN(value), MAX(value) FROM metrics AS raw
+      WHERE ${where} AND NOT EXISTS (
+        SELECT 1 FROM metrics_hourly AS hour
+        WHERE hour.host_id = $host AND hour.metric = $metric AND hour.ts = raw.ts / ${HOUR} * ${HOUR}
+      )
+      GROUP BY raw.ts / ${HOUR}
+    `;
+    const days = `
+      WITH hours AS (${hours})
+      SELECT ts, value, samples, COALESCE(min, value) AS min, COALESCE(max, value) AS max FROM metrics_daily
+      WHERE ${where}
+      UNION ALL
+      SELECT hours.ts / ${DAY} * ${DAY}, SUM(hours.value * hours.samples) / SUM(hours.samples), SUM(hours.samples),
+        MIN(hours.min), MAX(hours.max)
+      FROM hours WHERE NOT EXISTS (
+        SELECT 1 FROM metrics_daily AS day
+        WHERE day.host_id = $host AND day.metric = $metric AND day.ts = hours.ts / ${DAY} * ${DAY}
+      )
+      GROUP BY hours.ts / ${DAY}
+    `;
+    const source = { raw, hourly: hours, daily: days }[tier];
+    return this.db
+      .query<Bucket, { host: string; metric: string; start: number; end: number; step: number }>(`
+        SELECT rows.ts / $step * $step AS ts, SUM(rows.value * rows.samples) / SUM(rows.samples) AS value,
+          MIN(rows.min) AS min, MAX(rows.max) AS max
+        FROM (${source}) AS rows GROUP BY rows.ts / $step ORDER BY 1
+      `)
+      .all({ host: hostId, metric, start, end, step });
   }
 
   checks(id: string, days: string[]) {
@@ -271,7 +412,6 @@ export class History {
 
   recordRun(status: CollectorStatus, ts: number) {
     this.db.query('INSERT INTO collector_runs VALUES (?, ?, ?)').run(status.id, ts, JSON.stringify(status));
-    this.db.query('DELETE FROM collector_runs WHERE ts < ?').run(ts - 90 * DAY);
   }
 
   dateFindings(findings: Finding[], since: string, prune: boolean): Finding[] {

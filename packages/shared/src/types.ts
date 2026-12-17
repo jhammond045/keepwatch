@@ -15,6 +15,22 @@ export interface Series {
   values: (number | null)[];
 }
 
+/** How far back a history chart reaches. */
+export type HistoryRange = '24h' | '7d' | '30d' | '90d' | '1y';
+
+/** Metrics that `GET /api/metrics` serves: host load and usage, monitor latency, lab hosts up. */
+export type HistoryMetric = 'cpu' | 'memoryPct' | 'diskPct' | 'latencyMs' | 'hostsUp';
+
+/**
+ * A series over a chosen range. `values` are bucket averages; `min` and `max` (same length) keep the extremes of each
+ * bucket, so short spikes survive downsampling. The server picks the step from the range and retention.
+ */
+export interface RangeSeries extends Series {
+  range: HistoryRange;
+  min: (number | null)[];
+  max: (number | null)[];
+}
+
 export interface Usage {
   used: number;
   total: number;
@@ -356,6 +372,8 @@ export interface ApiRoutes {
   'POST /api/apps/suggestions/:id/accept': App;
   'POST /api/apps/suggestions/:id/ignore': { ok: true };
   'GET /api/monitors': { monitors: Monitor[]; drifts: Drift[] };
+  /** `?id=<host or monitor id>&metric=<HistoryMetric>&range=<HistoryRange>` (range defaults to 24h). */
+  'GET /api/metrics': RangeSeries;
   'GET /api/backups': BackupsView;
   'GET /api/security': import('./security').SecurityView;
   'POST /api/security/scan': { started: boolean };

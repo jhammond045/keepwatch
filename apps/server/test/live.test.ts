@@ -95,6 +95,11 @@ test('reconciles Beszel metrics and containers with Proxmox guests after either 
     });
     expect(watch.host('pve:lxc:702')).toMatchObject({ status: 'down', cpuPct: 23 });
     expect(watch.metrics('pve:qemu:701', 'cpu', MINUTE, 2).values).toContain(23);
+    // Only fresh minutes exist, so a week is read from them in half-hour points rather than from empty hours.
+    const week = watch.metricsRange('pve:qemu:701', 'cpu', '7d');
+    expect(week).toMatchObject({ range: '7d', stepSeconds: 1800 });
+    expect(week.values).toHaveLength(336);
+    expect(week.max).toContain(23);
     expect(watch.read().services[0]?.hostId).toBe('pve:qemu:701');
     expect(watch.read().monitors.monitors[0]).toMatchObject({ name: 'Game panel', hostId: 'pve:qemu:701' });
     expect(watch.read().findings).toContainEqual(

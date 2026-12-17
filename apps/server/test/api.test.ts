@@ -58,6 +58,51 @@ test('serves every typed GET route, with ISO timestamps and CORS for web dev', a
   }
 });
 
+test('serves metric history over a chosen range, and rejects unknown ranges and metrics', async () => {
+  const watch = new Keepwatch(parseConfig(''), { memory: true });
+  const api = createApi(watch);
+  const metrics = async (query: string) => {
+    const response = await api.request(`/api/metrics?${query}`);
+    expect(response.status).toBe(200);
+    return (await response.json()) as ApiRoutes['GET /api/metrics'];
+  };
+  try {
+    const host = watch.read().details.find(({ history }) => history?.cpu);
+    const monitor = watch.read().monitors.monitors[0];
+    if (!host || !monitor) throw new Error('Demo lab has no host history or monitor');
+    const day = await metrics(`id=${host.id}&metric=cpu`);
+    expect(day).toMatchObject({ range: '24h', stepSeconds: 300 });
+    expect(day.values).toHaveLength(288);
+    for (const range of ['7d', '30d', '90d', '1y'] as const) {
+      const series = await metrics(`id=${host.id}&metric=memoryPct&range=${range}`);
+      expect(series.range).toBe(range);
+      expect(series.values.length).toBeLessThanOrEqual(400);
+      expect(series.min).toHaveLength(series.values.length);
+      expect(series.values.at(-1)).toBe(host.history?.memoryPct?.values.at(-1) ?? null);
+      const ordered = series.values.every(
+        (v, i) => v === null || ((series.min[i] ?? v) <= v && v <= (series.max[i] ?? v)),
+      );
+      expect(ordered).toBe(true);
+    }
+    const latency = await metrics(`id=${monitor.id}&metric=latencyMs&range=7d`);
+    expect(latency.values.some((v) => v !== null)).toBe(true);
+    const up = await metrics('id=lab&metric=hostsUp&range=30d');
+    expect(up.values.every((v) => v !== null)).toBe(true);
+    expect(up.values.at(-1)).toBe(watch.read().overview.hosts.up);
+    // Ids that name Object.prototype members are unknown hosts, not a crash.
+    for (const id of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      for (const metric of ['cpu', 'memoryPct', 'diskPct', 'latencyMs', 'hostsUp']) {
+        const series = await metrics(`id=${id}&metric=${metric}&range=90d`);
+        expect(series.values.every((v) => v === null)).toBe(true);
+      }
+    }
+    expect((await api.request(`/api/metrics?id=${host.id}&metric=cpu&range=5y`)).status).toBe(400);
+    expect((await api.request(`/api/metrics?id=${host.id}&metric=secrets`)).status).toBe(400);
+  } finally {
+    await watch.close();
+  }
+});
+
 test('saves launcher edits and suggestion decisions across restarts, and switches demo sets', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'keepwatch-apps-'));
   const config = parseConfig(`server: {data_dir: ${dir}}`);

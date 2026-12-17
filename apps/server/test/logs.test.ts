@@ -222,3 +222,20 @@ test('log store dedupes by id, filters, pages, caps and buckets by level', () =>
     store.close();
   }
 });
+
+test('log store prunes old lines without new ones arriving', () => {
+  const now = Date.parse('2026-12-11T00:00:00Z');
+  const store = new LogStore('', true, 50_000, 1);
+  try {
+    store.add(
+      [{ id: '1', time: new Date(now).toISOString(), hostId: 'a', source: 'invented', level: 'info', message: 'hi' }],
+      now,
+    );
+    store.prune(now + 12 * 3_600_000);
+    expect(store.query({}, now).lines).toHaveLength(1);
+    store.prune(now + 25 * 3_600_000);
+    expect(store.query({}, now).lines).toHaveLength(0);
+  } finally {
+    store.close();
+  }
+});

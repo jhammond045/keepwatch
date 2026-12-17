@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Configurable history: a `history` block sets how long one-minute samples, hourly and daily rollups, check results,
+  collector runs and logs are kept. Rollups now keep each hour's and day's min and max, so spikes survive.
+  `GET /api/metrics` serves host metrics, monitor latency and lab hosts up over 24 h, 7 d, 30 d, 90 d or 1 y. The
+  database moves to schema 3 on first start, and older releases refuse to open it: back up `keepwatch.db` before
+  upgrading if you might roll back.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 
@@ -26,6 +31,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Outside probe findings: one per open port, and quiet port forwards grouped into one finding.
 - The container image starts with no config (demo on loopback) without a tmpfs mount.
 - Login redirects stay under the web app's base path.
+- The lab's hosts-up history counts the same hosts as the overview, NAS, router and agent-only hosts included.
 
 ## 0.1.0 (2026-12-11)
 
