@@ -1,6 +1,6 @@
 import type { DemoSet } from '@keepwatch/fixtures';
-import { security as demoSecurity } from '@keepwatch/fixtures/api';
-import type { ApiRoutes } from '@keepwatch/shared';
+import { metricRange as demoMetricRange, security as demoSecurity } from '@keepwatch/fixtures/api';
+import type { ApiRoutes, HistoryMetric, HistoryRange } from '@keepwatch/shared';
 import {
   acceptDemoSuggestion,
   type CreateAppInput,
@@ -285,6 +285,14 @@ export const apiClient = {
     return withFallback(
       () => fetchJson<ApiRoutes['GET /api/monitors']>('/api/monitors'),
       () => getDemoMonitors(currentDemoSet),
+    );
+  },
+
+  getMetrics(id: string, metric: HistoryMetric, range: HistoryRange): Promise<ApiRoutes['GET /api/metrics']> {
+    const query = new URLSearchParams({ id, metric, range });
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/metrics']>(`/api/metrics?${query}`),
+      () => demoMetricRange(id, metric, range, currentDemoSet),
     );
   },
 
