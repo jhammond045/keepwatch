@@ -53,8 +53,17 @@ APFS container (its size minus what is still free). From the unified log it keep
 process file name, never its path) and message, masked like journal lines. macOS logs hundreds of errors a minute, so
 it reads at most the last two minutes. Three tools come from extra directories, on macOS only and each for itself:
 `socketfilterfw` from `/usr/libexec/ApplicationFirewall`, `smartctl` from `/opt/homebrew/sbin` or `/usr/local/sbin`, and
-`docker` from `/usr/local/bin`. The Homebrew directories belong to the Homebrew user, so only install smartctl there if
-you trust that user like root.
+`docker` from `/usr/local/bin`. Homebrew and `/usr/local` often belong to a user, and whoever can write there could
+make root run anything. So as root the agent only uses a tool from these directories when root owns the file, every
+directory above it and, for a symlink such as Docker Desktop's, the same for where it points, and none of them is
+writable by group or others. Otherwise that source is skipped with `not root-owned`. Run as a user, it uses them as
+found. To use a tool anyway, set its absolute path in the config; the agent then runs it as given, so only point at a
+file that only root can change:
+
+```yaml
+tools:                                  # macOS only: smartctl, docker, socketfilterfw
+  smartctl: /opt/homebrew/sbin/smartctl
+```
 
 Run `keepwatch-agent --print` to see exactly what it would send. It prints one report and sends nothing.
 
@@ -80,7 +89,8 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
 
    Releases attach binaries for Linux (x64, arm64) and macOS (`keepwatch-agent-darwin-arm64`, `-darwin-x64`). To
    build for a Mac from another machine, add `--target=bun-darwin-arm64` (or `bun-darwin-x64`). A binary downloaded
-   with a browser is quarantined by macOS: clear that with `xattr -d com.apple.quarantine keepwatch-agent`.
+   with a browser is quarantined by macOS: clear that with `xattr -d com.apple.quarantine keepwatch-agent`. On a Mac
+   that runs it as root, install it in `/Library/Keepwatch` instead (see the launchd daemon below).
 
 3. Configure it in `/etc/keepwatch/agent.yaml` (mode 0644) and the token in its own mode-0600 file:
 
@@ -139,7 +149,15 @@ journalctl -u keepwatch-agent -f
 `pfctl` and other users' sockets need root, so the daemon runs as root. launchd has no read-only sandbox like the
 systemd unit: the agent itself only runs the commands listed above. To skip pf and see only one user's sockets, add
 a `UserName` key with that user. For containers as root, turn on "Allow the default Docker socket to be used" in
-Docker Desktop's advanced settings.
+Docker Desktop's advanced settings; `docker` itself must pass the root check above or be set under `tools`.
+
+Root runs the binary, so keep it where only root can change it: `/Library/Keepwatch`, not `/usr/local/bin`, which
+Homebrew may own on Intel Macs.
+
+```sh
+sudo install -d -m 0755 -o root -g wheel /Library/Keepwatch
+sudo install -m 0755 -o root -g wheel keepwatch-agent /Library/Keepwatch/keepwatch-agent
+```
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -151,7 +169,7 @@ Docker Desktop's advanced settings.
   <string>keepwatch-agent</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/local/bin/keepwatch-agent</string>
+    <string>/Library/Keepwatch/keepwatch-agent</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
