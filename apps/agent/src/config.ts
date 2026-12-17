@@ -1,15 +1,16 @@
 /**
- * Agent config: `keepwatch-agent.yaml` (path in KEEPWATCH_AGENT_CONFIG) and/or env. Env wins.
+ * Agent config: a YAML file and/or env. Env wins. The file is KEEPWATCH_AGENT_CONFIG, else `./keepwatch-agent.yaml`;
+ * as root it is KEEPWATCH_AGENT_CONFIG or `/etc/keepwatch/agent.yaml`, and only a file root controls is read.
  *
  *   url: https://keepwatch.example.test   # KEEPWATCH_URL
  *   host_id: web-01                       # KEEPWATCH_HOST_ID
  *   token_file: /etc/keepwatch/agent.token # or KEEPWATCH_AGENT_TOKEN
  *   interval: 60s
- *   tools:                                 # macOS only, optional: absolute paths, used as given
+ *   tools:                                 # macOS only, optional: absolute paths (as root, root-owned)
  *     smartctl: /opt/homebrew/sbin/smartctl
  */
-import { readFileSync } from 'node:fs';
-import { darwinToolDirs, type ToolPaths } from './run';
+import { existsSync, readFileSync } from 'node:fs';
+import { darwinToolDirs, rootControlledPath, type ToolPaths } from './run';
 
 export interface AgentConfig {
   url: string;
@@ -40,18 +41,50 @@ function seconds(value: unknown) {
 
 const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
 
-function readYaml(env: Env, read: Read) {
-  const source = read(env.KEEPWATCH_AGENT_CONFIG ?? './keepwatch-agent.yaml');
+/** The config file when KEEPWATCH_AGENT_CONFIG is unset. As root, never the working directory's. */
+export const localConfigFile = './keepwatch-agent.yaml';
+export const systemConfigFile = '/etc/keepwatch/agent.yaml';
+
+export interface ConfigTrust {
+  /** The agent runs as root: the file must be one only root can change. */
+  root?: boolean;
+  /** The verified real path of a file only root can change, or undefined. Swappable for tests. */
+  controlled?: (file: string) => string | undefined;
+  exists?: (file: string) => boolean;
+}
+
+const isRoot = () => process.getuid?.() === 0;
+
+/**
+ * The config file to read, or undefined for none. As root it must be absolute, owned by root and writable by no one
+ * else, and so must every directory above it and any symlink on the way: otherwise a user could rewrite the config
+ * and pick the tools root runs. The verified real path is what gets read.
+ */
+export function configFile(env: Env, trust: ConfigTrust = { root: isRoot() }): string | undefined {
+  const explicit = text(env.KEEPWATCH_AGENT_CONFIG);
+  if (!trust.root) return explicit ?? localConfigFile;
+  const file = explicit ?? systemConfigFile;
+  if (!file.startsWith('/')) throw new Error('As root, set KEEPWATCH_AGENT_CONFIG to an absolute path.');
+  const real = (trust.controlled ?? rootControlledPath)(file);
+  if (real) return real;
+  if (!(trust.exists ?? existsSync)(file)) return;
+  throw new Error(`As root, ${file} and every directory above it must be owned by root and writable only by root.`);
+}
+
+function readYaml(env: Env, read: Read, trust?: ConfigTrust) {
+  const file = configFile(env, trust);
+  const source = file ? read(file) : undefined;
   const parsed: unknown = source ? Bun.YAML.parse(source) : {};
   return (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
 }
 
 /**
  * `tools` from the config file: absolute paths for the tools macOS keeps outside the system directories (smartctl,
- * docker, socketfilterfw). The owner vouches for these, so they are used as given, even as root. Empty when unset.
+ * docker, socketfilterfw). As root, each must still pass the same root check as a tool found by search. Empty when
+ * unset.
  */
-export function loadTools(env: Env = process.env, read: Read = readText): ToolPaths {
-  const tools = readYaml(env, read).tools;
+export function loadTools(env: Env = process.env, read: Read = readText, trust?: ConfigTrust): ToolPaths {
+  const tools = readYaml(env, read, trust).tools;
   if (tools === undefined || tools === null) return {};
   if (typeof tools !== 'object' || Array.isArray(tools)) throw new Error('tools: use a map of tool name to path.');
   const names = Object.keys(darwinToolDirs);
@@ -65,8 +98,8 @@ export function loadTools(env: Env = process.env, read: Read = readText): ToolPa
   );
 }
 
-export function loadConfig(env: Env = process.env, read: Read = readText): AgentConfig {
-  const yaml = readYaml(env, read);
+export function loadConfig(env: Env = process.env, read: Read = readText, trust?: ConfigTrust): AgentConfig {
+  const yaml = readYaml(env, read, trust);
 
   const url = text(env.KEEPWATCH_URL) ?? text(yaml.url);
   const parsedUrl = url ? URL.parse(url) : null;
