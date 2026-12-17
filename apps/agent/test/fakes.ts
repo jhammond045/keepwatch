@@ -202,6 +202,17 @@ export const mountsOut = [
   'nas.example.test:/backup /mnt/backup nfs4 rw,relatime 0 0',
 ].join('\n');
 
+/** A container: overlay root and three files bound from the host disk before a real bind mount of the same disk. */
+export const overlayMountsOut = [
+  'overlay / overlay rw,relatime,lowerdir=/x,upperdir=/y,workdir=/z 0 0',
+  'proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0',
+  '/dev/sda1 /etc/resolv.conf ext4 rw,relatime 0 0',
+  '/dev/sda1 /etc/hostname ext4 rw,relatime 0 0',
+  '/dev/sda1 /etc/hosts ext4 rw,relatime 0 0',
+  '/dev/sda1 /srv/app ext4 rw,relatime 0 0',
+  '/dev/sdb1 /data xfs rw,relatime 0 0',
+].join('\n');
+
 export const dfOut = `Filesystem     1024-blocks      Used Available Capacity Mounted on
 /dev/sda2         61255492  45000000  13126208      78% /
 /dev/sda1           523248      6220    517028       2% /boot/efi
@@ -253,5 +264,9 @@ export function fakeRun(outputs: Record<string, RunResult>, calls: string[][] = 
   };
 }
 
+/** Every invented mount point is a directory, except the file bind mounts a container gets. */
+export const fakeDirectory = (path: string) => !['/etc/hosts', '/etc/hostname', '/etc/resolv.conf'].includes(path);
+
 /** A Linux metrics reader over invented /proc files that never waits. */
-export const fakeMetrics = (run: Run, files = procOut) => linuxMetrics(run, fakeRead(files), async () => {});
+export const fakeMetrics = (run: Run, files = procOut) =>
+  linuxMetrics(run, fakeRead(files), async () => {}, 1000, fakeDirectory);

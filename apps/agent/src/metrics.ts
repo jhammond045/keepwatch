@@ -1,9 +1,11 @@
 /**
  * Host usage: CPU, memory, load, uptime and file system usage. On Linux it reads a fixed list of `/proc` files (no
- * command) and runs `df` for local disk file systems only. CPU is the busy share between two `/proc/stat` samples, so
+ * command) and runs `df` for local disk file systems only. These are the host's numbers, not a container's: inside a
+ * container `/proc` still shows the whole host's CPU and memory (it is not cgroup-aware), so run the agent natively. CPU is the busy share between two `/proc/stat` samples, so
  * the reader keeps the last sample between reports.
  */
-import { readFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import type { Filesystem, HostMetrics } from './report';
 import type { Run } from './run';
 
@@ -15,15 +17,32 @@ export type MetricsReader = () => Promise<HostMetrics | string>;
 export const procFiles = ['/proc/stat', '/proc/meminfo', '/proc/loadavg', '/proc/uptime', '/proc/self/mounts'];
 const maxFileBytes = 1024 * 1024;
 
-/** Reads one of `procFiles` (anything else is refused), capped at 1 MB. */
-export const readProc: ReadFile = async (path) => {
-  if (!procFiles.includes(path)) return;
+/**
+ * Reads at most `maxBytes` of a file and stops there (never reads the rest). When the cap is reached, the incomplete
+ * last line is dropped, so a parser never sees half a line.
+ */
+export async function readCapped(path: string, maxBytes = maxFileBytes): Promise<string | undefined> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    return (await readFile(path, 'utf8')).slice(0, maxFileBytes);
+    handle = await open(path, 'r');
+    const buffer = Buffer.alloc(maxBytes);
+    let size = 0;
+    while (size < maxBytes) {
+      const { bytesRead } = await handle.read(buffer, size, maxBytes - size, null);
+      if (!bytesRead) break;
+      size += bytesRead;
+    }
+    const end = size < maxBytes ? size : buffer.lastIndexOf(0x0a, size - 1) + 1;
+    return buffer.subarray(0, end).toString('utf8');
   } catch {
     return;
+  } finally {
+    await handle?.close().catch(() => {});
   }
-};
+}
+
+/** Reads one of `procFiles` (anything else is refused), capped at 1 MB. */
+export const readProc: ReadFile = async (path) => (procFiles.includes(path) ? readCapped(path) : undefined);
 
 const round = (value: number, places = 1) => Math.round(value * 10 ** places) / 10 ** places;
 /** A non-negative decimal number, or undefined (`Number('')` would be 0). */
@@ -105,15 +124,28 @@ const maxFilesystems = 32;
 const mountPath = (path: string) =>
   path.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
 
-/** `/proc/self/mounts` → local disk mounts, one per device (the first mount of a device wins over bind mounts). */
-export function parseMounts(text: string): { mount: string; type: string }[] {
+/** Whether a mount point is a directory. A file bind mount (`/etc/hosts` in a container) is not a file system. */
+export type IsDirectory = (path: string) => boolean;
+export const isDirectory: IsDirectory = (path) => {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * `/proc/self/mounts` → local disk mounts, one per device (the first mount of a device wins over bind mounts). File
+ * bind mounts are left out, so in a container the host disk behind `/etc/hosts` doesn't pose as a file system.
+ */
+export function parseMounts(text: string, directory: IsDirectory = isDirectory): { mount: string; type: string }[] {
   const devices = new Set<string>();
   const out: { mount: string; type: string }[] = [];
   for (const line of text.split('\n')) {
     const [device, rawMount, type] = line.split(' ');
     if (!device || !rawMount || !type || !localFsTypes.has(type) || devices.has(device)) continue;
     const mount = mountPath(rawMount);
-    if (!mount.startsWith('/') || mount.length > 128 || /\p{Cc}/u.test(mount)) continue;
+    if (!mount.startsWith('/') || mount.length > 128 || /\p{Cc}/u.test(mount) || !directory(mount)) continue;
     devices.add(device);
     out.push({ mount, type });
     if (out.length >= maxFilesystems) break;
@@ -124,23 +156,53 @@ export function parseMounts(text: string): { mount: string; type: string }[] {
 /** `df` on the given mounts only, so it never touches a network or hung mount. POSIX output, 1024-byte blocks. */
 export const dfArgv = (mounts: string[]) => ['df', '-P', '-k', '--', ...mounts];
 
-/** `df -P -k` lines → usage for the mounts asked for. */
+/**
+ * `df -P -k` lines → usage for the mounts asked for. A full file system can show negative available space (root's
+ * reserve in use) and a capacity over 100%: available counts as 0, so it shows as full. A row whose byte counts
+ * don't fit the report (over 2^53) is left out.
+ */
 export function parseDf(stdout: string, mounts: { mount: string; type: string }[]): Filesystem[] {
   const types = new Map(mounts.map((m) => [m.mount, m.type]));
   const seen = new Set<string>();
   const out: Filesystem[] = [];
   for (const line of stdout.split('\n')) {
-    const match = /\s(\d+)\s+(\d+)\s+(\d+)\s+(?:\d+|-)%\s+(\/.*)$/.exec(line);
+    const match = /\s(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(?:-?\d+|-)%\s+(\/.*)$/.exec(line);
     const mount = match?.[4];
     const type = mount === undefined ? undefined : types.get(mount);
     if (!match || mount === undefined || !type || seen.has(mount)) continue;
-    const used = Number(match[2]) * 1024;
-    const total = used + Number(match[3]) * 1024;
-    if (!(total > 0)) continue;
+    const used = Math.max(0, Number(match[2])) * 1024;
+    const total = used + Math.max(0, Number(match[3])) * 1024;
+    if (!(total > 0) || !byteCount(total)) continue;
     seen.add(mount);
     out.push({ mount, type, used, total });
   }
   return out;
+}
+
+/* --------------------------------------------------------- wire bounds */
+
+/** The server's bounds (`agentReport` in apps/server/src/collectors/agent.ts): one bad value must not fail a report. */
+const byteCount = (n: number) => Number.isSafeInteger(n) && n >= 0;
+const maxCpus = 4096;
+const maxLoad = 1_000_000;
+
+/** Drops each measurement outside the server's bounds and keeps the rest. Undefined when nothing is left. */
+export function boundMetrics(m: HostMetrics): HostMetrics | undefined {
+  const bytes = (u: { used: number; total: number } | undefined) =>
+    u && byteCount(u.used) && byteCount(u.total) ? u : undefined;
+  const filesystems = m.filesystems
+    ?.filter((fs) => fs.mount.length <= 128 && fs.type.length <= 32 && bytes(fs))
+    .slice(0, maxFilesystems);
+  const bounded: HostMetrics = {
+    cpuPct: m.cpuPct !== undefined && m.cpuPct >= 0 && m.cpuPct <= 100 ? m.cpuPct : undefined,
+    cpus: m.cpus !== undefined && Number.isInteger(m.cpus) && m.cpus >= 1 && m.cpus <= maxCpus ? m.cpus : undefined,
+    memory: bytes(m.memory),
+    load: m.load?.every((n) => Number.isFinite(n) && n >= 0 && n <= maxLoad) ? m.load : undefined,
+    uptimeSeconds: m.uptimeSeconds !== undefined && byteCount(m.uptimeSeconds) ? m.uptimeSeconds : undefined,
+    filesystems: filesystems?.length ? filesystems : undefined,
+  };
+  const found = Object.fromEntries(Object.entries(bounded).filter(([, value]) => value !== undefined));
+  return Object.keys(found).length ? (found as HostMetrics) : undefined;
 }
 
 /* ------------------------------------------------------------- reader */
@@ -154,6 +216,7 @@ export function linuxMetrics(
   read: ReadFile = readProc,
   sleep: (ms: number) => Promise<unknown> = Bun.sleep,
   firstSampleMs = 1000,
+  directory: IsDirectory = isDirectory,
 ): MetricsReader {
   let previous: CpuTimes | undefined;
   const cpu = async () => {
@@ -167,7 +230,7 @@ export function linuxMetrics(
     return { pct: before && now ? cpuPct(before, now) : undefined, cpus: now?.cpus || undefined };
   };
   const filesystems = async () => {
-    const mounts = parseMounts((await read('/proc/self/mounts')) ?? '');
+    const mounts = parseMounts((await read('/proc/self/mounts')) ?? '', directory);
     if (!mounts.length) return;
     // df exits 1 when one mount can't be read; the others are still printed.
     const result = await run(dfArgv(mounts.map((m) => m.mount)));
@@ -181,15 +244,14 @@ export function linuxMetrics(
       read('/proc/uptime'),
       filesystems(),
     ]);
-    const metrics: HostMetrics = {
+    const metrics = boundMetrics({
       cpuPct: processor.pct,
       cpus: processor.cpus,
       memory: meminfo ? parseMeminfo(meminfo) : undefined,
       load: loadavg ? parseLoadavg(loadavg) : undefined,
       uptimeSeconds: uptime ? parseUptime(uptime) : undefined,
       filesystems: fs?.length ? fs : undefined,
-    };
-    const found = Object.fromEntries(Object.entries(metrics).filter(([, value]) => value !== undefined));
-    return Object.keys(found).length ? (found as HostMetrics) : 'unreadable /proc';
+    });
+    return metrics ?? 'unreadable /proc';
   };
 }
