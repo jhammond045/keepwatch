@@ -123,11 +123,11 @@ export function diskFullText(check: DiskCheck) {
 }
 
 /** Short reason for a host card: "Disk 96%" or "Disk 12 GB free"; undefined while the disk is fine. */
-export function diskReason(check: DiskCheck) {
+export function diskReason(check: DiskCheck, name = 'Disk') {
   if (check.pct === undefined || (check.status !== 'warn' && check.status !== 'crit')) return undefined;
   return check.byFreeSpace && check.freeBytes !== undefined
-    ? `Disk ${freeText(check.freeBytes)}`
-    : `Disk ${Math.round(check.pct)}%`;
+    ? `${name} ${freeText(check.freeBytes)}`
+    : `${name} ${Math.round(check.pct)}%`;
 }
 
 export function ruleFindings(

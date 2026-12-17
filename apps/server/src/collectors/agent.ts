@@ -19,7 +19,7 @@ import type {
 import { z } from 'zod';
 import { agentHost, listAgentTokens } from '../agent-tokens';
 import { agentHostId } from '../auth';
-import { diskStatus, usagePct } from '../rules';
+import { type DiskThresholds, diskCheck, diskReason, diskStatus } from '../rules';
 import type { MetricSample } from '../store/db';
 import { hostMetrics } from './metrics';
 import type { Collection, Collector } from './types';
@@ -402,7 +402,10 @@ function disk(d: NonNullable<AgentReport['disks']>[number]): Disk {
 }
 
 /** The root file system is the host's disk; other local file systems become pools (they fill like disks). */
-function usage(report: AgentReport): Pick<HostDetail, 'cpuPct' | 'memory' | 'disk' | 'uptimeSeconds' | 'pools'> {
+function usage(
+  report: AgentReport,
+  thresholds?: DiskThresholds,
+): Pick<HostDetail, 'cpuPct' | 'memory' | 'disk' | 'uptimeSeconds' | 'pools'> {
   const m = report.metrics;
   if (!m) return {};
   const filesystems = (m.filesystems ?? []).filter((fs) => fs.total > 0);
@@ -415,7 +418,7 @@ function usage(report: AgentReport): Pick<HostDetail, 'cpuPct' | 'memory' | 'dis
         name: fs.mount,
         type: fs.type,
         usage: { used: fs.used, total: fs.total },
-        status: diskStatus(usagePct(fs)),
+        status: diskStatus({ used: fs.used, total: fs.total }, thresholds),
       }),
     );
   const memory: Usage | undefined = m.memory && m.memory.total > 0 ? m.memory : undefined;
@@ -428,13 +431,18 @@ function usage(report: AgentReport): Pick<HostDetail, 'cpuPct' | 'memory' | 'dis
   };
 }
 
-/** Like Beszel: a disk over 90% marks the host. */
-function fullest(host: Pick<HostDetail, 'disk' | 'pools'>) {
+const diskRank = { ok: 0, unknown: 0, down: 0, warn: 1, crit: 2 } as const;
+
+/**
+ * Like Beszel: a disk or file system under the `rules.disk` floors marks the host. The worst one wins; among equals,
+ * the fullest.
+ */
+function fullest(host: Pick<HostDetail, 'disk' | 'pools'>, thresholds?: DiskThresholds) {
   const all = [{ name: 'Disk', usage: host.disk }, ...(host.pools ?? [])];
   return all
-    .map(({ name, usage }) => ({ name, pct: usagePct(usage) }))
-    .filter((d): d is { name: string; pct: number } => d.pct !== undefined)
-    .sort((a, b) => b.pct - a.pct)[0];
+    .map(({ name, usage }) => ({ name, check: diskCheck(usage, thresholds) }))
+    .filter((d) => d.check.pct !== undefined)
+    .sort((a, b) => diskRank[b.check.status] - diskRank[a.check.status] || (b.check.pct ?? 0) - (a.check.pct ?? 0))[0];
 }
 
 const level = (priority: number): LogLine['level'] => (priority <= 3 ? 'error' : priority === 4 ? 'warn' : 'info');
@@ -445,13 +453,15 @@ const logWindow = { pastMs: 24 * 3_600_000, futureMs: 5 * 60_000 };
  * Maps agent reports to a Collection. Each report only describes its own host: services, disks, rules and logs attach
  * to it, and every edge has it as one end. `knownHosts` (every host Keepwatch shows) resolves peer addresses to host
  * ids: edges are only drawn to peers Keepwatch already knows. A report older than three intervals marks its host
- * `unknown`. Log lines outside the last 24 h or more than 5 min ahead are dropped.
+ * `unknown`. Log lines outside the last 24 h or more than 5 min ahead are dropped. Disks and file systems are judged on
+ * `thresholds` (`rules.disk`).
  */
 export function mapAgentReports(
   entries: { report: AgentReport; receivedAt: number }[],
   knownHosts: Pick<HostDetail, 'id' | 'ip'>[],
   now: number,
   logs: { hostId: string; line: NonNullable<AgentReport['journal']>[number] }[] = [],
+  thresholds?: DiskThresholds,
 ): Collection {
   const byIp = new Map(knownHosts.flatMap((h) => (h.ip ? [[h.ip, h.id] as const] : [])));
   const ids = new Set(knownHosts.map((h) => h.id));
@@ -463,14 +473,15 @@ export function mapAgentReports(
   for (const { report, receivedAt } of entries) {
     const fresh = now - receivedAt <= report.intervalSeconds * 3000;
     if (!fresh) stale.push(report.hostId);
-    const used = fresh ? usage(report) : {};
-    const full = fullest(used);
+    const used = fresh ? usage(report, thresholds) : {};
+    const full = fullest(used, thresholds);
+    const tripped = fresh && full && full.check.status !== 'ok' ? full : undefined;
     const host: HostDetail = {
       id: report.hostId,
       name: report.hostname ?? report.hostId,
       kind: 'device',
-      status: !fresh ? 'unknown' : full && full.pct > 90 ? diskStatus(full.pct) : 'ok',
-      reason: fresh && full && full.pct > 90 ? `${full.name} ${Math.round(full.pct)}%` : undefined,
+      status: !fresh ? 'unknown' : (tripped?.check.status ?? 'ok'),
+      reason: tripped && diskReason(tripped.check, tripped.name),
       ...used,
       agentReport: {
         receivedAt: new Date(receivedAt).toISOString(),
@@ -557,7 +568,7 @@ export function agentCollector(
       }
       inbox.prune(now, enrolled);
       const known = options.knownHosts?.() ?? ctx.hosts();
-      return mapAgentReports(inbox.latest(), known, now, inbox.takeLogs());
+      return mapAgentReports(inbox.latest(), known, now, inbox.takeLogs(), ctx.disk);
     },
   };
 }

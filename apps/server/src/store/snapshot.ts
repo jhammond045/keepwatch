@@ -650,7 +650,7 @@ export class Keepwatch {
     const sources = [
       ...known.map((h) => {
         const agent = agentFor.get(h.id);
-        return agent ? withAgent(h, agent) : h;
+        return agent ? withAgent(h, agent, this.config.rules.disk) : h;
       }),
       ...agentHosts.filter((a) => !known.some((h) => h.id === canonicalHost(a.id))),
     ];

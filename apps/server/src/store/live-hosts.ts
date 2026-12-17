@@ -1,6 +1,9 @@
 import type { HostDetail, Usage } from '@keepwatch/shared';
 import { type DiskThresholds, diskCheck, diskReason } from '../rules';
 
+// Down outranks a full disk: the disk figure never brings a stopped guest back up.
+const rank = { ok: 0, unknown: 0, warn: 1, crit: 2, down: 3 } as const;
+
 export function uniqueHost(hosts: HostDetail[], predicate: (host: HostDetail) => boolean) {
   const [first, second] = hosts.filter(predicate);
   return second ? undefined : first;
@@ -59,10 +62,15 @@ export function mergeLiveHosts(proxmox: HostDetail[], beszel: HostDetail[], disk
 /**
  * Lays a keepwatch-agent host over the same host from another collector: the agent's SMART disks, and its usage
  * only where the other collector has none (a Proxmox guest without Beszel or the QEMU guest agent has no disk usage).
+ * A disk figure the agent fills in is judged on `rules.disk`, like Beszel's on a Proxmox guest; it can only make the
+ * host's status worse, since the other collector judged everything else.
  */
-export function withAgent(host: HostDetail, agent: HostDetail): HostDetail {
+export function withAgent(host: HostDetail, agent: HostDetail, thresholds?: DiskThresholds): HostDetail {
+  const filled = !host.disk && host.diskPct === undefined && agent.disk && judgeDisk(host, agent.disk, thresholds);
+  const worse = filled && rank[filled.status] > rank[host.status] ? filled : undefined;
   return {
     ...host,
+    ...worse,
     agentReport: agent.agentReport,
     disks: agent.disks?.length ? agent.disks : host.disks,
     cpuPct: host.cpuPct ?? agent.cpuPct,
