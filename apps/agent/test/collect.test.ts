@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentReport } from '../../server/src/collectors/agent';
 import { collect } from '../src/collect';
-import { loadConfig } from '../src/config';
+import { loadConfig, loadTools } from '../src/config';
 import { send } from '../src/index';
 import type { MetricsReader } from '../src/metrics';
 import { fitReport } from '../src/report';
@@ -158,6 +158,20 @@ test('config from env and yaml; env wins; token file; bad values rejected', () =
   expect(() => loadConfig({ ...env, KEEPWATCH_AGENT_TOKEN: 'short' }, () => undefined)).toThrow();
   expect(() => loadConfig({ ...env, KEEPWATCH_HOST_ID: '../x' }, () => undefined)).toThrow();
   expect(() => loadConfig(env, () => 'interval: 5s')).toThrow('10s to 24h');
+});
+
+test('tools: absolute paths for the macOS tools only', () => {
+  const env = { KEEPWATCH_AGENT_CONFIG: '/etc/keepwatch/agent.yaml' };
+  const yaml = (text: string) => () => text;
+  expect(loadTools(env, () => undefined)).toEqual({});
+  expect(loadTools(env, yaml('url: https://keepwatch.example.test\n'))).toEqual({});
+  expect(loadTools(env, yaml('tools:\n  smartctl: /usr/local/opt/smartmontools/sbin/smartctl\n'))).toEqual({
+    smartctl: '/usr/local/opt/smartmontools/sbin/smartctl',
+  });
+  expect(() => loadTools(env, yaml('tools:\n  lsof: /tmp/lsof\n'))).toThrow('only socketfilterfw, smartctl, docker');
+  expect(() => loadTools(env, yaml('tools:\n  docker: docker\n'))).toThrow('absolute path for docker');
+  expect(() => loadTools(env, yaml('tools:\n  docker: /usr/../tmp/docker\n'))).toThrow('absolute path');
+  expect(() => loadTools(env, yaml('tools: [docker]\n'))).toThrow('map of tool name');
 });
 
 test('send posts JSON with the bearer token to /api/agent/report and never follows redirects', async () => {
