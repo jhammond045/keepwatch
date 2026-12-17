@@ -1,14 +1,14 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentReport } from '../../server/src/collectors/agent';
 import { collect } from '../src/collect';
-import { loadConfig, loadTools } from '../src/config';
+import { configFile, loadConfig, loadTools, localConfigFile, systemConfigFile } from '../src/config';
 import { send } from '../src/index';
 import type { MetricsReader } from '../src/metrics';
 import { fitReport } from '../src/report';
-import { commandRunner, type Run, resolveTool } from '../src/run';
+import { commandRunner, type Run, resolveTool, rootControlledPath } from '../src/run';
 import { fakeMetrics, fakeRun, fullOutputs, iptablesOut, smartNvmeOut, smartSdaOut } from './fakes';
 
 const options = {
@@ -172,6 +172,56 @@ test('tools: absolute paths for the macOS tools only', () => {
   expect(() => loadTools(env, yaml('tools:\n  docker: docker\n'))).toThrow('absolute path for docker');
   expect(() => loadTools(env, yaml('tools:\n  docker: /usr/../tmp/docker\n'))).toThrow('absolute path');
   expect(() => loadTools(env, yaml('tools: [docker]\n'))).toThrow('map of tool name');
+});
+
+test('as root, the config is never read from the working directory, only from a file root controls', () => {
+  const yaml =
+    'url: https://keepwatch.example.test\nhost_id: web-01\ntools:\n  smartctl: /Library/Keepwatch/smartctl\n';
+  const reads: string[] = [];
+  const read = (file: string) => {
+    reads.push(file);
+    return yaml;
+  };
+  // As a user: KEEPWATCH_AGENT_CONFIG, else the working directory's file.
+  expect(configFile({}, { root: false })).toBe(localConfigFile);
+  expect(configFile({ KEEPWATCH_AGENT_CONFIG: 'mine.yaml' }, { root: false })).toBe('mine.yaml');
+
+  // As root: KEEPWATCH_AGENT_CONFIG or the system file, and what is read is the verified real path.
+  const verified = (file: string) => (file.startsWith('/etc/') ? `/private${file}` : undefined);
+  const root = { root: true, controlled: verified, exists: () => true };
+  expect(configFile({}, root)).toBe(`/private${systemConfigFile}`);
+  expect(loadTools({}, read, root)).toEqual({ smartctl: '/Library/Keepwatch/smartctl' });
+  expect(loadTools({ KEEPWATCH_AGENT_CONFIG: '/etc/kw.yaml' }, read, root)).toEqual({
+    smartctl: '/Library/Keepwatch/smartctl',
+  });
+  expect(reads).toEqual(['/private/etc/keepwatch/agent.yaml', '/private/etc/kw.yaml']);
+  expect(reads).not.toContain(localConfigFile);
+
+  // A relative path, or a file a user could change, is refused rather than read.
+  expect(() => configFile({ KEEPWATCH_AGENT_CONFIG: 'keepwatch-agent.yaml' }, root)).toThrow('absolute path');
+  expect(() => loadTools({ KEEPWATCH_AGENT_CONFIG: '/Users/demo/kw.yaml' }, read, root)).toThrow(
+    'must be owned by root',
+  );
+  expect(() => loadConfig({ KEEPWATCH_AGENT_CONFIG: '/Users/demo/kw.yaml' }, read, root)).toThrow(
+    'must be owned by root',
+  );
+  expect(reads).toHaveLength(2);
+  // No system file at all: env only, as before.
+  expect(configFile({}, { ...root, controlled: () => undefined, exists: () => false })).toBeUndefined();
+});
+
+test('as root, a config file a user owns is refused on a real file system', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-config-'));
+  try {
+    const file = join(dir, 'agent.yaml');
+    writeFileSync(file, 'url: https://keepwatch.example.test\n');
+    // The test runs as a user, so the file and its directory are not root's.
+    if (process.getuid?.() !== 0) expect(() => configFile({ KEEPWATCH_AGENT_CONFIG: file }, { root: true })).toThrow();
+    // A system path resolves through its real links: /bin/sh is a symlink on many Linux systems.
+    expect(rootControlledPath('/bin/sh')).toBe(realpathSync('/bin/sh'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('send posts JSON with the bearer token to /api/agent/report and never follows redirects', async () => {
