@@ -37,6 +37,8 @@ const ICONS: Record<RunbookId, string> = {
   'update-containers': 'arrow-up',
   'restart-container': 'box',
   'run-command': 'terminal',
+  'restart-unit': 'restart',
+  'vacuum-journal': 'broom',
   'power-schedule': 'moon',
   'start-guest': 'play',
   'stop-guest': 'stop',

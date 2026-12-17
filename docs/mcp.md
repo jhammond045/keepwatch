@@ -89,6 +89,22 @@ call is logged there.
 | `vm.stop` | write | Plan shutting down a guest and ask you to approve it. |
 | `vm.snapshot` | write | Plan a snapshot and ask you to approve it. |
 
+### Actions on plain Linux hosts
+
+`actions.plan` and `actions.request` work the same on hosts in `actions.ssh.hosts`
+([security.md](security.md#ssh-hosts)). These runbook ids run there:
+
+| `runbookId` | `params` |
+| --- | --- |
+| `restart-unit` | `{ "unit": "nginx.service" }`, or `"user/syncthing.service"` for a user unit. Only allowlisted units. |
+| `vacuum-journal` | `{ "size": "500M" }`: `100M`, `250M`, `500M` or `1G`. |
+| `restart-container` | `{ "container": "app" }` on a host with `docker: true`: a running container reported there by `keepwatch-agent` or the Docker or Beszel collector (never a listening daemon). |
+
+`actions.list` shows which hosts each runbook can run on now, and for `restart-unit` and `restart-container` each
+host's own units and containers (`hostOptions`). A plan step with `irreversible: true` can't be undone. If a run's
+result is unknown, its host stays locked: `held: "checking"` while Keepwatch probes it, then
+`held: "awaiting-release"` if it couldn't prove the host settled. Only the owner can release it, in Keepwatch.
+
 ## Write tools need your approval
 
 A write tool never changes the lab. It makes a plan and puts it in **Needs you**. The assistant gets back

@@ -87,7 +87,7 @@ describe('params', () => {
 
   it('offers each host only its own services, and starts over when the host changes', () => {
     const restart: Runbook = {
-      id: 'run-command',
+      id: 'restart-unit',
       name: 'Restart a service',
       icon: 'restart',
       why: 'Checks it comes back',
