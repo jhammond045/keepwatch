@@ -193,7 +193,8 @@ test('usage: the root file system is the disk, the others are pools, history goe
     ['fs:/srv/media library', '/srv/media library', 'xfs', 'ok'],
   ]);
   const id = agentMetricId('web-01');
-  expect(id).toBe('agent:web-01');
+  // `/` is outside the host id grammar, so no enrolled host (even one named `agent:web-01`) can own this id.
+  expect(id).toBe('agent/web-01');
   const metrics = Object.fromEntries((part.metrics ?? []).map((m) => [m.metric, m]));
   expect(Object.keys(metrics).sort()).toEqual([
     'cpu',

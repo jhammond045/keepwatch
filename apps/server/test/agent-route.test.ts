@@ -136,6 +136,42 @@ test('bearer per host, size cap and rate limit, without a session; a valid repor
   }
 });
 
+test('a host enrolled as agent:web-01 never shares history with the agent usage of web-01', async () => {
+  const file = join(dir, 'agent-tokens-ids.json');
+  const tokens = { 'web-01': addAgentToken(file, 'web-01'), 'agent:web-01': addAgentToken(file, 'agent:web-01') };
+  const watch = new Keepwatch(
+    parseConfig(`
+      mode: live
+      collectors:
+        checks: { enabled: false }
+        keepwatch_agent: { enabled: true, interval: 5s, tokens_file: ${file} }
+    `),
+    { memory: true },
+  );
+  const api = createApi(watch, undefined, () => Date.now() - 60_000);
+  try {
+    const plain = await sample('web-01');
+    const lookalike = { ...(await sample('agent:web-01')), metrics: { cpuPct: 7 } };
+    expect((await api.request(url, report(JSON.stringify(plain), tokens['web-01']))).status).toBe(204);
+    expect((await api.request(url, report(JSON.stringify(lookalike), tokens['agent:web-01']))).status).toBe(204);
+    const { promise: collected, resolve } = Promise.withResolvers<void>();
+    const unsubscribe = watch.subscribe((event) => {
+      if (event.type === 'collector' && event.status.id === 'agent' && event.status.lastRunAt) resolve();
+    });
+    try {
+      watch.start();
+      await Promise.race([collected, Bun.sleep(2500).then(() => Promise.reject(new Error('no collector run')))]);
+    } finally {
+      unsubscribe();
+    }
+    const cpu = (id: string) => watch.metrics(id, 'cpu', 60, 5).values.filter((value) => value !== null);
+    expect(cpu('web-01')).toEqual([40]);
+    expect(cpu('agent:web-01')).toEqual([7]);
+  } finally {
+    await watch.close();
+  }
+});
+
 test('the agent-only listener serves the report route and nothing else', async () => {
   const watch = new Keepwatch(
     parseConfig(`
