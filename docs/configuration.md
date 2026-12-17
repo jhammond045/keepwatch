@@ -120,6 +120,15 @@ Set exactly one of `conf_dir` or `ssh`.
 | `upnp` | bool | `true` | Also read UPnP mappings over the LAN (no login). |
 | `interval` | duration | `10m` | |
 
+### `collectors.modem`
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | |
+| `kind` | `hitron` | `hitron` | Modem driver. |
+| `url` | url | *required* | Modem status page, usually `http://192.168.100.1`. |
+| `interval` | duration | `5m` | |
+
 ### `collectors.probe`
 
 | Key | Type | Default | What |

@@ -43,6 +43,7 @@ export const doorId = (door: PortForward) => `forward/${door.id}`;
 export const socketId = (node: string, port: number) => `socket/${node}/${port}`;
 export const WAN_OUT = 'wan/out';
 const wanLink = 'wan/in';
+const modemLink = 'wan/modem';
 const entryId = (door: PortForward) => `entry/${door.id}`;
 
 export function includesPort(ports: string, port: number) {
@@ -119,8 +120,12 @@ export function networkGraph(network: NetworkView, hosts: HostSummary[] = [], de
   );
   const internet = machines.find((n) => n.node?.kind === 'internet')?.id;
   const router = machines.find((n) => n.node?.kind === 'router')?.id;
-  const gateway = router ?? internet;
-  if (router && internet) link({ id: wanLink, from: internet, to: router, group: 'Inbound', ports: 'WAN' });
+  // A cable modem sits between the internet and the router.
+  const modem = machines.find((n) => n.node?.kind === 'modem')?.id;
+  const gateway = router ?? modem ?? internet;
+  if (internet && modem) link({ id: wanLink, from: internet, to: modem, group: 'Inbound', ports: 'WAN' });
+  if (modem && router) link({ id: modemLink, from: modem, to: router, group: 'Inbound', ports: 'WAN' });
+  if (internet && router && !modem) link({ id: wanLink, from: internet, to: router, group: 'Inbound', ports: 'WAN' });
   if (internet && network.edges.some((e) => e.to === internet && (e.allowed || !router)))
     add({ id: WAN_OUT, label: 'WAN out', ports: [] });
   const proxies = new Map<string, string>();

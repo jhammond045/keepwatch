@@ -14,6 +14,8 @@ import type {
   HostDetail,
   HostKind,
   HostSummary,
+  ModemChannel,
+  ModemView,
   Monitor,
   OverviewView,
   ScanTarget,
@@ -40,7 +42,9 @@ const uptimeSeconds = (u: string | undefined): number | undefined => {
 };
 
 const kindOf = (k: string): HostKind =>
-  k === 'iot' ? 'device' : ((['hypervisor', 'vm', 'lxc', 'nas', 'router'] as const).find((x) => x === k) ?? 'device');
+  k === 'iot'
+    ? 'device'
+    : ((['hypervisor', 'vm', 'lxc', 'nas', 'router', 'modem'] as const).find((x) => x === k) ?? 'device');
 
 const series = (values: number[], stepSeconds: number) => ({ stepSeconds, values });
 
@@ -76,7 +80,7 @@ const hostSummary = (h: RawHost, lab: Lab): HostSummary => {
     disk30d: hist && series(hist.disk, DAY),
     serviceCount: lab.containers.filter((c) => c.host === h.id).length,
     pendingCount: lab.pending.filter((p) => p.host === h.id).length,
-    cpu24h: h.kind === 'iot' ? undefined : series(h.cpu as number[], 3600),
+    cpu24h: h.kind === 'iot' || h.kind === 'modem' ? undefined : series(h.cpu as number[], 3600),
   };
 };
 
@@ -161,6 +165,108 @@ export function hostDetail(id: string, set: DemoSet = 'typical'): HostDetail | u
       ? { cpu: series(hist.cpu, DAY), memoryPct: series(hist.ram, DAY), diskPct: series(hist.disk, DAY) }
       : undefined,
     backups: backups(set).items.filter((b) => b.hostId === id || (raw.kind === 'nas' && b.group === 'NAS shares')),
+    modem: raw.kind === 'modem' ? modem(set) : undefined,
+  };
+}
+
+/** Readings that wobble a little, the same every time. */
+const wobble = (i: number, base: number, spread: number) => Number((base + Math.sin(i * 1.7) * spread).toFixed(1));
+/** Incident: the top four downstream channels sag below -7 dBmV and uncorrectables climb. */
+const WEAK = new Set([29, 30, 31, 32]);
+
+/** A cable modem: 32 + 2 down, 4 + 2 up channels, provisioned, with 24 h of hourly history. */
+function modem(set: DemoSet): ModemView {
+  const incident = set === 'incident';
+  const weak = (n: number) => incident && WEAK.has(n);
+  const down = Array.from({ length: 32 }, (_, i): ModemChannel => {
+    const n = i + 1;
+    return {
+      id: `down:${n}`,
+      direction: 'down',
+      type: 'sc-qam',
+      channel: String(n),
+      frequencyHz: 261_000_000 + i * 6_000_000,
+      modulation: '256QAM',
+      powerDbmv: weak(n) ? wobble(n, -8.2, 0.4) : wobble(n, 4.6, 1.1),
+      snrDb: weak(n) ? wobble(n, 34.1, 0.5) : wobble(n, 40.3, 0.6),
+      corrected: 1_200 + n * 37,
+      uncorrected: weak(n) ? 2_400 + n * 11 : n % 7,
+      status: weak(n) ? 'warn' : 'ok',
+    };
+  });
+  const ofdm = [0, 1].map(
+    (n): ModemChannel => ({
+      id: `ofdm:${n}`,
+      direction: 'down',
+      type: 'ofdm',
+      channel: String(n),
+      frequencyHz: n ? 690_000_000 : 443_600_000,
+      modulation: 'OFDM 4K',
+      powerDbmv: wobble(n + 40, 5.5, 0.6),
+      snrDb: 43,
+      corrected: 182_000_000,
+      uncorrected: 181,
+      locked: true,
+      status: 'ok',
+    }),
+  );
+  const up = [1, 2, 3, 4].map(
+    (n): ModemChannel => ({
+      id: `up:${n}`,
+      direction: 'up',
+      type: 'sc-qam',
+      channel: String(n),
+      frequencyHz: 8_200_000 + (n - 1) * 6_400_000,
+      modulation: '64QAM',
+      powerDbmv: wobble(n + 50, 40.5, 1.2),
+      status: 'ok',
+    }),
+  );
+  const ofdma = [0, 1].map(
+    (n): ModemChannel => ({
+      id: `ofdma:${n}`,
+      direction: 'up',
+      type: 'ofdma',
+      channel: String(n),
+      frequencyHz: 111_800_000 + n * 88_000_000,
+      modulation: 'OFDMA 2K',
+      powerDbmv: wobble(n + 60, 48.5, 0.5),
+      status: 'ok',
+    }),
+  );
+  const steps = ['Hardware', 'Downstream', 'Ranging', 'DHCP', 'Time of day', 'Config file', 'Registration'];
+  const hours = Array.from({ length: 24 }, (_, i) => i);
+  // Incident: the last five hours go bad.
+  const bad = (i: number) => incident && i >= 19;
+  return {
+    driver: 'hitron',
+    channels: [...down, ...ofdm, ...up, ...ofdma],
+    provisioning: [
+      ...steps.map((step) => ({ step, value: 'Success', ok: true })),
+      { step: 'Network access', value: 'Permitted', ok: true },
+    ],
+    link: 'Up · 1000Mbps Full',
+    lost: [],
+    correctedPerMin: incident ? 840 : 12.4,
+    uncorrectedPerMin: incident ? 3.2 : 0,
+    history: {
+      uncorrectedPerMin: series(
+        hours.map((i) => (bad(i) ? Number((0.6 * (i - 18)).toFixed(1)) : 0)),
+        3600,
+      ),
+      snrMin: series(
+        hours.map((i) => (bad(i) ? 34 - (i - 19) * 0.2 : wobble(i, 39.6, 0.3))),
+        3600,
+      ),
+      powerMin: series(
+        hours.map((i) => (bad(i) ? -7.2 - (i - 19) * 0.3 : wobble(i, 3.4, 0.2))),
+        3600,
+      ),
+      powerMax: series(
+        hours.map((i) => wobble(i, 5.8, 0.2)),
+        3600,
+      ),
+    },
   };
 }
 
@@ -340,6 +446,23 @@ export function findings(set: DemoSet = 'typical'): Finding[] {
     ],
     link: { page: 'security', id: 'devbox' },
   });
+  if (incident) {
+    const weak = modem(set).channels.filter((c) => c.status !== 'ok');
+    items.push({
+      id: 'modem:down-power',
+      severity: 'warn',
+      title: 'Modem signal level off',
+      hostId: 'modem',
+      since: '5 hours',
+      source: 'rule',
+      basedOn: [
+        'modem',
+        ...weak.slice(0, 3).map((c) => `Down ${c.channel} ${c.powerDbmv?.toFixed(1)} dBmV`),
+        `${weak.length - 3} more`,
+      ],
+      link: { page: 'host', id: 'modem' },
+    });
+  }
   return items;
 }
 
@@ -389,7 +512,7 @@ export function overview(set: DemoSet = 'typical'): OverviewView {
       {
         id: 'network',
         name: 'network',
-        hostIds: hs.filter((h) => h.kind === 'router' || h.kind === 'device').map((h) => h.id),
+        hostIds: hs.filter((h) => h.kind === 'router' || h.kind === 'modem' || h.kind === 'device').map((h) => h.id),
       },
     ],
     hostSummaries: hs,

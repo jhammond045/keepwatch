@@ -37,6 +37,7 @@ import { asusCollector } from '../collectors/asus';
 import { beszelCollector } from '../collectors/beszel';
 import { checksCollector } from '../collectors/checks';
 import { demoSnapshot } from '../collectors/demo';
+import { modemCollector } from '../collectors/modem';
 import { nginxCollector } from '../collectors/nginx';
 import { probeCollector, probeFindings } from '../collectors/probe';
 import { proxmoxCollector } from '../collectors/proxmox';
@@ -51,6 +52,7 @@ import { createNotifier, type Notifier } from '../notify';
 import { notifySchema } from '../notify/config';
 import { linearDrift, ruleFindings } from '../rules';
 import { type DriftTrend, driftFindings, drifts, scheduleSeconds } from '../rules-drift';
+import { modemFindings } from '../rules-modem';
 import { nasFindings } from '../rules-nas';
 import { networkFindings } from '../rules-network';
 import { PowerSchedules, parseDays } from '../schedules';
@@ -129,6 +131,7 @@ function summarize(detail: HostDetail): HostSummary {
     backups: _backups,
     snapshots: _snapshots,
     agentReport: _agentReport,
+    modem: _modem,
     ...summary
   } = detail;
   return summary;
@@ -238,7 +241,8 @@ export class Keepwatch {
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {
-      const { proxmox, beszel, nginx, checks, synology, asus, probe, agents, keepwatch_agent } = config.collectors;
+      const { proxmox, beszel, nginx, checks, synology, asus, modem, probe, agents, keepwatch_agent } =
+        config.collectors;
       const security = config.collectors.security;
       if (security.enabled) {
         this.securityChecks = new SecurityChecks(security.hosts, dataDir, Boolean(option.memory));
@@ -257,6 +261,7 @@ export class Keepwatch {
       if (checks.enabled) enabled.push(checksCollector(checks, config.lab.timezone));
       if (synology.enabled) enabled.push(synologyCollector(synology, config.lab.timezone));
       if (asus.enabled) enabled.push(asusCollector(asus));
+      if (modem.enabled) enabled.push(modemCollector(modem));
       if (probe.enabled) enabled.push(probeCollector(probe));
       if (agents.enabled) enabled.push(agentsCollector(agents));
       if (keepwatch_agent.enabled)
@@ -277,6 +282,7 @@ export class Keepwatch {
         ['checks', 'Uptime checks', checks],
         ['synology', 'Synology DSM', synology],
         ['asus', 'ASUS router', asus],
+        ['modem', 'Cable modem', modem],
         ['probe', 'Outside probe', probe],
         ['agents', 'Agents', agents],
         ['agent', 'Keepwatch agents', keepwatch_agent],
@@ -629,8 +635,8 @@ export class Keepwatch {
       this.collection.get('beszel')?.hosts ?? [],
     );
     const { guestIds, metricIds } = merged;
-    // NAS and router hosts come from their own collectors; Proxmox/Beszel hosts win on id clashes.
-    const extraHosts = ['synology', 'asus'].flatMap((id) => this.collection.get(id)?.hosts ?? []);
+    // NAS, router and modem hosts come from their own collectors; Proxmox/Beszel hosts win on id clashes.
+    const extraHosts = ['synology', 'asus', 'modem'].flatMap((id) => this.collection.get(id)?.hosts ?? []);
     const known = [...merged.hosts, ...extraHosts.filter((h) => !merged.hosts.some((m) => m.id === h.id))];
     const canonicalHost = (hostId: string | undefined) => (hostId ? (guestIds.get(hostId) ?? hostId) : undefined);
     // keepwatch-agent adds SMART disks to known hosts; a host only the agent reports joins as a device.
@@ -711,6 +717,15 @@ export class Keepwatch {
           memoryPct: memory30d,
           diskPct: disk30d,
         },
+        modem: host.modem && {
+          ...host.modem,
+          history: {
+            uncorrectedPerMin: series('modemUncorrected', HOUR, 24),
+            snrMin: series('modemSnrMin', HOUR, 24),
+            powerMin: series('modemPowerMin', HOUR, 24),
+            powerMax: series('modemPowerMax', HOUR, 24),
+          },
+        },
       };
     });
     const hosts = details.map(summarize);
@@ -758,6 +773,7 @@ export class Keepwatch {
             details,
             (hostId, diskId) => this.history.series(hostId, `badSectors:${diskId}`, DAY, 8, at).values[0] ?? undefined,
           ),
+          ...modemFindings(details, (id, metric, step, count) => this.history.series(id, metric, step, count, at)),
           ...probeFindings(network),
           ...driftFindings({
             now,

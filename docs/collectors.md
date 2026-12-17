@@ -174,6 +174,73 @@ collectors:
 
 With `upnp: true` (the default), Keepwatch also reads UPnP port mappings from the router over the LAN, without a login.
 
+## Cable modem
+
+Reads the signal and provisioning status of a DOCSIS cable modem. The modem shows as a host and sits between the
+internet and the router on the network map. Its summary lists the channels, error rates and 24 h trends.
+
+`kind` picks the driver. Only `hitron` (Hitron CODA series) exists so far. It needs no login: it GETs the JSON pages
+the modem's own status page reads (`data/getSysInfo.asp`, `dsinfo.asp`, `usinfo.asp`, `dsofdminfo.asp`,
+`usofdminfo.asp`, `getCMInit.asp`, `getLinkStatus.asp`, `system_model.asp`). It never posts a form, so it can't reboot
+the modem or reset its counters. Most cable modems answer on `192.168.100.1` from the LAN side of the router.
+
+```yaml
+collectors:
+  modem:
+    enabled: true
+    kind: hitron
+    url: http://192.168.100.1
+    interval: 5m
+```
+
+Findings, with deliberately loose limits (most cable operators treat these as out of spec):
+
+| Finding | When |
+| --- | --- |
+| Modem signal level off | A downstream channel outside -7..+7 dBmV (warn) or -10..+10 dBmV (critical). |
+| Modem signal noisy | A 256QAM downstream channel below 33 dB SNR. |
+| Modem upstream power high | An SC-QAM upstream channel above 51 dBmV. OFDMA power is shown, not judged. |
+| Modem OFDM not locked | An OFDM channel without PLC, NCP or MDC1 lock. |
+| Modem errors rising | 1 or more uncorrectable codewords a minute over the last hour. |
+| Modem lost channels | A page that was read no longer lists a channel. Shown for 24 h. |
+| Modem not provisioned | A provisioning step did not succeed, or network access is not permitted (critical). |
+| modem restarted | The uptime went back (the general restart rule). |
+
+Error rates compare each channel with its reading the last time its page was read. If the OFDM page couldn't be read
+for a while, the new errors are spread over the whole gap. The hourly finding adds up the new errors in the last hour
+and divides by the minutes they cover, so errors found after a gap count in full. A counter that went back is treated
+as a reset, whether the modem reset it or it wrapped: that channel gives no rate for that one interval, and counts
+again from the next. After a modem restart no channel gives a rate until the next run.
+
+If an optional page (OFDM, OFDMA, provisioning, link, model) can't be read, Settings shows a warning such as
+`Hitron OFDM unavailable`. Its channels are not counted as lost, and channels already lost stay lost. If the OFDM or
+OFDMA page stays unreadable for an hour, the modem is marked warn (`OFDM page unreadable`). A channel is lost when its
+page is read without it, however long the page was unreadable before.
+
+Each page must have the shape the driver knows, with every field the driver reads in every row. An idle receiver's
+row has all of them, just no frequency. If `getSysInfo.asp`, `dsinfo.asp` or `usinfo.asp` doesn't, the run fails and
+the last good data stays. Any other page that doesn't is treated as unavailable, so a login error page never looks
+like a modem with no OFDM channels. Pages over 1 MB are cut off.
+Channel ids, provisioning states and model names are checked before they are shown, so modem text never reaches a
+finding: an unknown provisioning state shows as `Unknown`.
+
+History keeps the lowest and highest downstream power, the lowest SNR, error rates, power and SNR per channel
+(`modemPower:<channel>`, `modemSnr:<channel>`), and per channel family (`down`, `ofdm`) the new uncorrectables of each
+run and the minutes they cover (`modemUncorrectedCount:<family>`, `modemUncorrectedMinutes:<family>`).
+
+When the modem can't be read, Settings says why (see [the error list](#collectors)), with a hint where one helps:
+
+| Error | Usually means |
+| --- | --- |
+| `Hitron refused the connection: is its status page turned off?` | The modem answers but its web page is off (some firmware and operators turn it off). |
+| `Hitron could not connect: check the url` | No connection. On Bun 1.3 this covers a closed port, a host name that doesn't resolve and `https` on a plain HTTP port. |
+| `Hitron timed out` / `Hitron is unreachable` | Wrong address, or no route from Keepwatch to the modem. |
+| `Hitron host name not found: check the url` | The host name in `url` doesn't resolve. |
+| `Hitron returned HTTP 403` | The page answered with an error status. |
+| `Hitron answered with a redirect: does it need a login?` | The page now sends you to a login. Redirects are never followed. |
+| `Hitron returned unexpected data: did the firmware change?` | The page isn't the JSON the driver knows. |
+| `Hitron sent too much data` | A page was over 1 MB, so it isn't a status page. Check the url. |
+
 ## Outside probe
 
 The outside probe is a small Cloudflare Worker you deploy to your own account. It checks which forwarded ports answer

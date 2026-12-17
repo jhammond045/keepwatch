@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Cable modem collector with a Hitron (CODA) driver: channel power, SNR, error rates and provisioning, 24 h trends
+  on the modem's host page, and findings for out-of-spec signal, rising errors, lost channels and failed
+  provisioning. The modem sits between the internet and the router on the network map. When the modem can't be
+  read, Settings says why, with a hint such as "is its status page turned off?". The demo lab has a modem too.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 
