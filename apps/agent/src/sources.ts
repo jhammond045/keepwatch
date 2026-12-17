@@ -11,9 +11,16 @@ const obj = (value: unknown): Json | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : undefined;
 const str = (value: unknown, max = 128) => (typeof value === 'string' && value ? value.slice(0, max) : undefined);
 const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+/** A whole number the report can carry: the server rejects a count outside 0..2^53. */
 const count = (value: unknown) => {
   const n = num(value);
-  return n !== undefined && n >= 0 ? Math.round(n) : undefined;
+  const whole = n === undefined ? undefined : Math.round(n);
+  return whole !== undefined && whole >= 0 && Number.isSafeInteger(whole) ? whole : undefined;
+};
+/** The server's temperature bounds. smartctl prints 255 (or other junk) for a sensor that isn't there. */
+const celsius = (value: unknown) => {
+  const n = num(value);
+  return n !== undefined && n >= -40 && n <= 150 ? n : undefined;
 };
 
 function jsonLines(stdout: string): Json[] {
@@ -418,7 +425,7 @@ export function parseSmart(device: string, stdout: string): SmartDisk | undefine
     reallocated: raw(5),
     pending: raw(197),
     mediaErrors: count(nvme?.media_errors),
-    tempC: num(obj(root.temperature)?.current),
+    tempC: celsius(obj(root.temperature)?.current),
     powerOnHours: count(obj(root.power_on_time)?.hours),
   };
 }
