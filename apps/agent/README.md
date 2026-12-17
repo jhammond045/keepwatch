@@ -124,12 +124,14 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
    As root (the units below), the agent never reads a config from the working directory, `--print` included. It reads
    `KEEPWATCH_AGENT_CONFIG`, which must be an absolute path, else `/etc/keepwatch/agent.yaml`. That file must be owned
    by root and not writable by group or others, and so must every directory above it and any symlink on the way
-   (`/etc` on macOS is one). Otherwise the agent stops with an error rather than read it: the config picks the tools
-   root runs.
+   (`/etc` on macOS is one; there, none may have an ACL that allows anything either). Otherwise the agent stops with
+   an error rather than read it: the config picks the tools root runs. `token_file` must pass the same check, be an
+   absolute path and be readable only by root (mode 0600), or the agent stops rather than read or send it.
 
    ```sh
    sudo install -d -m 0755 -o root /etc/keepwatch
    sudo install -m 0644 -o root agent.yaml /etc/keepwatch/agent.yaml
+   sudo install -m 0600 -o root agent.token /etc/keepwatch/agent.token
    ```
 
 ## systemd unit
