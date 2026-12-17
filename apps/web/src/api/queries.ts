@@ -1,6 +1,7 @@
-import type { HistoryMetric, HistoryRange, KeepwatchEvent, LogsQuery } from '@keepwatch/shared';
+import type { HistoryMetric, HistoryRange, KeepwatchEvent, LogsQuery, MuteInput } from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { scheduleMuteRefresh } from '../lib/mutes';
 import { isRunActive, runPollInterval } from '../lib/runFlow';
 import { throttle } from '../lib/throttle';
 import { actionsApi, type PlanRequest } from './actionsClient';
@@ -21,6 +22,7 @@ export const queryKeys = {
   backups: ['backups'] as const,
   security: ['security'] as const,
   findings: ['findings'] as const,
+  mutes: ['mutes'] as const,
   collectors: ['collectors'] as const,
   network: ['network'] as const,
   logs: (query: LogsQuery) => ['logs', query] as const,
@@ -142,6 +144,48 @@ export function useFindings() {
     queryFn: () => apiClient.getFindings(),
     staleTime: 15_000,
   });
+}
+
+export function useMutes() {
+  return useQuery({ queryKey: queryKeys.mutes, queryFn: () => apiClient.getMutes(), staleTime: 15_000 });
+}
+
+/** What a mute changes: findings, mutes, hosts (and each host page) and the overview. */
+const muteKeys = [queryKeys.findings, queryKeys.mutes, queryKeys.overview, queryKeys.hosts];
+
+/**
+ * Refetches when the next mute ends, so its findings come back on an open page. The browser demo has no server to
+ * say so; with a server this is a harmless second nudge after its event. Mount once.
+ */
+export function useMuteExpiry() {
+  const qc = useQueryClient();
+  const mutes = useMutes().data?.mutes;
+  useEffect(
+    () =>
+      scheduleMuteRefresh(mutes ?? [], () => {
+        for (const queryKey of muteKeys) void qc.invalidateQueries({ queryKey });
+      }),
+    [mutes, qc],
+  );
+}
+
+/** Mute or unmute: findings, hosts and the overview all change. */
+function useMuteChange<T>(change: (input: T) => Promise<unknown>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: change,
+    onSuccess: () => {
+      for (const queryKey of muteKeys) void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+export function useMute() {
+  return useMuteChange((input: MuteInput) => apiClient.mute(input));
+}
+
+export function useUnmute() {
+  return useMuteChange((id: string) => apiClient.unmute(id));
 }
 
 export function useCollectors() {
@@ -346,6 +390,7 @@ export function useKeepwatchEvents(enabled: boolean): void {
               void qc.invalidateQueries({ queryKey: queryKeys.security });
             } else if (key === 'findings') {
               void qc.invalidateQueries({ queryKey: queryKeys.findings });
+              void qc.invalidateQueries({ queryKey: queryKeys.mutes });
             } else if (key === 'collectors') {
               void qc.invalidateQueries({ queryKey: queryKeys.collectors });
             } else if (key === 'network') {

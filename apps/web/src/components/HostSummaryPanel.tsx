@@ -13,6 +13,7 @@ import {
 import { historyWindow } from '../lib/historyWindow';
 import { metrics, reading, usageLabel } from '../lib/hostComparison';
 import { DriveBays } from './DriveBays';
+import { MuteControl } from './findings/MuteControl';
 import { Icon } from './Icon';
 import { ModemPanel } from './ModemPanel';
 import { StatusIcon } from './Ring';
@@ -331,20 +332,23 @@ export function HostSummaryPanel({
               </button>
             </section>
           )}
-          {!!findings.length && (
-            <section className="kw-panel">
-              <h2>Needs you</h2>
-              {findings.map((f) => (
-                <button key={f.id} type="button" onClick={() => inbox(f)} className="kw-list-row">
-                  <StatusIcon tone={severityTone(f.severity)} />
-                  <span>
-                    <b>{f.title}</b>
-                  </span>
-                  <Icon name="chev" size={15} />
-                </button>
-              ))}
-            </section>
-          )}
+          {/* Always here, so a healthy host can be muted ahead of planned maintenance. */}
+          <section className="kw-panel">
+            <h2>Needs you</h2>
+            {!findings.length && (
+              <small className="kw-muted">{h.muted ? 'Nothing new while muted.' : 'All clear.'}</small>
+            )}
+            {findings.map((f) => (
+              <button key={f.id} type="button" onClick={() => inbox(f)} className="kw-list-row">
+                <StatusIcon tone={severityTone(f.severity)} />
+                <span>
+                  <b>{f.title}</b>
+                </span>
+                <Icon name="chev" size={15} />
+              </button>
+            ))}
+            <MuteControl target={{ hostId: h.id }} mute={h.muted} />
+          </section>
         </div>
       </div>
     </div>

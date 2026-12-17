@@ -11,7 +11,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Configurable history: a `history` block sets how long one-minute samples, hourly and daily rollups, check results,
   collector runs and logs are kept. Rollups now keep each hour's and day's min and max, so spikes survive.
   `GET /api/metrics` serves host metrics, monitor latency and lab hosts up over 24 h, 7 d, 30 d, 90 d or 1 y. The
-  database moves to schema 5 on first start, and older releases refuse to open it: back up `keepwatch.db` before
+  database moves to schema 6 on first start, and older releases refuse to open it: back up `keepwatch.db` before
   upgrading if you might roll back.
 - Host metrics and monitor latency have a range picker (24h to 1y). Every range draws each point's min and max as a
   faint band, so spikes stay visible, and refreshes as new samples arrive.
@@ -28,6 +28,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   it. A sample sudoers file allows only the exact commands.
 - TP-Link Deco collector: reads the mesh, LAN clients, WAN address and UPnP mappings over the Deco's local web
   API. Read-only.
+- Mute a finding or a whole host, for 1, 7 or 30 days or until unmuted, with an optional note. Muted findings leave
+  Needs you, the host count and notifications, stay listed under Muted, and come back when the mute ends. Mutes can
+  also be set in `mutes` in the config. MCP `findings.list` lists them with `muted: true`. In live mode, muting from
+  the UI needs an owner password. A host's **Needs you** panel offers **Mute** even when nothing is wrong, for planned
+  maintenance.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 - Security scans on Arch Linux and Arch-based hosts: host packages are checked against the Arch Security Team
@@ -68,6 +73,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   begin, and a quiet-hours digest lists waiting approvals first. Waiting messages go out at start and when the rate
   limit frees or quiet hours end. The `notify.db` upgrade is one way: back it up first if you might go back (see
   [notifications](docs/notifications.md#upgrading-and-going-back)).
+- The UPnP and public-sites-without-login findings cover many hosts and no longer name one; a host mute never hides
+  them. UPnP evidence keeps two devices with the same name apart.
 - Outside probe findings: one per open port, and quiet port forwards grouped into one finding.
 - The container image starts with no config (demo on loopback) without a tmpfs mount.
 - Login redirects stay under the web app's base path.

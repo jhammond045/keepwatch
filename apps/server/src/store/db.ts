@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { App, CollectorStatus, Finding, Series } from '@keepwatch/shared';
+import type { App, CollectorStatus, Finding, Mute, Series } from '@keepwatch/shared';
 import type { AppPatch } from '../config';
 import { bucket, DAY, HOUR, MINUTE } from '../time';
 import type { Tier, TierRetention } from './ranges';
@@ -119,6 +119,13 @@ const migrations = [
       id TEXT NOT NULL, ts INTEGER NOT NULL, up INTEGER NOT NULL, PRIMARY KEY (id, ts)
     ) WITHOUT ROWID;
   `,
+  // Mutes saved in Keepwatch, and the Beszel system and Proxmox guest pairs they follow across ids.
+  `
+    CREATE TABLE mutes (
+      id TEXT PRIMARY KEY, host_id TEXT, finding_id TEXT, until TEXT, note TEXT, at TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE host_aliases (system TEXT NOT NULL, guest TEXT NOT NULL, PRIMARY KEY (system, guest)) WITHOUT ROWID;
+  `,
 ];
 
 /** Columns this build reads and writes. Checked on open, so a database from a build with another schema fails clearly. */
@@ -126,6 +133,15 @@ const requiredColumns: Record<string, string[]> = {
   metrics_hourly: ['host_id', 'metric', 'ts', 'value', 'samples', 'min', 'max'],
   metrics_daily: ['host_id', 'metric', 'ts', 'value', 'samples', 'min', 'max'],
   history_state: ['id', 'raw_from', 'hourly_from'],
+};
+
+type MuteRow = {
+  id: string;
+  host_id: string | null;
+  finding_id: string | null;
+  until: string | null;
+  note: string | null;
+  at: string;
 };
 
 export class History {
@@ -475,6 +491,49 @@ export class History {
         .all()
         .map(({ id }) => id),
     );
+  }
+
+  /** Saves a mute, replacing one with the same id. `until` is an ISO time in UTC. */
+  mute(mute: Mute & { at: string }) {
+    this.db
+      .query('INSERT OR REPLACE INTO mutes VALUES (?, ?, ?, ?, ?, ?)')
+      .run(mute.id, mute.hostId ?? null, mute.findingId ?? null, mute.until ?? null, mute.note ?? null, mute.at);
+  }
+
+  unmute(id: string) {
+    return this.db.query('DELETE FROM mutes WHERE id = ?').run(id).changes !== 0;
+  }
+
+  /** Saved mutes still in force; ended ones are deleted. */
+  mutes(now: Date): Mute[] {
+    this.db.query('DELETE FROM mutes WHERE until IS NOT NULL AND until <= ?').run(now.toISOString());
+    return this.db
+      .query<MuteRow, []>('SELECT * FROM mutes ORDER BY at')
+      .all()
+      .map((row) => ({
+        id: row.id,
+        hostId: row.host_id ?? undefined,
+        findingId: row.finding_id ?? undefined,
+        until: row.until ?? undefined,
+        note: row.note ?? undefined,
+        at: row.at,
+      }));
+  }
+
+  /** Beszel systems matched to Proxmox guests, as `[system, guest]`. */
+  hostAliases(): [string, string][] {
+    return this.db
+      .query<{ system: string; guest: string }, []>('SELECT system, guest FROM host_aliases')
+      .all()
+      .map(({ system, guest }) => [system, guest]);
+  }
+
+  /** Saves `add` and drops `retire`, both `[system, guest]` pairs. */
+  updateHostAliases(add: [string, string][], retire: [string, string][]) {
+    this.db.transaction(() => {
+      for (const pair of retire) this.db.query('DELETE FROM host_aliases WHERE system = ? AND guest = ?').run(...pair);
+      for (const pair of add) this.db.query('INSERT OR IGNORE INTO host_aliases VALUES (?, ?)').run(...pair);
+    })();
   }
 
   recordRun(status: CollectorStatus, ts: number) {

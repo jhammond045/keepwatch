@@ -79,7 +79,7 @@ call is logged there.
 | `apps.search` | read | Find launcher apps by name, group, host, port or URL. |
 | `monitors.list` | read | Uptime monitors and recent drifts. |
 | `backups.list` | read | Backup coverage, recent runs and destinations. |
-| `findings.list` | read | Current findings and their evidence. |
+| `findings.list` | read | Current findings and their evidence. With `muted: true`, the mutes and the findings they hide. |
 | `collectors.status` | read | Collector health and last result. |
 | `actions.list` | read | Runbooks, pending changes, recent runs, whether actions are on. |
 | `actions.plan` | read | Preview a runbook on one host. Changes nothing. |

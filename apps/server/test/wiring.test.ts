@@ -180,7 +180,9 @@ test('demo notify: view shows kind and host only; tests are simulated', async ()
 test('the server process tells the notifier about every publish; the stdio process never does', async () => {
   for (const actionsPassive of [false, true]) {
     const watch = new Keepwatch(parseConfig(`mode: demo\n${notifyDemo}`), { memory: true, actionsPassive });
-    const onSnapshot = mock(async (_findings: readonly Finding[], _approvals: readonly Approval[]) => {});
+    const onSnapshot = mock(
+      async (_findings: readonly Finding[], _approvals: readonly Approval[], _muted?: readonly Finding[]) => {},
+    );
     const start = mock(() => {});
     watch.notifier.onSnapshot = onSnapshot;
     watch.notifier.start = start;
@@ -192,7 +194,7 @@ test('the server process tells the notifier about every publish; the stdio proce
       if (actionsPassive) expect(onSnapshot).not.toHaveBeenCalled();
       else {
         expect(onSnapshot).toHaveBeenCalledTimes(1);
-        expect(onSnapshot.mock.calls[0]).toEqual([watch.read().findings, watch.actions.approvals()]);
+        expect(onSnapshot.mock.calls[0]).toEqual([watch.read().findings, watch.actions.approvals(), []]);
       }
     } finally {
       await watch.close();

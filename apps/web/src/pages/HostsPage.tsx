@@ -58,6 +58,7 @@ function HostRow({ h }: { h: HostSummary }) {
               : h.status === 'down'
                 ? 'Offline'
                 : 'Unknown'}
+            {h.muted && ' · Muted'}
           </small>
         </span>
       </span>

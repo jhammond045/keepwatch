@@ -54,7 +54,7 @@ that haven't reached the latest release image yet.
 ### Overview
 
 The briefing highlights one finding and the evidence behind it. **Needs you** gathers the remaining findings
-and approvals. Switch to **Timeline** for recent events, or follow a trend under **Slow drift**.
+and approvals. **Mute** a finding or a host you already know about, for a few days or until you unmute it. Switch to **Timeline** for recent events, or follow a trend under **Slow drift**.
 
 ![The briefing highlights a deteriorating NAS drive and shows machines, backup coverage and trends](docs/screenshots/overview.png)
 

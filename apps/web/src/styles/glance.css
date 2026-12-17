@@ -4524,3 +4524,33 @@ html.rm .gl *::after {
     inset: -7px -2px;
   }
 }
+
+/* Mute control on a finding or host */
+.kw-mute {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.kw-mute-form {
+  display: grid;
+  align-items: stretch;
+}
+
+.kw-muted-needs {
+  opacity: 0.7;
+}
+
+.kw-mute-list {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kw-mute-list li > .kw-mute {
+  margin-top: 4px;
+}
