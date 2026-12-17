@@ -4,9 +4,10 @@
  * Docker runs inside QEMU guests through the guest agent. Names are validated against a strict pattern and against
  * what the guest reports, then passed as argv. The only shell string is run-command's own command, shown in the plan.
  */
-import type { Runbook } from '@keepwatch/shared';
+import { isContainer, type Runbook } from '@keepwatch/shared';
 import { z } from 'zod';
-import type { ActionContext, ExecStep, GuestTarget, RunbookImpl } from '../types';
+import { CONTAINER_FORMAT } from '../ssh-exec';
+import type { ActionContext, ExecStep, GuestTarget, PlannedRunbook, Reconciled, RunbookImpl } from '../types';
 import {
   AGENT_OFF,
   blocked,
@@ -20,6 +21,7 @@ import {
   show,
   vmTarget,
 } from './disk';
+import { hostCheck, hostProbe, hostStep, hostTarget, root, sshHosts } from './hosts';
 
 type Params = Record<string, string | number | string[]>;
 type DescribeCtx = Pick<ActionContext, 'hosts' | 'services' | 'target'>;
@@ -102,15 +104,120 @@ const restartInfo: Runbook = {
   snapshot: false,
 };
 
+export { CONTAINER_FORMAT };
+
+const FULL_CONTAINER_ID = /^[a-f0-9]{64}$/;
+
+interface ContainerState {
+  id: string;
+  name: string;
+  status: string;
+  startedAt: string;
+}
+
+/** One `CONTAINER_FORMAT` line, or undefined when it looks odd. */
+export function containerState(text: string | undefined): ContainerState | undefined {
+  const rows = (text ?? '').split('\n').filter((line) => line.trim());
+  const [id, slashName, status, startedAt, ...rest] = (rows.length === 1 ? (rows[0] ?? '') : '').trim().split(' ');
+  if (!id || !FULL_CONTAINER_ID.test(id) || !slashName?.startsWith('/') || !status || !startedAt || rest.length) {
+    return undefined;
+  }
+  return { id, name: slashName.slice(1), status, startedAt };
+}
+
+/**
+ * Containers the agent (or the Docker or Beszel collector) reports on this host: the only ones the runbook may touch,
+ * and the only ones the form offers. Sorted.
+ */
+function reportedContainers(ctx: Pick<ActionContext, 'services'>, hostId: string) {
+  const names = ctx
+    .services()
+    .filter((service) => service.hostId === hostId && isContainer(service))
+    .map((service) => service.name);
+  return [...new Set(names)].sort();
+}
+
+/**
+ * On an `actions.ssh` host with `docker: true`, as root through `sudo -n` when set. Only a container the agent
+ * reports and that is running now: the plan records its full ID; the run checks, immediately before the restart, that
+ * it is still that container and running, then restarts it by that ID. A container found stopped is refused: starting
+ * one is a different decision. The check and the restart are separate SSH commands, so a container stopped by
+ * something else in between is started by the restart; Keepwatch can't rule that race out.
+ */
+async function restartOverSsh(ctx: ActionContext, hostId: string, container: string): Promise<PlannedRunbook> {
+  const target = hostTarget(ctx, hostId);
+  const clean = { container };
+  if (!reportedContainers(ctx, hostId).includes(container)) {
+    return blocked(restartInfo, hostId, clean, 'Container not reported by the agent');
+  }
+  const inspect = (ref: string) =>
+    root(target, ['docker', 'inspect', '--type', 'container', '--format', CONTAINER_FORMAT, '--', ref]);
+  const found = containerState(await hostProbe(ctx, target, inspect(container)));
+  if (!found || found.name !== container) return blocked(restartInfo, hostId, clean, 'Container not found');
+  if (found.status !== 'running') return blocked(restartInfo, hostId, clean, 'Container is not running');
+  const { id } = found;
+  const byId = inspect(id);
+  let startedAt = found.startedAt;
+  /** Docker has finished the restart once the container is running with a newer start than before it. */
+  const reconcile = async (run: ActionContext): Promise<Reconciled> => {
+    const now = containerState(await hostProbe(run, target, byId));
+    if (!now) return { settled: false, note: 'cannot read the container' };
+    run.log(`${now.status} since ${now.startedAt}`);
+    const settled = now.status === 'running' && now.startedAt !== startedAt;
+    return { settled, note: settled ? `${container} is running` : `${container} is ${now.status}` };
+  };
+  const steps: ExecStep[] = [
+    hostCheck(target, 'Check it is the same container', byId, (out) => {
+      const now = out.exitCode === 0 ? containerState(out.stdout) : undefined;
+      if (now?.id !== id || now.name !== container) throw new Error('Container changed since the plan');
+      if (now.status !== 'running') throw new Error(`${container} is ${now.status}, not running`);
+      startedAt = now.startedAt;
+    }),
+    hostStep(target, `Restart ${container}`, root(target, ['docker', 'restart', '--', id]), 2 * 60_000, reconcile),
+    hostCheck(
+      target,
+      'Check it is running',
+      byId,
+      (out) => {
+        if (out.exitCode !== 0 || containerState(out.stdout)?.status !== 'running') {
+          throw new Error(`${container} is not running`);
+        }
+      },
+      waits.restartMs,
+    ),
+  ];
+  return {
+    plan: planned(restartInfo, hostId, { container, id }, steps, {
+      estimate: 20,
+      dryRun: [{ label: `${container} · ${id.slice(0, 12)} · running` }],
+    }),
+    steps,
+    result: async () => `Restarted ${container}`,
+  };
+}
+
 export const restartContainer: RunbookImpl = {
   id: 'restart-container',
   describe(ctx) {
-    const targets = dockerHosts(ctx);
-    return { ...restartInfo, targets, unavailable: targets.length ? undefined : 'No Docker hosts' };
+    const ssh = sshHosts(ctx, (target) => target.docker && reportedContainers(ctx, target.hostId).length > 0).map(
+      (target) => target.hostId,
+    );
+    const targets = [...new Set([...dockerHosts(ctx), ...ssh])];
+    // Each host offers only its own containers: never a listening daemon the agent reports.
+    const hostOptions = Object.fromEntries(
+      targets.map((hostId) => [hostId, reportedContainers(ctx, hostId).map((name) => ({ value: name, label: name }))]),
+    );
+    return {
+      ...restartInfo,
+      targets,
+      params: restartInfo.params.map((param) => ({ ...param, hostOptions })),
+      unavailable: targets.length ? undefined : 'No Docker hosts',
+    };
   },
   async plan(ctx, hostId, params) {
     onlyParams(params, ['container']);
     const container = name(params, 'container');
+    if (ctx.sshTarget(hostId)?.docker) return restartOverSsh(ctx, hostId, container);
     const target = vmTarget(ctx, hostId);
     const clean = { container };
     if (!(await ctx.guest.available(target))) return blocked(restartInfo, hostId, clean, AGENT_OFF);

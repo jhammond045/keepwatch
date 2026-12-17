@@ -22,6 +22,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Add Keepwatch to your phone's home screen: web app manifest, icons, full-screen layout clear of the notch, and an
   offline screen over HTTPS. The service worker only keeps the app's static files, never lab data, and after an
   upgrade open tabs show Update ready instead of switching under you.
+- Actions on plain Linux hosts over SSH (`actions.ssh.hosts`): restart an allowlisted service, shrink the journal
+  and restart a running container the agent reports. Plans and approvals work as for Proxmox guests, including from
+  MCP. A timeout or lost connection leaves the host locked until read-only checks show it settled, or you release
+  it. A sample sudoers file allows only the exact commands.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 - Security scans on Arch Linux and Arch-based hosts: host packages are checked against the Arch Security Team

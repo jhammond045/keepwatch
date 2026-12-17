@@ -319,3 +319,46 @@ test('the engine hands runbooks only configured SSH hosts, and planning only a r
   expect(sent).toEqual(['systemctl show --property=LoadState --value -- nginx.service']);
   await engine.close();
 });
+
+test('regression: 255 with empty stdout and early-looking stderr keeps the host locked', async () => {
+  // Plans probe fine; the restart dies with ssh's exit code and a message the remote command could have printed.
+  const ssh = fakeSsh(
+    'restart-255',
+    `for a; do last=$a; done
+case "$last" in
+  *LoadState*) echo loaded ;;
+  *" restart "*) echo "ssh: connect to host web1 port 22: Connection refused" >&2; exit 255 ;;
+  *) echo "Connection timed out" >&2; exit 255 ;;
+esac`,
+  );
+  const engine = new ActionEngine(
+    config('      - { host_id: web1, ssh: keepwatch@web1.example.test, units: [nginx.service] }'),
+    {
+      dataDir: '/nonexistent',
+      memory: true,
+      demoSet: () => 'typical',
+      details: () => [{ id: 'web1', name: 'web1', kind: 'device', status: 'ok' }],
+      services: () => [],
+      changed: () => {},
+    },
+    { ssh: createSshExec({ ssh, settleMs: 1 }), reconcileTries: 1, reconcileMs: 1 },
+  );
+  try {
+    const input = { runbookId: 'restart-unit', hostId: 'web1', params: { unit: 'nginx.service' } } as const;
+    const first = await engine.run((await engine.plan(input, 'owner')).id);
+    await engine.idle();
+    const done = engine.get(first.id);
+    expect(done?.status).toBe('failed');
+    expect(done?.held).toBe('awaiting-release');
+    // Nothing proved the host settled (its probes fail too), so a second run stays blocked.
+    const second = await engine.plan(input, 'owner');
+    await expect(engine.run(second.id)).rejects.toThrow('Host held after an unknown result');
+    // Until the owner has checked the host and releases it.
+    expect((await engine.release(first.id)).held).toBeUndefined();
+    const third = await engine.run((await engine.plan(input, 'owner')).id);
+    expect(third.status).toBe('running');
+    await engine.idle();
+  } finally {
+    await engine.close();
+  }
+});

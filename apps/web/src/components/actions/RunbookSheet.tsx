@@ -1,4 +1,12 @@
-import type { ActionPlan, ActionRun, HostSummary, Runbook, RunbookParam, ServiceSummary } from '@keepwatch/shared';
+import {
+  type ActionPlan,
+  type ActionRun,
+  type HostSummary,
+  isContainer,
+  type Runbook,
+  type RunbookParam,
+  type ServiceSummary,
+} from '@keepwatch/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { actionErrorText } from '../../api/actionsClient';
@@ -283,7 +291,7 @@ function FormStage({
       targets={runbook.targets}
       hostId={hostId}
       hostName={(id) => hostDisplayName(host(id), id)}
-      containers={services.filter((s) => s.hostId === hostId).map((s) => s.name)}
+      containers={services.filter((s) => s.hostId === hostId && isContainer(s)).map((s) => s.name)}
     />
   );
   return (

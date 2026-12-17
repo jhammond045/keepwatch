@@ -5,7 +5,7 @@
  * Safety model: nothing changes the lab without a plan the owner can read and an explicit approval. The owner's own
  * clicks approve their own plan; anything the assistant (MCP) or a schedule requests waits as an Approval.
  */
-import type { PendingChange, Series } from './types';
+import type { PendingChange, Series, ServiceSummary } from './types';
 
 /* -------------------------------------------------------------- runbooks */
 
@@ -17,6 +17,8 @@ export const RUNBOOK_IDS = [
   'update-containers',
   'restart-container',
   'run-command',
+  'restart-unit',
+  'vacuum-journal',
   'power-schedule',
   'start-guest',
   'stop-guest',
@@ -25,6 +27,16 @@ export const RUNBOOK_IDS = [
 ] as const;
 
 export type RunbookId = (typeof RUNBOOK_IDS)[number];
+
+/**
+ * Whether a service is a container `restart-container` may offer. Docker and Beszel report only containers; the agent
+ * also reports listening daemons (`<host>:proc:<name>`), which are not. Demo services are all containers. The server
+ * and the form's container picker both use this.
+ */
+export function isContainer(service: Pick<ServiceSummary, 'id' | 'source'>): boolean {
+  if (service.source === 'agent') return !service.id.includes(':proc:');
+  return service.source === 'docker' || service.source === 'beszel' || service.source === 'demo';
+}
 
 export interface RunbookParam {
   key: string;
