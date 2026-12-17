@@ -20,12 +20,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   its runs then start on time. Listed on Actions and each host's Actions tab, with pause, resume and delete.
 - Agent-only listener: `collectors.keepwatch_agent.listen` serves just the report route on its own address.
 - Live browser demo on GitHub Pages, on a made-up lab.
+- Configurable disk thresholds: `rules.disk` sets the free-space percentage for warn and critical, and optional free
+  GB floors. Whichever trips first wins; the defaults (10% and 5% free) match the old behaviour. A GB floor is
+  capped at half the filesystem, so small partitions are not always full.
 
 ### Changed
 
 - Outside probe findings: one per open port, and quiet port forwards grouped into one finding.
 - The container image starts with no config (demo on loopback) without a tmpfs mount.
 - Login redirects stay under the web app's base path.
+- A Proxmox guest that Beszel also watches is judged on Beszel's disk figure, the one it shows.
+- A NAS volume that is only full says how much is free ("volume1 12 GB free") instead of "volume1 failing".
 
 ## 0.1.0 (2026-12-11)
 

@@ -299,6 +299,7 @@ export class Keepwatch {
         hosts: () => this.collection.get('proxmox')?.hosts ?? [],
         apps: () => this.snapshot.apps.apps,
         network: () => this.network(),
+        disk: config.rules.disk,
       },
       (status, part) => this.record(status, part),
     );
@@ -547,7 +548,7 @@ export class Keepwatch {
       const allMetrics = [...(metrics ?? [])];
       if (part.hosts) {
         const hostsFor = (id: string) => (id === status.id ? merged : this.collection.get(id))?.hosts ?? [];
-        const { hosts } = mergeLiveHosts(hostsFor('proxmox'), hostsFor('beszel'));
+        const { hosts } = mergeLiveHosts(hostsFor('proxmox'), hostsFor('beszel'), this.config.rules.disk);
         allMetrics.push({ hostId: 'lab', metric: 'hostsUp', ts: epoch(now), value: hosts.filter(hostUp).length });
       }
       for (const { kind, count } of part.network?.blocked ?? []) {
@@ -627,6 +628,7 @@ export class Keepwatch {
     const merged = mergeLiveHosts(
       this.collection.get('proxmox')?.hosts ?? [],
       this.collection.get('beszel')?.hosts ?? [],
+      this.config.rules.disk,
     );
     const { guestIds, metricIds } = merged;
     // NAS and router hosts come from their own collectors; Proxmox/Beszel hosts win on id clashes.
@@ -751,7 +753,7 @@ export class Keepwatch {
     const findings = this.history
       .dateFindings(
         [
-          ...ruleFindings(details, monitors, backups.items),
+          ...ruleFindings(details, monitors, backups.items, this.config.rules.disk),
           ...(this.securityChecks?.findings(hosts, now) ?? []),
           // Rising bad sectors compare against the daily value about a week ago.
           ...nasFindings(

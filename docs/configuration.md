@@ -161,6 +161,33 @@ Uptime checks. Every app URL is checked without extra config.
 | `interval` | duration | `60s` | |
 | `extra` | list | `[]` | Extra targets: `{name, kind, target, hostId?}`. `kind` is `http`, `tcp` or `ping`. |
 
+## `rules`
+
+### `rules.disk`
+
+When a host disk, Proxmox storage pool or NAS volume counts as full. A status trips on whichever floor it crosses
+first: the free percentage or, if set, free GB. "Under" is strict: 45 GB free of 100 GB does not trip a 45% floor.
+Host status, pool and volume colours and Needs you findings all use these. When a GB floor trips, the finding says how
+much is free ("12 GB free", "640 MB free"); otherwise it says how full ("96% full").
+
+The GB floors never ask for more than half of a filesystem free. On a small partition (a 128 MB EFI system partition,
+a 16 GB boot disk) the larger floor counts as half its size and the other shrinks in proportion, so it is not always
+full and warn still comes before critical. With `warn_free_gb: 20` and `crit_free_gb: 5`, a 16 GB disk warns under
+8 GB free and is critical under 2 GB.
+
+A Proxmox guest that Beszel also watches shows Beszel's disk figure, and its disk status is judged on that figure. A
+stopped or paused guest stays down. On a NAS, "volume1 failing" means DSM reports the volume or its pool as failing;
+a healthy volume that is only full says how much is free.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `warn_free_pct` | number | `10` | Warn when free space is under this percentage. |
+| `crit_free_pct` | number | `5` | Critical when free space is under this percentage. At most `warn_free_pct`. |
+| `warn_free_gb` | number | off | Also warn when free space is under this many GB (1 GB = 1024³ bytes, as the UI shows it). |
+| `crit_free_gb` | number | off | Also critical when free space is under this many GB. At most `warn_free_gb`. |
+
+Sources that report only a percentage (some Beszel systems) use the percentage floors.
+
 ## `actions`
 
 | Key | Type | Default | What |

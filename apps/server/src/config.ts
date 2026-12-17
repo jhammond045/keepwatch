@@ -248,6 +248,29 @@ const configSchema = z
           .prefault({}),
       })
       .prefault({}),
+    /** When findings and statuses call a disk, pool or volume full. */
+    rules: z
+      .object({
+        /** Free space below a percentage, or below an optional GB floor, whichever comes first. */
+        disk: z
+          .object({
+            warn_free_pct: z.number().min(0).max(100).default(10),
+            crit_free_pct: z.number().min(0).max(100).default(5),
+            warn_free_gb: z.number().positive().optional(),
+            crit_free_gb: z.number().positive().optional(),
+          })
+          .prefault({})
+          .refine(({ warn_free_pct, crit_free_pct }) => crit_free_pct <= warn_free_pct, {
+            message: 'crit_free_pct must not be above warn_free_pct',
+            path: ['crit_free_pct'],
+          })
+          .refine(
+            ({ warn_free_gb, crit_free_gb }) =>
+              warn_free_gb === undefined || crit_free_gb === undefined || crit_free_gb <= warn_free_gb,
+            { message: 'crit_free_gb must not be above warn_free_gb', path: ['crit_free_gb'] },
+          ),
+      })
+      .prefault({}),
     /** rclone cloud backup (see cloud.ts): off by default; `items` is everything that can ever be synced. */
     cloud_backup: cloudBackupSchema.prefault({}),
     /** Tell the owner about new findings and waiting approvals (notify/). Off by default. */

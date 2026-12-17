@@ -9,7 +9,7 @@ export class Scheduler {
 
   constructor(
     private readonly collectors: Collector[],
-    private readonly readers: Pick<CollectorContext, 'hosts' | 'apps' | 'network'>,
+    private readonly readers: Pick<CollectorContext, 'hosts' | 'apps' | 'network' | 'disk'>,
     private readonly onRun: (status: CollectorStatus, result?: Collection) => void,
   ) {}
 

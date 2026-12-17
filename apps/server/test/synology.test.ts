@@ -1,6 +1,14 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { Fetch } from '../src/collectors/http';
-import { dsmTime, mapDisk, mapVolumes, type SynologyConfig, synologyCollector } from '../src/collectors/synology';
+import {
+  dsmTime,
+  mapDisk,
+  mapVolumes,
+  nasReason,
+  type SynologyConfig,
+  synologyCollector,
+  volumeChecks,
+} from '../src/collectors/synology';
 import { parseConfig } from '../src/config';
 import { ruleFindings } from '../src/rules';
 import { nasFindings } from '../src/rules-nas';
@@ -234,11 +242,38 @@ test('maps redundant layouts, failing disks and DSM local times', () => {
     ['SHR', true, 'crit'],
     ['Basic', false, 'ok'],
   ]);
+  // A 1 GB volume with 40% free trips a 1 GB floor (capped at half the volume).
+  const gb = { ...storage, volumes: [{ ...storage.volumes[1], size: { used: 0.6 * 2 ** 30, total: 2 ** 30 } }] };
+  expect(mapVolumes(gb, { warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 1 }).map(({ status }) => status)).toEqual([
+    'warn',
+  ]);
   expect(mapDisk({ id: 'sata3', status: 'normal', smart_status: 'failing', unc: 212 })?.status).toBe('crit');
   expect(mapDisk({ status: 'normal' })).toBeUndefined();
   expect(dsmTime('2026/10/15 02:14', 'Pacific/Auckland')).toBe(Date.parse('2026-10-14T13:14:00Z') / 1000);
   expect(dsmTime(1760500000, 'UTC')).toBe(1760500000);
   expect(dsmTime('soon', 'UTC')).toBeUndefined();
+});
+
+test('NAS reason keeps volume health and free space apart', () => {
+  const GB = 2 ** 30;
+  const pool = { id: 'reuse_1', device_type: 'shr_with_1_disk_protect', status: 'normal', disks: ['sata1', 'sata2'] };
+  const volume = { id: 'volume_1', vol_path: '/volume1', pool_path: 'reuse_1', status: 'normal' };
+  const reason = (row: Record<string, unknown>, poolStatus = 'normal') =>
+    nasReason(
+      [],
+      volumeChecks(
+        { storagePools: [{ ...pool, status: poolStatus }], volumes: [{ ...volume, ...row }] },
+        { warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 20, crit_free_gb: 10 },
+      ),
+    );
+  // Healthy but under the crit GB floor: free space, not "failing".
+  expect(reason({ size: { used: 92 * GB, total: 100 * GB } })).toBe('volume1 8 GB free');
+  expect(reason({ size: { used: 96 * GB, total: 100 * GB } })).toBe('volume1 96% full');
+  expect(reason({ size: { used: 85 * GB, total: 100 * GB } })).toBe('volume1 15 GB free');
+  // Failing only when DSM says the volume or its pool is.
+  expect(reason({ status: 'crashed', size: { used: 10 * GB, total: 100 * GB } })).toBe('volume1 failing');
+  expect(reason({ size: { used: 96 * GB, total: 100 * GB } }, 'degraded')).toBe('volume1 failing');
+  expect(reason({ size: { used: 10 * GB, total: 100 * GB } })).toBeUndefined();
 });
 
 test('nasFindings flags bad sectors, rising counts, failing disks and failed Hyper Backup', async () => {

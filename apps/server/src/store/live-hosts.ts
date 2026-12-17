@@ -1,11 +1,29 @@
-import type { HostDetail } from '@keepwatch/shared';
+import type { HostDetail, Usage } from '@keepwatch/shared';
+import { type DiskThresholds, diskCheck, diskReason } from '../rules';
 
 export function uniqueHost(hosts: HostDetail[], predicate: (host: HostDetail) => boolean) {
   const [first, second] = hosts.filter(predicate);
   return second ? undefined : first;
 }
 
-export function mergeLiveHosts(proxmox: HostDetail[], beszel: HostDetail[]) {
+/**
+ * A running guest's disk status and reason for the disk reading it shows. Proxmox judged the guest on its own disk
+ * figure; once Beszel's replaces it, the status must follow. A stopped, paused or unknown guest keeps its state.
+ */
+function judgeDisk(
+  guest: HostDetail,
+  disk: Usage | number,
+  thresholds?: DiskThresholds,
+): Pick<HostDetail, 'status' | 'reason'> {
+  if (guest.status === 'down' || guest.status === 'unknown') return { status: guest.status, reason: guest.reason };
+  const check = diskCheck(disk, thresholds);
+  return {
+    status: check.status === 'warn' || check.status === 'crit' ? check.status : 'ok',
+    reason: diskReason(check),
+  };
+}
+
+export function mergeLiveHosts(proxmox: HostDetail[], beszel: HostDetail[], disk?: DiskThresholds) {
   const guests = proxmox.filter(({ kind }) => kind === 'vm' || kind === 'lxc');
   const hosts = new Map(proxmox.map((host) => [host.id, host]));
   const guestIds = new Map<string, string>();
@@ -21,6 +39,9 @@ export function mergeLiveHosts(proxmox: HostDetail[], beszel: HostDetail[]) {
     guestIds.set(system.id, guest.id);
     if (metricIds.has(guest.id)) continue;
     metricIds.set(guest.id, system.id);
+    // Beszel's byte counts win. A percentage alone is used only when neither side has byte counts.
+    const diskPct = system.disk || guest.disk ? undefined : (system.diskPct ?? guest.diskPct);
+    const reading = system.disk ?? (system.diskPct === undefined ? undefined : diskPct);
     hosts.set(guest.id, {
       ...guest,
       ip: guest.ip ?? system.ip,
@@ -28,6 +49,8 @@ export function mergeLiveHosts(proxmox: HostDetail[], beszel: HostDetail[]) {
       cpuPct: system.cpuPct ?? guest.cpuPct,
       memory: system.memory ?? guest.memory,
       disk: system.disk ?? guest.disk,
+      diskPct,
+      ...(reading === undefined ? {} : judgeDisk(guest, reading, disk)),
     });
   }
   return { hosts: [...hosts.values()], guestIds, metricIds };

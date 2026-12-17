@@ -18,7 +18,7 @@ import type {
 import { z } from 'zod';
 import type { Config } from '../config';
 import { readSecret } from '../config';
-import { diskStatus, percent, usagePct } from '../rules';
+import { type DiskThresholds, diskCheck, diskFullText, percent, usagePct } from '../rules';
 import type { MetricSample } from '../store/db';
 import { calendarDay, epoch, iso, recentDays } from '../time';
 import { type Fetch, num, obj, type RecordData, records, sourceJson, str } from './http';
@@ -142,7 +142,10 @@ export function mapDisk(row: RecordData): Disk | undefined {
   };
 }
 
-export function mapVolumes(storage: RecordData): NonNullable<HostDetail['volumes']> {
+type Volume = NonNullable<HostDetail['volumes']>[number];
+
+/** Each volume with its health (volume and pool state) and its capacity check kept apart. */
+export function volumeChecks(storage: RecordData, thresholds?: DiskThresholds) {
   const pools = records.safeParse(storage.storagePools).data ?? [];
   return (records.safeParse(storage.volumes).data ?? []).flatMap((row) => {
     const id = str(row.id);
@@ -150,17 +153,46 @@ export function mapVolumes(storage: RecordData): NonNullable<HostDetail['volumes
     if (!id || !usage) return [];
     const pool = pools.find((p) => str(p.id) === str(row.pool_path) || str(p.pool_path) === str(row.pool_path)) ?? row;
     const { label, redundancy } = layout(pool);
-    return [
-      {
-        id,
-        name: str(row.vol_path)?.replace(/^\//, '') ?? id,
-        layout: label,
-        redundancy,
-        usage,
-        status: worst(health(row.status), health(pool.status), diskStatus(usagePct(usage))),
-      },
-    ];
+    const healthStatus = worst(health(row.status), health(pool.status));
+    const capacity = diskCheck(usage, thresholds);
+    const volume: Volume = {
+      id,
+      name: str(row.vol_path)?.replace(/^\//, '') ?? id,
+      layout: label,
+      redundancy,
+      usage,
+      status: worst(healthStatus, capacity.status),
+    };
+    return [{ volume, health: healthStatus, capacity }];
   });
+}
+
+export function mapVolumes(storage: RecordData, thresholds?: DiskThresholds): Volume[] {
+  return volumeChecks(storage, thresholds).map(({ volume }) => volume);
+}
+
+/**
+ * The NAS card's reason. Health and capacity stay apart: "volume1 failing" is only for a volume or pool DSM reports as
+ * failing; a full volume says how full ("volume1 12 GB free", "volume1 96% full").
+ */
+export function nasReason(disks: Disk[], checks: ReturnType<typeof volumeChecks>) {
+  const sickDisk = disks.find((d) => d.status === 'crit');
+  const sickVolume = checks.find(({ health }) => health === 'crit');
+  const full = (status: Status) => {
+    const check = checks.find(({ capacity }) => capacity.status === status);
+    return check && `${check.volume.name} ${diskFullText(check.capacity)}`;
+  };
+  const badDisk = disks.find((d) => (d.badSectors ?? 0) > 0);
+  const fragile = checks.find(({ volume }) => !volume.redundancy)?.volume;
+  if (sickDisk) return `${sickDisk.slot ?? sickDisk.id} failing`;
+  if (sickVolume) return `${sickVolume.volume.name} failing`;
+  const critical = full('crit');
+  if (critical) return critical;
+  if (badDisk) return `${badDisk.slot ?? badDisk.id}: ${badDisk.badSectors} bad sectors`;
+  if (fragile) return `${fragile.layout ?? fragile.name}: no redundancy`;
+  const low = full('warn');
+  if (low) return low;
+  if (checks.some(({ volume }) => volume.status !== 'ok')) return 'Volume needs attention';
 }
 
 /** DSM reports times as epoch seconds or as "YYYY/MM/DD HH:mm[:ss]" in the NAS's local zone. */
@@ -458,7 +490,8 @@ export function synologyCollector(config: SynologyConfig, timeZone = 'UTC', fetc
         const hostname = str(network?.server_name) ?? str(network?.hostname) ?? address;
         const hostId = `nas:${hostname}`;
         const disks = (records.safeParse(storage.disks).data ?? []).flatMap((row) => mapDisk(row) ?? []);
-        const volumes = mapVolumes(storage);
+        const checks = volumeChecks(storage, ctx.disk);
+        const volumes = checks.map(({ volume }) => volume);
         const model = str(dsm.model);
         const cpu = obj(load?.cpu);
         const mem = obj(load?.memory);
@@ -468,27 +501,14 @@ export function synologyCollector(config: SynologyConfig, timeZone = 'UTC', fetc
         }, undefined);
         const memTotal = num(mem.total_real);
         const memFree = num(mem.avail_real);
-        const fragile = volumes.find((v) => !v.redundancy);
-        const badDisk = disks.find((d) => (d.badSectors ?? 0) > 0);
-        const sickDisk = disks.find((d) => d.status === 'crit');
-        const sickVolume = volumes.find((v) => v.status === 'crit');
+        const fragile = volumes.some((v) => !v.redundancy);
         const status = worst(...disks.map((d) => d.status), ...volumes.map((v) => v.status), fragile ? 'warn' : 'ok');
         const host: HostDetail = {
           id: hostId,
           name: hostname,
           kind: 'nas',
           status,
-          reason: sickDisk
-            ? `${sickDisk.slot ?? sickDisk.id} failing`
-            : sickVolume
-              ? `${sickVolume.name} failing`
-              : badDisk
-                ? `${badDisk.slot ?? badDisk.id}: ${badDisk.badSectors} bad sectors`
-                : fragile
-                  ? `${fragile.layout ?? fragile.name}: no redundancy`
-                  : volumes.find((v) => v.status !== 'ok')
-                    ? 'Volume needs attention'
-                    : undefined,
+          reason: nasReason(disks, checks),
           ip: isIP(address) ? address : undefined,
           model: model ? (/^synology/i.test(model) ? model : `Synology ${model}`) : undefined,
           os: str(dsm.version_string),

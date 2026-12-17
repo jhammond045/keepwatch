@@ -101,6 +101,8 @@ export interface HostDetail extends HostSummary {
     journalLines?: number;
     skipped: string[];
   };
+  /** Disk used, in percent, from a source that reports no byte counts. Only set when `disk` is not. */
+  diskPct?: number;
   pools?: StoragePool[];
   disks?: Disk[];
   /** e.g. "RAID 0" with a status when it has no redundancy. */
