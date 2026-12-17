@@ -254,7 +254,10 @@ export class Keepwatch {
       }
       if (beszel.enabled) enabled.push(beszelCollector(beszel));
       if (nginx.enabled) enabled.push(nginxCollector(nginx));
-      if (checks.enabled) enabled.push(checksCollector(checks, config.lab.timezone));
+      if (checks.enabled)
+        enabled.push(
+          checksCollector(checks, config.lab.timezone, config.rules.checks.down_after, this.history.lastCheckStatus()),
+        );
       if (synology.enabled) enabled.push(synologyCollector(synology, config.lab.timezone));
       if (asus.enabled) enabled.push(asusCollector(asus));
       if (probe.enabled) enabled.push(probeCollector(probe));
@@ -540,7 +543,7 @@ export class Keepwatch {
     const now = new Date();
     this.history.recordRun(status, epoch(now));
     if (part) {
-      const { metrics, hourly, checkSamples, logs, ...current } = part;
+      const { metrics, hourly, checkSamples, checkChanges, saved, logs, ...current } = part;
       if (logs?.length) this.logStore.add(logs, now.getTime());
       const previous = this.collection.get(status.id);
       const merged = { ...previous, ...current };
@@ -553,7 +556,8 @@ export class Keepwatch {
       for (const { kind, count } of part.network?.blocked ?? []) {
         allMetrics.push({ hostId: 'lab', metric: `blocked:${kind}`, ts: epoch(now), value: count });
       }
-      this.history.record(allMetrics, hourly ?? [], checkSamples ?? []);
+      this.history.record(allMetrics, hourly ?? [], checkSamples ?? [], checkChanges ?? []);
+      saved?.();
       this.maintain(now, Boolean(hourly?.length));
       this.collection.set(status.id, merged);
     }
@@ -675,7 +679,7 @@ export class Keepwatch {
         !check.appId || apps.some((app) => app.id === check.appId && app.urls.some(({ url }) => url === check.target)),
     );
     const days = recentDays(now, this.config.lab.timezone, 90);
-    const monitors: Monitor[] = activeChecks.map(({ appId, certDays: _certDays, ...check }) => {
+    const monitors: Monitor[] = activeChecks.map(({ appId, certDays: _certDays, downAfter: _downAfter, ...check }) => {
       const app = appId ? appsById.get(appId) : undefined;
       return {
         ...check,
@@ -767,6 +771,7 @@ export class Keepwatch {
               name: appsById.get(check.appId ?? '')?.name ?? check.name,
               hostId: monitors.find(({ id }) => id === check.id)?.hostId,
               certDays: check.certDays,
+              flips: this.history.checkChanges(check.id, at - DAY),
             })),
             backups: backups.items,
             backupEvery,

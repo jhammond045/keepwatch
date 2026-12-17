@@ -18,6 +18,7 @@ test('missing config enables an offline demo with defaults', async () => {
     });
     expect(config.collectors.proxmox.enabled).toBe(false);
     expect(config.mcp.http_path).toBe('/mcp');
+    expect(config.rules.checks).toEqual({ down_after: 1 });
   } finally {
     await rm(dir, { recursive: true });
   }
@@ -31,6 +32,16 @@ test('loads the example and converts durations, paths, and timezone', async () =
   expect(parseConfig('server: {data_dir: ~/observatory}').server.data_dir).toBe(join(homedir(), 'observatory'));
   expect(() => parseConfig('collectors: {checks: {interval: 0s}}')).toThrow('collectors.checks.interval');
   expect(() => parseConfig('collectors: {proxmox: {enabled: true}}')).toThrow('collectors.proxmox');
+});
+
+test('check failure threshold: a whole number of probes, overridable per extra check', () => {
+  expect(parseConfig('rules: {checks: {down_after: 3}}').rules.checks.down_after).toBe(3);
+  const [extra] = parseConfig(
+    'collectors: {checks: {extra: [{name: VPN, kind: http, target: https://vpn.example.test, down_after: 5}]}}',
+  ).collectors.checks.extra;
+  expect(extra?.down_after).toBe(5);
+  expect(() => parseConfig('rules: {checks: {down_after: 0}}')).toThrow('rules.checks.down_after');
+  expect(() => parseConfig('rules: {checks: {down_after: 1.5}}')).toThrow('rules.checks.down_after');
 });
 
 test('resolves file and env references on every use', async () => {

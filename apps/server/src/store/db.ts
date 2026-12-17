@@ -18,6 +18,13 @@ export interface CheckSample {
   state: 'u' | 'd' | 'x';
 }
 
+/** A check's confirmed status changed (after `down_after`), or was first known. `ts` in epoch seconds. */
+export interface CheckChange {
+  id: string;
+  ts: number;
+  up: boolean;
+}
+
 const migrations = [
   `
     CREATE TABLE metrics (
@@ -51,6 +58,11 @@ const migrations = [
       expires INTEGER NOT NULL, user_agent TEXT NOT NULL
     ) WITHOUT ROWID;
     CREATE INDEX sessions_by_expiry ON sessions(expires);
+  `,
+  `
+    CREATE TABLE check_status (
+      id TEXT NOT NULL, ts INTEGER NOT NULL, up INTEGER NOT NULL, PRIMARY KEY (id, ts)
+    ) WITHOUT ROWID;
   `,
 ];
 
@@ -107,7 +119,7 @@ export class History {
     this.db.query('DELETE FROM sessions WHERE id_hash = ?').run(hash);
   }
 
-  record(raw: MetricSample[], hourly: MetricSample[], checks: CheckSample[]) {
+  record(raw: MetricSample[], hourly: MetricSample[], checks: CheckSample[], changes: CheckChange[] = []) {
     const insert = this.db.query(
       'INSERT INTO metrics VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
     );
@@ -116,6 +128,7 @@ export class History {
       INSERT INTO check_days VALUES (?, ?, ?, ?, ?)
       ON CONFLICT DO UPDATE SET up = up + excluded.up, degraded = degraded + excluded.degraded, down = down + excluded.down
     `);
+    const insertChange = this.db.query('INSERT OR REPLACE INTO check_status VALUES (?, ?, ?)');
     this.db.transaction(() => {
       for (const row of raw) {
         if (Number.isFinite(row.value)) insert.run(row.hostId, row.metric, bucket(row.ts, MINUTE), row.value);
@@ -127,7 +140,37 @@ export class History {
       for (const { id, day, state } of checks) {
         insertCheck.run(id, day, Number(state === 'u'), Number(state === 'd'), Number(state === 'x'));
       }
+      for (const { id, ts, up } of changes) insertChange.run(id, ts, Number(up));
     })();
+  }
+
+  /** Each check's last confirmed status (true: up), to carry it across a restart. */
+  lastCheckStatus() {
+    const rows = this.db
+      .query<{ id: string; up: number }, []>(
+        'SELECT id, up FROM check_status AS s WHERE ts = (SELECT MAX(ts) FROM check_status WHERE id = s.id)',
+      )
+      .all();
+    return new Map(rows.map(({ id, up }) => [id, up === 1]));
+  }
+
+  /** Confirmed up/down changes of one check since `since` (epoch seconds). */
+  checkChanges(id: string, since: number) {
+    const before = this.db
+      .query<{ up: number }, [string, number]>(
+        'SELECT up FROM check_status WHERE id = ? AND ts < ? ORDER BY ts DESC LIMIT 1',
+      )
+      .get(id, since);
+    const rows = this.db
+      .query<{ up: number }, [string, number]>('SELECT up FROM check_status WHERE id = ? AND ts >= ? ORDER BY ts')
+      .all(id, since);
+    let previous = before?.up;
+    let count = 0;
+    for (const { up } of rows) {
+      if (previous !== undefined && up !== previous) count++;
+      previous = up;
+    }
+    return count;
   }
 
   maintain(now: number, oldestCheckDay: string) {
@@ -154,6 +197,14 @@ export class History {
       this.db.query('DELETE FROM metrics_hourly WHERE ts < ?').run(day - 90 * DAY);
       this.db.query('DELETE FROM metrics_daily WHERE ts < ?').run(day - 730 * DAY);
       this.db.query('DELETE FROM check_days WHERE day < ?').run(oldestCheckDay);
+      // Flapping reads 24 h of changes. Each check keeps every row since the cutoff and its newest row before it: the
+      // status the first change in the window is counted against, and the latest status for the next restart.
+      this.db
+        .query(`
+        DELETE FROM check_status AS s WHERE ts < $cutoff
+        AND ts < (SELECT MAX(ts) FROM check_status WHERE id = s.id AND ts < $cutoff)
+      `)
+        .run({ cutoff: hour - 48 * HOUR });
     })();
   }
 

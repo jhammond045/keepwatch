@@ -63,6 +63,8 @@ collectors:
     # Every app URL is checked automatically; add extra targets here.
     extra:
       - { name: Internet, kind: ping, target: 1.1.1.1 }
+      # down_after overrides rules.checks.down_after for one check.
+      # - { name: Office VPN, kind: tcp, target: vpn.example.test:443, down_after: 5 }
 
   # Synology DSM: storage, shares, Hyper Backup tasks, system log. JSON {"username": "...", "password": "..."}.
   # synology:
@@ -101,7 +103,6 @@ collectors:
   #   enabled: true
   #   tokens_file: ~/.config/keepwatch/agent-tokens.json
   #   interval: 30s
-
 # Allow Keepwatch to change the lab. Off by default; every run still needs your approval.
 # actions:
 #   enabled: false
@@ -118,6 +119,11 @@ collectors:
 #     - { kind: ntfy, url: https://ntfy.example.test, topic: lab-alerts, token_file: ~/.config/keepwatch/ntfy-token }
 #     - { kind: discord, webhook_file: ~/.config/keepwatch/discord-webhook }
 #     - { kind: webhook, url: https://hooks.example.test/keepwatch, secret_file: ~/.config/keepwatch/webhook-key }
+
+# Call a check down only after this many failed probes in a row. The default, 1, reports every failure.
+# rules:
+#   checks:
+#     down_after: 3
 
 # Apps you want in the launcher that discovery can't find.
 apps:

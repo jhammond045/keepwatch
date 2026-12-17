@@ -159,7 +159,38 @@ Uptime checks. Every app URL is checked without extra config.
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | |
 | `interval` | duration | `60s` | |
-| `extra` | list | `[]` | Extra targets: `{name, kind, target, hostId?}`. `kind` is `http`, `tcp` or `ping`. |
+| `extra` | list | `[]` | Extra targets: `{name, kind, target, hostId?, down_after?}`. `kind` is `http`, `tcp` or `ping`. `down_after` overrides `rules.checks.down_after` for that check. |
+
+## `rules`
+
+### `rules.checks`
+
+When an uptime check counts as down. With `down_after: 3`, one or two failed probes in a row leave the check as it
+was; the third makes it down, and the next successful probe makes it up. The status on Uptime, the down finding and
+the flapping finding ("12 up/down changes in 24 h") all use this confirmed status, so a link that drops one probe now
+and then stays quiet. Once down, a check stays down until a probe succeeds.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `down_after` | 1–60 | `1` | Failed probes in a row before a check is down. `1` reports every failure. |
+
+An extra check can set its own `down_after` (see `collectors.checks`). The wait is in probes, so with a 60 s interval
+`down_after: 3` reports an outage after about three minutes.
+
+What counts each failure, and what waits:
+
+- **Daily bars and 30-day uptime** count every probe, failed or not, whatever `down_after` says.
+- **Latency charts** keep one sample per minute, the last probe in it.
+- **Flapping** counts confirmed changes between up and down, each saved with its exact time, so several probes in a
+  minute are never merged.
+
+**Restarts.** Keepwatch saves each check's confirmed status. After a restart a check that was down is still down,
+and a failed probe keeps it down at once, so an ongoing outage is not resolved and notified again. A check that was
+up needs `down_after` failures in a row again. The count of failures in a row starts from zero.
+
+**Changing `down_after`.** The new value applies from the next probe. A check that is already down stays down until a
+probe succeeds. Changes saved before stay as they were, so the flapping count can reflect the old value for up to
+24 hours.
 
 ## `actions`
 

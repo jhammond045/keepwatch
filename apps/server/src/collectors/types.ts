@@ -15,7 +15,7 @@ import type {
   TrafficView,
 } from '@keepwatch/shared';
 import type { ProxyVhost } from '../network';
-import type { CheckSample, MetricSample } from '../store/db';
+import type { CheckChange, CheckSample, MetricSample } from '../store/db';
 
 export interface Discovery extends AppSuggestion {
   upstream?: string;
@@ -24,6 +24,8 @@ export interface Discovery extends AppSuggestion {
 export interface CheckResult extends Monitor {
   appId?: string;
   certDays?: number;
+  /** Failed probes in a row before this check counts as down (`rules.checks.down_after` or the check's own). */
+  downAfter?: number;
 }
 
 /** Network facts a collector found. The network model (src/network.ts) merges every collector's part into NetworkView. */
@@ -55,6 +57,10 @@ export interface Collection {
   metrics?: MetricSample[];
   hourly?: MetricSample[];
   checkSamples?: CheckSample[];
+  /** Confirmed up/down changes of uptime checks, for flapping and restarts. */
+  checkChanges?: CheckChange[];
+  /** Called once the history above is written. */
+  saved?: () => void;
   warning?: string;
   items?: string;
 }

@@ -177,17 +177,11 @@ describe('event drifts', () => {
     ]);
   });
 
-  test('check flapping needs 3 or more changes in 24 h', () => {
-    const minutes = (24 * HOUR) / MINUTE;
-    const states = (changes: number) => {
-      const values: (number | null)[] = Array(minutes).fill(1);
-      for (let n = 1; n <= changes; n++) values.fill(n % 2 ? 0 : 1, n * 100);
-      values[50] = null;
-      return { stepSeconds: MINUTE, values };
-    };
-    const run = (changes: number) =>
-      driftFindings(input({ 'chk/up': states(changes) }, { hosts: [], checks: [{ id: 'chk', name: 'site' }] }));
+  test('check flapping needs 3 or more confirmed changes in 24 h', () => {
+    const run = (flips?: number) =>
+      driftFindings(input({}, { hosts: [], checks: [{ id: 'chk', name: 'site', flips }] }));
     expect(run(2)).toEqual([]);
+    expect(run()).toEqual([]);
     expect(run(3).map(({ id, basedOn }) => [id, basedOn[1]])).toEqual([
       ['check:chk:flapping', '3 up/down changes in 24 h'],
     ]);

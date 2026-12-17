@@ -20,12 +20,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   its runs then start on time. Listed on Actions and each host's Actions tab, with pause, resume and delete.
 - Agent-only listener: `collectors.keepwatch_agent.listen` serves just the report route on its own address.
 - Live browser demo on GitHub Pages, on a made-up lab.
+- Check failure threshold: `rules.checks.down_after` calls a check down only after that many failed probes in a
+  row, and an extra check can set its own. The default (1) matches the old behaviour. Down and flapping findings
+  wait for it; daily uptime still counts every probe. A check that is down stays down across a restart.
 
 ### Changed
 
 - Outside probe findings: one per open port, and quiet port forwards grouped into one finding.
 - The container image starts with no config (demo on loopback) without a tmpfs mount.
 - Login redirects stay under the web app's base path.
+- Flapping counts confirmed up/down changes saved with their exact time, not per-minute samples.
 
 ## 0.1.0 (2026-12-11)
 
