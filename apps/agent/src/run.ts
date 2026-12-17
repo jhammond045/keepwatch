@@ -50,56 +50,118 @@ export interface ToolTrust {
 
 /** What `rootControlledPath` needs from the file system. Swappable for tests. */
 export interface PathFs {
-  lstat(path: string): { uid: number; mode: number; isSymbolicLink(): boolean; isFile(): boolean };
+  lstat(path: string): {
+    uid: number;
+    mode: number;
+    isSymbolicLink(): boolean;
+    isFile(): boolean;
+    isDirectory(): boolean;
+  };
   readlink(path: string): string;
+  /** macOS only: what `ls -lde` prints for the path (with its ACL entries), or undefined when it fails. */
+  acl?(path: string): string | undefined;
 }
-const nodeFs: PathFs = { lstat: lstatSync, readlink: (path) => readlinkSync(path, 'utf8') };
+
+/** `ls -lde path`: one line for the path, then one per ACL entry. A bounded, synchronous run of a SIP-guarded tool. */
+function listAcl(path: string): string | undefined {
+  try {
+    const result = Bun.spawnSync(['/bin/ls', '-lde', path], {
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'ignore',
+      env,
+      timeout: 2000,
+      maxBuffer: 64 * 1024,
+    });
+    return result.success ? result.stdout.toString('utf8') : undefined;
+  } catch {
+    return;
+  }
+}
+
+/** The real file system. On macOS, also each path's ACL: Linux has no `ls -e`, and its ACLs aren't checked. */
+export const pathFs = (platform: Platform): PathFs => ({
+  lstat: lstatSync,
+  readlink: (path) => readlinkSync(path, 'utf8'),
+  ...(platform === 'darwin' ? { acl: listAcl } : {}),
+});
+
+/**
+ * True when an `ls -lde` listing has no ACL entry that allows anything: only `deny` entries, which take rights away
+ * and never give any. An `allow` entry can let another user write, add or delete entries, or change the owner or the
+ * ACL itself, whatever the mode bits say. Anything that isn't a well-formed `deny` entry (including the rest of a name
+ * with a newline in it) counts as unsafe.
+ */
+export function aclAllowsNothing(listing: string): boolean {
+  const lines = listing.split('\n').filter(Boolean);
+  return lines.length > 0 && lines.slice(1).every((line) => /^ *\d+: .+ deny [a-z_,]+$/.test(line));
+}
+
 /** More symlink hops than this is refused. Docker Desktop's CLI takes one, Homebrew's tools two. */
 export const maxHops = 8;
 
+type Stat = ReturnType<PathFs['lstat']>;
+
 /**
- * The real path of `file` when only root can change what runs there, else undefined. It resolves the path itself,
- * one name at a time from `/`: every directory it passes through, the final file, and every symlink on the way (and
- * so the directory holding each one) must be owned by root, and none but a symlink may be writable by group or
- * others. A user who can write anywhere on that path could swap the tool and have root run it. Spawn the returned
- * path, never `file`: resolving `file` again could follow a link that was swapped after the check.
+ * The real path and lstat of `file` when only root can change what is there, else undefined. It resolves the path
+ * itself, one name at a time from `/`: every directory it passes through, the final file, and every symlink on the
+ * way (and so the directory holding each one) must be owned by root, and none but a symlink may be writable by group
+ * or others. On macOS none of them may have an ACL entry that allows anything (see `aclAllowsNothing`). Every name
+ * but the last must be a directory or a link to one, so `file/` or `file/..` is refused, as the kernel would.
  */
-export function rootControlledPath(file: string, fs: PathFs = nodeFs): string | undefined {
-  type Stat = ReturnType<PathFs['lstat']>;
-  const safe = (stat: Stat) => stat.uid === 0 && !(stat.mode & 0o022);
+function rootControlled(file: string, fs: PathFs): { path: string; stat: Stat } | undefined {
+  const safe = (path: string, stat: Stat) =>
+    stat.uid === 0 && !(stat.mode & 0o022) && (!fs.acl || aclAllowsNothing(fs.acl(path) ?? ''));
   if (!file.startsWith('/')) return;
   try {
-    if (!safe(fs.lstat('/'))) return;
+    let last = fs.lstat('/');
+    if (!last.isDirectory() || !safe('/', last)) return;
     let real: string[] = [];
     const pending = file.split('/');
-    let last: Stat | undefined;
     let hops = 0;
     for (let name = pending.shift(); name !== undefined; name = pending.shift()) {
+      // Anything after a name (even `/`, `.` or `..`) needs that name to be a directory.
+      if (!last.isDirectory()) return;
       if (name === '' || name === '.') continue;
       if (name === '..') {
-        real.pop();
-        last = undefined;
+        real.pop(); // A directory already checked, as is its parent.
         continue;
       }
       const path = `/${[...real, name].join('/')}`;
       const stat = fs.lstat(path);
       if (stat.isSymbolicLink()) {
-        // Its directory is already checked, so only root can replace it. A symlink's own mode means nothing.
-        if (stat.uid !== 0 || ++hops > maxHops) return;
+        // Its directory is already checked, so only root can replace it. A symlink's own mode means nothing, but on
+        // macOS an ACL on it could let someone delete it.
+        if (stat.uid !== 0 || (fs.acl && !aclAllowsNothing(fs.acl(path) ?? '')) || ++hops > maxHops) return;
         const target = fs.readlink(path);
         if (target.startsWith('/')) real = [];
         pending.unshift(...target.split('/'));
-        last = undefined;
+        // The target resolves from the link's directory, and `last` (a directory, like `/`) stays as it was.
         continue;
       }
-      if (!safe(stat)) return;
+      if (!safe(path, stat)) return;
       real.push(name);
       last = stat;
     }
-    return last?.isFile() ? `/${real.join('/')}` : undefined;
+    return last.isFile() ? { path: `/${real.join('/')}`, stat: last } : undefined;
   } catch {
     return;
   }
+}
+
+/**
+ * The real path of `file` when only root can change what runs there (see `rootControlled`), else undefined. A user
+ * who can write anywhere on that path could swap the tool and have root run it. Spawn the returned path, never
+ * `file`: resolving `file` again could follow a link that was swapped after the check.
+ */
+export function rootControlledPath(file: string, fs: PathFs = pathFs(currentPlatform())): string | undefined {
+  return rootControlled(file, fs)?.path;
+}
+
+/** As `rootControlledPath`, for a secret: the file must also be unreadable by group and others. */
+export function rootSecretPath(file: string, fs: PathFs = pathFs(currentPlatform())): string | undefined {
+  const found = rootControlled(file, fs);
+  return found && !(found.stat.mode & 0o044) ? found.path : undefined;
 }
 
 /**
