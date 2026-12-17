@@ -4,6 +4,7 @@ import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/
 import { z } from 'zod';
 import metadata from '../package.json';
 import { type ActionEngine, ActionError } from './actions/engine';
+import { runbookIdSchema } from './actions/types';
 import { type Assistant, type McpToolName, mcpTools } from './assistant';
 import type { Keepwatch } from './store/snapshot';
 
@@ -23,19 +24,6 @@ export interface McpOptions {
 
 const id = z.string().min(1).max(200);
 const none = z.object({}).strict();
-const runbookId = z.enum([
-  'apply-pending',
-  'grow-disk',
-  'free-space',
-  'update-containers',
-  'restart-container',
-  'run-command',
-  'power-schedule',
-  'start-guest',
-  'stop-guest',
-  'snapshot',
-  'cloud-backup',
-]);
 const params = z
   .record(z.string(), z.union([z.string().max(2000), z.number(), z.array(z.string().max(200)).max(50)]))
   .default({});
@@ -237,7 +225,7 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
     'actions.plan',
     {
       description: 'Preview a runbook on one host: the exact steps, risk and blockers. Changes nothing.',
-      inputSchema: z.object({ runbookId, hostId: id, params }),
+      inputSchema: z.object({ runbookId: runbookIdSchema, hostId: id, params }),
       annotations: annotations('actions.plan'),
     },
     guard('actions.plan', async (input) => result(await watch.actions.plan(input))),

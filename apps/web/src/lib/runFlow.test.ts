@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'bun:test';
 import type { ActionPlan, ActionRun, Runbook } from '@keepwatch/shared';
 import {
+  canRelease,
   canRollBack,
+  cantBeUndone,
   currentStepIndex,
   DEMO_STEP_MS,
+  forHost,
   formatCountdown,
+  holdLabel,
   liveLine,
   paramDefaults,
   paramError,
+  paramOptions,
   planHost,
   planParams,
   RUN_POLL_MAX,
@@ -80,6 +85,40 @@ describe('params', () => {
     expect(paramDefaults(runCmd, 'media')).toEqual({ hosts: ['media'], command: '' });
   });
 
+  it('offers each host only its own services, and starts over when the host changes', () => {
+    const restart: Runbook = {
+      id: 'run-command',
+      name: 'Restart a service',
+      icon: 'restart',
+      why: 'Checks it comes back',
+      risk: 'low',
+      targets: ['web1', 'db1'],
+      snapshot: false,
+      params: [
+        {
+          key: 'unit',
+          label: 'Service',
+          kind: 'select',
+          required: true,
+          hostOptions: {
+            web1: [{ value: 'nginx.service', label: 'nginx.service' }],
+            db1: [{ value: 'postgresql.service', label: 'postgresql.service' }],
+          },
+        },
+        { key: 'note', label: 'Note', kind: 'text' },
+      ],
+    };
+    const unit = restart.params[0];
+    if (!unit) throw new Error('no param');
+    expect(paramOptions(unit, 'db1')).toEqual([{ value: 'postgresql.service', label: 'postgresql.service' }]);
+    expect(paramOptions(unit, 'other')).toEqual([]);
+    expect(paramDefaults(restart, 'web1')).toEqual({ unit: 'nginx.service', note: '' });
+    expect(forHost(restart, { unit: 'nginx.service', note: 'keep' }, 'db1')).toEqual({
+      unit: 'postgresql.service',
+      note: 'keep',
+    });
+  });
+
   it('reports the first problem in a few words', () => {
     expect(paramError(grow.params, { size: 1000 })).toBeNull();
     expect(paramError(grow.params, { size: '' })).toBe('New size needed');
@@ -106,6 +145,12 @@ describe('plan preview', () => {
     expect(runBlockedReason(false, plan, NOW)).toBe('Actions are off');
     expect(runBlockedReason(true, { ...plan, blockers: ['Guest agent off'] }, NOW)).toBe('Guest agent off');
     expect(runBlockedReason(true, plan, NOW + 600_000)).toBe('Plan expired');
+  });
+
+  it('warns when a step cannot be undone, in the runbook preview and an assistant request alike', () => {
+    expect(cantBeUndone(plan)).toBe(false);
+    const steps = plan.steps.map((step, i) => (i === 1 ? { ...step, irreversible: true } : step));
+    expect(cantBeUndone({ steps })).toBe(true);
   });
 });
 
@@ -138,6 +183,16 @@ describe('run progress', () => {
     expect(canRollBack(done, NOW + 120_000)).toBe(false);
     expect(canRollBack({ ...done, status: 'failed' }, NOW)).toBe(false);
     expect(canRollBack({ ...done, rollback: { available: false } }, NOW)).toBe(false);
+  });
+
+  it('offers release only once Keepwatch stopped checking the host', () => {
+    const failed: ActionRun = { ...baseRun, status: 'failed' };
+    expect(canRelease({ ...failed, held: 'checking' })).toBe(false);
+    expect(holdLabel({ ...failed, held: 'checking' })).toBe('Checking host');
+    expect(canRelease({ ...failed, held: 'awaiting-release' })).toBe(true);
+    expect(holdLabel({ ...failed, held: 'awaiting-release' })).toBe('Host held');
+    expect(canRelease(failed)).toBe(false);
+    expect(holdLabel(failed)).toBeUndefined();
   });
 });
 

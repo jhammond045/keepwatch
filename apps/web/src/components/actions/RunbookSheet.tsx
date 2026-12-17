@@ -6,13 +6,17 @@ import { useHosts, usePlanAction, useRun, useRunControl, useRunPlan, useServices
 import { formatBytes, formatDuration, hostDisplayName, hostGlyph } from '../../lib/format';
 import { readPowerWindow } from '../../lib/powerSchedule';
 import {
+  canRelease,
   canRollBack,
   currentStepIndex,
+  forHost,
   formatCountdown,
+  holdLabel,
   liveLine,
   type ParamValues,
   paramDefaults,
   paramError,
+  paramOptions,
   planHost,
   planParams,
   RISK_LABEL,
@@ -26,6 +30,7 @@ import {
 import { Hoot } from '../Hoot';
 import { Icon } from '../Icon';
 import { Sheet } from '../Sheet';
+import { NoUndoTag, NoUndoWarning } from './NoUndo';
 import { PowerWeek } from './PowerWeek';
 import { ScheduleDays } from './ScheduleDays';
 import { TransferReview } from './TransferReview';
@@ -104,11 +109,16 @@ function Flow({
   const [stage, setStage] = useState<Stage>(() =>
     target.runId ? { kind: 'run', runId: target.runId } : target.autoPlan ? { kind: 'planning' } : { kind: 'form' },
   );
-  const [hostId, setHostId] = useState(target.hostId ?? runbook.targets[0] ?? '');
+  const [hostId, setHost] = useState(target.hostId ?? runbook.targets[0] ?? '');
   const [values, setValues] = useState<ParamValues>(() => ({
-    ...paramDefaults(runbook, target.hostId),
+    ...paramDefaults(runbook, target.hostId ?? runbook.targets[0]),
     ...target.params,
   }));
+  // A service or container picked for one host means nothing on another.
+  const setHostId = (id: string) => {
+    if (id !== hostId) setValues((v) => forHost(runbook, v, id));
+    setHost(id);
+  };
   const planner = usePlanAction();
   const runner = useRunPlan();
   const plan = () => {
@@ -271,6 +281,7 @@ function FormStage({
       value={values[p.key]}
       onChange={(v) => set(p.key, v)}
       targets={runbook.targets}
+      hostId={hostId}
       hostName={(id) => hostDisplayName(host(id), id)}
       containers={services.filter((s) => s.hostId === hostId).map((s) => s.name)}
     />
@@ -380,6 +391,7 @@ function ParamField({
   value,
   onChange,
   targets,
+  hostId,
   hostName,
   containers,
 }: {
@@ -387,6 +399,7 @@ function ParamField({
   value: ParamValues[string] | undefined;
   onChange: (v: string | number | string[]) => void;
   targets: string[];
+  hostId: string;
   hostName: (id: string) => string;
   containers: string[];
 }) {
@@ -416,9 +429,9 @@ function ParamField({
     );
   } else if (param.kind === 'select' || param.kind === 'container') {
     const options =
-      param.kind === 'container' && !param.options
+      param.kind === 'container' && !param.options && !param.hostOptions
         ? containers.map((c) => ({ value: c, label: c }))
-        : (param.options ?? []);
+        : (paramOptions(param, hostId) ?? []);
     input = (
       <select id={id} value={str} onChange={(e) => onChange(e.target.value)}>
         <option value="">—</option>
@@ -514,6 +527,7 @@ function PlanStage({
                 ))}
               </div>
             )}
+            <NoUndoWarning plan={plan} />
             {power && <PowerWeek window={readPowerWindow(plan.params)} />}
             {transfer && <TransferReview plan={plan} runner={hostName} />}
             {!transfer && plan.dryRun && plan.dryRun.length > 0 && (
@@ -557,6 +571,7 @@ function PlanStage({
                     <Icon name={WHERE_ICON[s.where]} size={11} />
                     {s.where}
                   </span>
+                  {s.irreversible && <NoUndoTag />}
                   {s.command && <code>{s.command}</code>}
                 </li>
               ))}
@@ -738,6 +753,23 @@ function RunStage({
                   >
                     <Icon name="refresh" size={15} />
                     Roll back
+                  </button>
+                )}
+              </div>
+            )}
+            {run.held && (
+              <div className="rsnap">
+                <Icon name="lock" size={16} />
+                <b>{holdLabel(run)}</b>
+                {canRelease(run) && (
+                  <button
+                    type="button"
+                    className="btn soft sm"
+                    disabled={control.isPending}
+                    onClick={() => control.mutate({ id: run.id, verb: 'release' })}
+                  >
+                    <Icon name="unlock" size={15} />
+                    Checked, release
                   </button>
                 )}
               </div>

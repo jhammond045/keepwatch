@@ -82,6 +82,14 @@ export const actionsApi = {
     );
   },
 
+  /** Live only: demo runs never hold a host. */
+  release(id: string): Promise<ActionRoutes['POST /api/actions/runs/:id/release']> {
+    return withFallback(
+      () => post(`/api/actions/runs/${enc(id)}/release`),
+      () => getDemoRun(getDemoSet(), id),
+    );
+  },
+
   getApprovals(): Promise<ActionRoutes['GET /api/approvals']> {
     return withFallback(
       () => fetchJson('/api/approvals'),

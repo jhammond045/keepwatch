@@ -9,18 +9,22 @@ import type { PendingChange, Series } from './types';
 
 /* -------------------------------------------------------------- runbooks */
 
-export type RunbookId =
-  | 'apply-pending'
-  | 'grow-disk'
-  | 'free-space'
-  | 'update-containers'
-  | 'restart-container'
-  | 'run-command'
-  | 'power-schedule'
-  | 'start-guest'
-  | 'stop-guest'
-  | 'snapshot'
-  | 'cloud-backup';
+/** Every runbook id, at runtime too: the HTTP API and MCP validate against this one list. */
+export const RUNBOOK_IDS = [
+  'apply-pending',
+  'grow-disk',
+  'free-space',
+  'update-containers',
+  'restart-container',
+  'run-command',
+  'power-schedule',
+  'start-guest',
+  'stop-guest',
+  'snapshot',
+  'cloud-backup',
+] as const;
+
+export type RunbookId = (typeof RUNBOOK_IDS)[number];
 
 export interface RunbookParam {
   key: string;
@@ -30,6 +34,8 @@ export interface RunbookParam {
   required?: boolean;
   default?: string | number;
   options?: { value: string; label: string }[];
+  /** Choices that depend on the host: host id → options. The form shows only the picked host's. */
+  hostOptions?: Record<string, { value: string; label: string }[]>;
   /** For size/number: unit shown next to the field ("GB"). */
   unit?: string;
   min?: number;
@@ -58,7 +64,10 @@ export interface PlanStep {
   label: string;
   /** What will actually run (shown in the preview, mono). Never contains secrets. */
   command?: string;
-  where: 'hypervisor' | 'guest' | 'nas' | 'router' | 'keepwatch';
+  /** `host`: a plain Linux host over SSH (`actions.ssh`). */
+  where: 'hypervisor' | 'guest' | 'host' | 'nas' | 'router' | 'keepwatch';
+  /** Nothing can undo this step: the preview warns before approval. */
+  irreversible?: boolean;
 }
 
 export interface ActionPlan {
@@ -108,11 +117,22 @@ export interface ActionRun {
   /** ≤ 6 words ("41 GB freed", "750 → 1000 GB"). */
   result?: string;
   rollback?: { available: boolean; until?: string; snapshot?: string };
+  /** How the run reaches its host, recorded when it is created: a restart recovers it by this, not by config. */
+  via?: 'ssh';
+  /**
+   * A command's outcome is unknown, so the run's hosts stay locked. `checking`: Keepwatch is probing the host,
+   * read-only, to see whether it settled. `awaiting-release`: it could not prove that; the owner checks the host, then
+   * releases it (`POST /api/actions/runs/:id/release`).
+   */
+  held?: RunHold;
 }
+
+export type RunHold = 'checking' | 'awaiting-release';
 
 export interface ActionsView {
   runbooks: Runbook[];
   pending: PendingChange[];
+  /** Held runs first, however old, then the newest. */
   runs: ActionRun[];
   /** Whether this Keepwatch is allowed to change anything at all (config `actions.enabled`). */
   enabled: boolean;
@@ -270,6 +290,7 @@ export interface ActionRoutes {
   'GET /api/actions/runs/:id': ActionRun;
   'POST /api/actions/runs/:id/rollback': ActionRun;
   'POST /api/actions/runs/:id/cancel': ActionRun;
+  'POST /api/actions/runs/:id/release': ActionRun;
   'GET /api/approvals': Approval[];
   /** Body: { decision: 'approve' | 'deny' }. */
   'POST /api/approvals/:id': Approval;

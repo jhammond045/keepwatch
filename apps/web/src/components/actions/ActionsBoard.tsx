@@ -2,7 +2,15 @@ import type { ActionRun, ActionsView, PendingChange, Runbook } from '@keepwatch/
 import { type CSSProperties, useState } from 'react';
 import { useApprovals, useHosts } from '../../api/queries';
 import { formatTimeAgo, hostDisplayName } from '../../lib/format';
-import { isRunActive, RISK_LABEL, RISK_TONE, RUN_STATUS, runbookIcon, runbooksForHost } from '../../lib/runFlow';
+import {
+  holdLabel,
+  isRunActive,
+  RISK_LABEL,
+  RISK_TONE,
+  RUN_STATUS,
+  runbookIcon,
+  runbooksForHost,
+} from '../../lib/runFlow';
 import { Hoot } from '../Hoot';
 import { Icon } from '../Icon';
 import { ApprovalStrip } from './Approvals';
@@ -149,7 +157,7 @@ function RunHistory({
             <span className="hr">
               <small>{formatTimeAgo(r.finishedAt ?? r.startedAt ?? r.createdAt)}</small>
               <span className={`chip${r.status === 'done' ? '' : ` t-${st.tone}`}`}>
-                {r.status === 'done' && r.result ? r.result : st.label}
+                {holdLabel(r) ?? (r.status === 'done' && r.result ? r.result : st.label)}
               </span>
             </span>
           </button>

@@ -6,6 +6,7 @@ import { useAppContext } from '../../context/AppContext';
 import { formatBytes, formatDuration } from '../../lib/format';
 import { readPowerWindow } from '../../lib/powerSchedule';
 import { RISK_LABEL } from '../../lib/runFlow';
+import { NoUndoTag, NoUndoWarning } from '../actions/NoUndo';
 import { PowerWeek } from '../actions/PowerWeek';
 import { TransferReview } from '../actions/TransferReview';
 import { Hoot } from '../Hoot';
@@ -106,6 +107,7 @@ export function RequestDetails({ request: a, close }: { request: Approval; close
       />
       {plan && (review || !pending) && (
         <>
+          <NoUndoWarning plan={plan} />
           {plan.runbookId === 'power-schedule' && <PowerWeek window={readPowerWindow(plan.params)} />}
           {plan.runbookId === 'cloud-backup' ? (
             <TransferReview plan={plan} runner={plan.hostId} receipt={!pending} />
@@ -131,6 +133,7 @@ export function RequestDetails({ request: a, close }: { request: Approval; close
                   <i>{i + 1}</i>
                   {step.label}
                   <span className="where">{step.where}</span>
+                  {step.irreversible && <NoUndoTag />}
                   {step.command && (
                     <code>{review && pending && !expired ? step.command : displaySummary(step.command)}</code>
                   )}
