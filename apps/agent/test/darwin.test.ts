@@ -16,6 +16,7 @@ import { commandRunner, resolveTool, rootControlled } from '../src/run';
 import { addPeers } from '../src/sources';
 import {
   darwinDfOut,
+  darwinMixedMountOut,
   darwinMountOut,
   darwinOutputs,
   disk0Out,
@@ -231,6 +232,16 @@ test('smartctl, docker and socketfilterfw come from their own directories, on ma
   expect(resolveTool('socketfilterfw', (f) => f === '/usr/libexec/ApplicationFirewall/socketfilterfw', 'darwin')).toBe(
     '/usr/libexec/ApplicationFirewall/socketfilterfw',
   );
+});
+
+test('mounts: one per APFS container, but every partition of a plain disk', () => {
+  expect(parseDarwinMounts(darwinMixedMountOut)).toEqual([
+    { mount: '/', type: 'apfs' },
+    { mount: '/Volumes/CAMERA', type: 'msdos' },
+    { mount: '/Volumes/Archive', type: 'exfat' },
+    { mount: '/Volumes/Old Mac', type: 'hfs' },
+    { mount: '/Volumes/Projects', type: 'apfs' },
+  ]);
 });
 
 test('as root, a tool from Homebrew or /usr/local is only used when root controls its whole path', () => {
