@@ -22,7 +22,7 @@ import {
 } from 'node:crypto';
 import { z } from 'zod';
 import type { Fetch, RecordData } from './http';
-import { readCapped, record } from './http';
+import { discard, readCapped, record } from './http';
 import { CollectorError } from './types';
 
 /** Admin forms this client may read. Each is only ever called with `operation: "read"`. */
@@ -163,17 +163,11 @@ export class DecoClient {
     return { response, stop };
   }
 
-  /** Drops an answer whose body is not wanted: aborts its request, then cancels the body. */
-  private static discard({ response, stop }: Sent) {
-    stop.abort();
-    return response.body?.cancel().catch(() => {});
-  }
-
   private async json(sent: Sent): Promise<unknown> {
     const { timeoutMs = 10_000 } = this.options;
     const { response, stop } = sent;
     if (response.status !== 200) {
-      await DecoClient.discard(sent);
+      await discard(response, stop);
       if (response.status === 401 || response.status === 403) {
         throw new DecoSessionError(`TP-Link router returned HTTP ${response.status}`);
       }
@@ -290,7 +284,8 @@ export class DecoClient {
     try {
       // Not tied to the run's signal: end the session even when the run was cancelled.
       const body = this.seal(session, { operation: 'logout' }, false);
-      await DecoClient.discard(await this.post(LOGOUT_FORM, body, session, AbortSignal.timeout(5_000)));
+      const { response, stop } = await this.post(LOGOUT_FORM, body, session, AbortSignal.timeout(5_000));
+      await discard(response, stop);
     } catch {
       // Nothing else to do.
     }

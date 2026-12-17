@@ -9,6 +9,7 @@ import {
   SourceRequestError,
   sourceJson,
 } from '../src/collectors/http';
+import { endlessBody } from './loopback.fakes';
 
 /** What Bun's fetch throws: an Error (Bun 1.3) or a TypeError (Bun 1.4) with a `code`. */
 const bunError = (Kind: ErrorConstructor | TypeErrorConstructor, code: string) =>
@@ -152,64 +153,40 @@ test('maxBytes cuts off a chunked body without Content-Length and cancels it', a
   expect(await read(async () => Response.json({ ok: true, pad: 'x'.repeat(10_000) }))).toBe('no error');
 });
 
-/**
- * A loopback server that answers with `status` and a chunked body (no Content-Length) it keeps writing, 16 KiB a
- * millisecond, until the client closes the connection or 64 MB have gone.
- */
-async function endlessChunked(status: string) {
-  const state = { written: 0, closed: false, head: '' };
-  const url = await tcp((socket) => {
-    socket.on('error', () => undefined);
-    socket.on('close', () => {
-      state.closed = true;
-    });
-    socket.once('data', () => {
-      state.head = `HTTP/1.1 ${status}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n`;
-      socket.write(state.head);
-      const chunk = Buffer.alloc(16 * 1024, 32);
-      const timer = setInterval(() => {
-        if (socket.destroyed || state.written > 64 * 1024 * 1024) return clearInterval(timer);
-        socket.write(`${chunk.length.toString(16)}\r\n`);
-        socket.write(chunk);
-        socket.write('\r\n');
-        state.written += chunk.length;
-      }, 1);
-    });
-  });
-  /** Waits up to a second for the client to close, then says whether it did. */
-  const closes = async () => {
-    for (let i = 0; i < 100 && !state.closed; i++) await Bun.sleep(10);
-    return state.closed;
-  };
-  return { url, state, closes };
-}
-
 test('maxBytes closes a real chunked response without Content-Length', async () => {
-  const server = await endlessChunked('200 OK');
-  const error = await sourceJson('Example', fetch, server.url, ok, new AbortController().signal, {
-    maxBytes: 64 * 1024,
-  }).catch((e: unknown) => e);
-  expect(server.state.head).not.toContain('Content-Length');
-  expect(error).toBeInstanceOf(SourceRequestError);
-  expect((error as SourceRequestError).reason).toBe('too-large');
-  // The connection closes right after the limit, far short of the 64 MB the server would send.
-  expect(await server.closes()).toBe(true);
-  expect(server.state.written).toBeLessThan(16 * 1024 * 1024);
+  // endlessBody without a length sends a chunked body: there is no Content-Length to refuse it up front.
+  const server = await endlessBody('200 OK');
+  try {
+    const error = await sourceJson('Example', fetch, server.url, ok, new AbortController().signal, {
+      maxBytes: 64 * 1024,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SourceRequestError);
+    expect((error as SourceRequestError).reason).toBe('too-large');
+    // The connection closes right after the limit, far short of the 64 MB the server would send.
+    expect(await server.closes()).toBe(true);
+    expect(server.state.written).toBeLessThan(16 * 1024 * 1024);
+  } finally {
+    await server.stop();
+  }
 });
 
 test('an HTTP error closes the connection instead of downloading its body', async () => {
   // Bun 1.3 keeps downloading a cancelled body in the background (about 1.4 MB in 350 ms here) unless the request
   // is aborted too.
-  const server = await endlessChunked('500 Internal Server Error');
-  const error = await sourceJson('Example', fetch, server.url, ok, new AbortController().signal, {
-    maxBytes: 64 * 1024,
-  }).catch((e: unknown) => e);
-  expect(error).toBeInstanceOf(SourceHttpError);
-  expect((error as SourceHttpError).code).toBe(500);
-  expect((error as Error).message).toBe('Example returned HTTP 500');
-  expect(await server.closes()).toBe(true);
-  const written = server.state.written;
-  await Bun.sleep(100);
-  expect(server.state.written).toBe(written);
-  expect(written).toBeLessThan(1024 * 1024);
+  const server = await endlessBody('500 Internal Server Error');
+  try {
+    const error = await sourceJson('Example', fetch, server.url, ok, new AbortController().signal, {
+      maxBytes: 64 * 1024,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SourceHttpError);
+    expect((error as SourceHttpError).code).toBe(500);
+    expect((error as Error).message).toBe('Example returned HTTP 500');
+    expect(await server.closes()).toBe(true);
+    const written = server.state.written;
+    await Bun.sleep(100);
+    expect(server.state.written).toBe(written);
+    expect(written).toBeLessThan(1024 * 1024);
+  } finally {
+    await server.stop();
+  }
 });
