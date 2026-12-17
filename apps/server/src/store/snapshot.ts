@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { DemoSet } from '@keepwatch/fixtures';
 import { agents as demoAgents, demoSchedules } from '@keepwatch/fixtures/actions';
-import { security as demoSecurity } from '@keepwatch/fixtures/api';
+import { security as demoSecurity, mutes as demoStartMutes } from '@keepwatch/fixtures/api';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
   ActionPlan,
@@ -20,6 +20,8 @@ import type {
   LogsQuery,
   LogsView,
   Monitor,
+  Mute,
+  MutesView,
   NetworkView,
   SecurityView,
   Series,
@@ -46,6 +48,19 @@ import { Scheduler } from '../collectors/scheduler';
 import { synologyCollector } from '../collectors/synology';
 import type { Collection, Collector } from '../collectors/types';
 import type { AppInput, AppPatch, Config } from '../config';
+import {
+  activeMutes,
+  aliasMap,
+  configMutes,
+  type HostAliases,
+  hostMuteFor,
+  type MuteInput,
+  muteId,
+  nextExpiry,
+  sameTargetMute,
+  splitFindings,
+  suppressNotification,
+} from '../mutes';
 import { buildNetworkView } from '../network';
 import { createNotifier, type Notifier } from '../notify';
 import { notifySchema } from '../notify/config';
@@ -81,8 +96,12 @@ type Snapshot = {
   backups: BackupsView;
   findings: ApiRoutes['GET /api/findings'];
   collectors: CollectorStatus[];
+  mutes: MutesView;
   metricIds?: Map<string, string>;
 };
+
+/** setTimeout's longest delay (~24.8 days). */
+const MAX_DELAY = 2 ** 31 - 1;
 
 const hasValues = (series: Series) => series.values.some((value) => value !== null);
 const nonEmpty = (series: Series) => (hasValues(series) ? series : undefined);
@@ -148,6 +167,19 @@ export class Keepwatch {
   /** Demo cloud backup: switches flipped and syncs run this session. Only for the current demo set. */
   private demoCloud = { on: new Map<string, boolean>(), jobs: [] as BackupJob[] };
   private lastMaintenance = -Infinity;
+  /** Rebuilds when the next mute ends, so its findings come back on time. */
+  private muteTimer?: ReturnType<typeof setTimeout>;
+  /** Demo mutes, per set like the browser demo's, for this process only. */
+  private readonly demoMutes: Record<DemoSet, Mute[]> = {
+    typical: demoStartMutes('typical'),
+    incident: demoStartMutes('incident'),
+  };
+  /**
+   * Beszel systems matched to Proxmox guests, saved in keepwatch.db, so a mute follows the host while one source is
+   * away, across restarts too. Keyed `system\nguest`.
+   */
+  private aliasPairs = new Map<string, [string, string]>();
+  private hostAliases: HostAliases = new Map();
   private readonly logStore: LogStore;
   readonly actions: ActionEngine;
   readonly assistantStore: Assistant;
@@ -166,6 +198,8 @@ export class Keepwatch {
   ) {
     const dataDir = config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir;
     this.history = new History(dataDir, option.memory);
+    this.aliasPairs = new Map(this.history.hostAliases().map((pair) => [pair.join('\n'), pair]));
+    this.hostAliases = aliasMap(this.aliasPairs.values());
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory);
     // One report per half server interval per host.
@@ -233,6 +267,9 @@ export class Keepwatch {
       publicUrl: config.server.public_url,
       demo: config.mode === 'demo',
       log: (line) => console.warn(line),
+      // Asked right before each send, and when a finding clears.
+      suppress: (subject) =>
+        suppressNotification(subject, activeMutes(this.snapshot.mutes.mutes, new Date()), this.hostAliases),
     });
     this.assistantStore = new Assistant(config, { dataDir, memory: option.memory });
     this.configured = configApps(config.apps);
@@ -293,6 +330,7 @@ export class Keepwatch {
       this.maintain(new Date(), false);
     }
     this.snapshot = this.build(new Date());
+    this.watchMutes(new Date());
     this.scheduler = new Scheduler(
       enabled,
       {
@@ -306,12 +344,13 @@ export class Keepwatch {
 
   start() {
     this.scheduler.start();
-    // The snapshot is built: send what an earlier run left waiting, then keep its wake-up timer.
+    // The snapshot, mutes and host aliases are ready: send what an earlier run left waiting, then keep its timer.
     if (this.notifies) this.notifier.start();
   }
 
   async close() {
     await this.scheduler.stop();
+    clearTimeout(this.muteTimer);
     // Running actions finish their undo (and log it) before the stores close.
     await this.actions.close();
     this.cloud.close();
@@ -483,6 +522,40 @@ export class Keepwatch {
     return true;
   }
 
+  /** Mutes a host or a finding Keepwatch shows now. Undefined when there is no such host or finding. */
+  mute(input: MuteInput): Mute | undefined {
+    const { hostId, findingId } = input;
+    const { details, findings, mutes } = this.snapshot;
+    const known = hostId
+      ? details.some(({ id }) => id === hostId)
+      : [...findings, ...mutes.findings].some(({ id }) => id === findingId);
+    if (!known) return undefined;
+    const mute = { id: muteId(input), ...input, at: new Date().toISOString() };
+    if (this.config.mode === 'demo') {
+      this.demoMutes[this.set] = [...this.demoMutes[this.set].filter(({ id }) => id !== mute.id), mute];
+    } else this.history.mute(mute);
+    this.publish(new Date());
+    return mute;
+  }
+
+  /** False when there is no saved mute with that id. Config mutes stay until removed from the config. */
+  unmute(id: string) {
+    if (this.config.mode === 'demo') {
+      const before = this.demoMutes[this.set];
+      this.demoMutes[this.set] = before.filter((mute) => mute.id !== id);
+      if (this.demoMutes[this.set].length === before.length) return false;
+    } else if (!this.history.unmute(id)) return false;
+    this.publish(new Date());
+    return true;
+  }
+
+  /** Saved mutes still in force. The demo keeps its own per set, like the browser demo. */
+  private savedMutes(now: Date): Mute[] {
+    if (this.config.mode !== 'demo') return this.history.mutes(now);
+    this.demoMutes[this.set] = activeMutes(this.demoMutes[this.set], now);
+    return this.demoMutes[this.set];
+  }
+
   metrics(id: string, metric: string, stepSeconds: 60 | 3600 | 86400, samples: number): Series {
     if (this.config.mode === 'live') {
       return this.liveSeries(id, this.snapshot.metricIds?.get(id), metric, stepSeconds, samples, epoch(new Date()));
@@ -578,21 +651,88 @@ export class Keepwatch {
   private publish(now: Date) {
     const before = this.snapshot;
     const after = this.build(now);
+    const differs = (area: keyof Snapshot) => JSON.stringify(before[area]) !== JSON.stringify(after[area]);
     const changed = eventAreas.filter((area) => {
-      if (area === 'hosts') return JSON.stringify(before.details) !== JSON.stringify(after.details);
-      return JSON.stringify(before[area]) !== JSON.stringify(after[area]);
+      if (area === 'hosts') return differs('details');
+      // Mutes travel with findings: a mute on a cleared finding or a quiet host changes no finding.
+      if (area === 'findings') return differs('findings') || differs('mutes');
+      return differs(area);
     });
     this.snapshot = after;
+    this.watchMutes(now);
     if (this.notifies)
       void this.notifier
-        .onSnapshot(after.findings, this.actions.approvals())
+        .onSnapshot(after.findings, this.actions.approvals(), after.mutes.findings)
         .catch((error: unknown) =>
           console.warn(`notify: snapshot failed (${error instanceof Error ? error.name : 'error'})`),
         );
     if (changed.length) this.emit({ type: 'snapshot', at: now.toISOString(), changed });
   }
 
+  /**
+   * Saves new system-guest matches. A saved pair is retired when the system now matches another guest, or when both
+   * its ids are reported again and no longer match each other. A source that is away proves nothing, so an outage
+   * alone keeps the pair.
+   */
+  private learnAliases(guests: string[], systems: string[], matched: ReadonlyMap<string, string>) {
+    const reported = new Set([...guests, ...systems]);
+    const add = [...matched].filter((pair) => !this.aliasPairs.has(pair.join('\n')));
+    const retire = [...this.aliasPairs.values()].filter(([system, guest]) => {
+      const now = matched.get(system);
+      if (now !== undefined) return now !== guest;
+      return reported.has(system) && reported.has(guest);
+    });
+    if (!add.length && !retire.length) return;
+    this.history.updateHostAliases(add, retire);
+    for (const pair of retire) this.aliasPairs.delete(pair.join('\n'));
+    for (const pair of add) this.aliasPairs.set(pair.join('\n'), pair);
+    this.hostAliases = aliasMap(this.aliasPairs.values());
+  }
+
+  /** The keepwatch.yaml mute on the same host or finding as `input`, under any id of that host. */
+  configMuteFor(input: MuteInput): Mute | undefined {
+    const { findings, mutes } = this.snapshot;
+    const finding = input.findingId
+      ? [...findings, ...mutes.findings].find(({ id }) => id === input.findingId)
+      : undefined;
+    const config = activeMutes(configMutes(this.config.mutes), new Date());
+    return sameTargetMute(input, config, this.hostAliases, finding);
+  }
+
+  private watchMutes(now: Date) {
+    clearTimeout(this.muteTimer);
+    const wait = nextExpiry(this.snapshot.mutes.mutes, now);
+    if (wait === undefined) return;
+    this.muteTimer = setTimeout(() => this.publish(new Date()), Math.min(wait + 1000, MAX_DELAY));
+    this.muteTimer.unref?.();
+  }
+
+  /** Muted findings leave Needs you, alerts and the host count, and are listed under `mutes`. */
   private build(now: Date): Snapshot {
+    const raw = this.collect(now);
+    const mutes = activeMutes([...configMutes(this.config.mutes), ...this.savedMutes(now)], now);
+    if (!mutes.length) return raw;
+    const { active, muted } = splitFindings(raw.findings, mutes, this.hostAliases);
+    const hostMute = (id: string) => hostMuteFor(id, mutes, this.hostAliases);
+    const details = raw.details.map((host) => ({ ...host, muted: hostMute(host.id) }));
+    const hosts = raw.hosts.map((host) => ({ ...host, muted: hostMute(host.id) }));
+    const counted = hosts.filter((host) => !host.muted);
+    return {
+      ...raw,
+      overview: {
+        ...raw.overview,
+        findings: active,
+        hosts: { up: counted.filter(hostUp).length, total: counted.length },
+        hostSummaries: raw.overview.hostSummaries.map((host) => ({ ...host, muted: hostMute(host.id) })),
+      },
+      hosts,
+      details,
+      findings: active,
+      mutes: { mutes, findings: muted },
+    };
+  }
+
+  private collect(now: Date): Snapshot {
     const generatedAt = now.toISOString();
     const ignored = this.history.ignoredSuggestions();
     if (this.config.mode === 'demo') {
@@ -626,6 +766,7 @@ export class Keepwatch {
         backups: { ...backups, items, jobs: [...jobs, ...backups.jobs] },
         findings,
         collectors,
+        mutes: { mutes: [], findings: [] },
       };
     }
 
@@ -636,6 +777,11 @@ export class Keepwatch {
       this.collection.get('beszel')?.hosts ?? [],
     );
     const { guestIds, metricIds } = merged;
+    this.learnAliases(
+      (this.collection.get('proxmox')?.hosts ?? []).map(({ id }) => id),
+      (this.collection.get('beszel')?.hosts ?? []).map(({ id }) => id),
+      guestIds,
+    );
     // NAS and router hosts come from their own collectors; Proxmox/Beszel hosts win on id clashes.
     const extraHosts = ['synology', 'asus'].flatMap((id) => this.collection.get(id)?.hosts ?? []);
     const known = [...merged.hosts, ...extraHosts.filter((h) => !merged.hosts.some((m) => m.id === h.id))];
@@ -812,6 +958,7 @@ export class Keepwatch {
       backups,
       findings,
       collectors: [...this.statuses.values()],
+      mutes: { mutes: [], findings: [] },
       metricIds,
     };
   }

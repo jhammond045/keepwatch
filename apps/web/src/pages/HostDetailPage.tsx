@@ -108,6 +108,7 @@ export function HostDetailPage() {
                     : host.uptimeSeconds != null
                       ? formatDuration(host.uptimeSeconds)
                       : 'Online',
+                host.muted && 'Muted',
               ]
                 .filter(Boolean)
                 .join(' · ')}

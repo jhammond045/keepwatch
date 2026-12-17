@@ -206,6 +206,41 @@ Apps for the launcher that discovery can't find. A list of:
 | `pinned` | bool | `false` | Pin to the top of the launcher. |
 | `note` | text | none | Up to 2000 characters. |
 
+## `mutes`
+
+Findings or hosts to keep quiet, for example a device you unplugged on purpose. A muted finding leaves **Needs you**
+and notifications, and is listed under **Muted** at the bottom of **Needs you** with every mute in force, even one
+whose finding has cleared. A muted host also leaves the overview's host count; the **Hosts** page still lists and
+counts it, marked **Muted**. Muting one finding changes no count. You can also mute from the UI: **Mute** on a finding
+or on a host's **Needs you** panel; in live mode that needs an owner password, like actions. Mutes set here show
+**Set in config** in the UI and can't be saved again from it; remove them here to unmute. A list of:
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `host` | host id | one of `host` or `finding` | Mutes every finding of this host. The id is in the host page URL. |
+| `finding` | finding id | one of `host` or `finding` | Mutes one finding. MCP `findings.list` shows the ids. |
+| `until` | date or time | none | When the mute ends: `2027-01-31` (start of that day, UTC) or `2027-01-31T09:00:00+10:00`. Without it, it lasts until you remove it. |
+| `note` | text | none | Why, up to 200 characters. |
+
+```yaml
+mutes:
+  - { host: spare-ap, note: Unplugged on purpose }
+  - { finding: "pve:disk:disk", until: 2027-01-31 }
+```
+
+When a mute ends, its finding comes back on its own. It alerts again only if it first appeared, or got worse, while
+muted, or moved between a guest's Proxmox and Beszel ids while muted; see
+[notifications](notifications.md#what-gets-sent).
+
+A host mute covers findings about that host only. A finding that spans hosts, such as UPnP ports or public sites
+without a login, belongs to no host, so it stays until you mute it by its own id. A host's **Needs you** panel offers
+**Mute** even when nothing is wrong, for planned maintenance. When a Proxmox guest is matched to a Beszel system, mutes
+follow it under either id, so it stays muted if Proxmox stops reporting it. Keepwatch remembers each match in
+`keepwatch.db`, across restarts, and forgets it once the system matches another guest, or both ids are reported
+again without matching. A source that is only away keeps the match. A mute here also
+covers the same host or finding under its other id, so the UI can't save a second one through it. In demo mode,
+mutes are kept per demo set until restart.
+
 ## `mcp`
 
 | Key | Type | Default | What |

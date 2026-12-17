@@ -11,6 +11,29 @@ Keepwatch can tell you when something needs you, so you don't have to keep the p
 - **An approval waiting**, when the assistant or a schedule asks to run something. Turn off with `approvals: false`.
 - **A resolved finding**, when one has been gone for 15 minutes. Off unless `resolved: true`.
 
+A [muted](configuration.md#mutes) finding, or any finding of a muted host, sends nothing. Keepwatch checks mutes
+right before each message goes, so a message still waiting (held for quiet hours or over the rate limit) is dropped
+if its finding or host is muted by then, and a digest or summary goes without it. A muted finding still counts as
+there: muting it never sends "resolved", and when the mute ends it is not sent again as new. If it cleared while
+muted, it is forgotten without a resolved message, even if the mute ends before the 15 minutes are up. What you were
+never told is sent once the mute ends: a finding that first appeared, or rose in severity, while muted.
+
+Whether a waiting message is muted is decided from what it was about when it was queued: its finding id and its host.
+A finding mute drops messages about that finding. A host mute drops messages about that host's findings, under any of
+its ids, and nothing else: findings that span hosts, such as UPnP ports or public sites without a login, carry no
+host, so only a mute on the finding itself silences them. That holds for messages and findings recorded by earlier
+versions too, which gave these findings the host of one forward.
+
+Known limitation: a host mute follows a Proxmox guest to the Beszel system matched to it, but for notifications each
+id is its own finding. If an outage moves from one id to the other while muted (Proxmox stops reporting the guest
+and Beszel goes on reporting it), it alerts once more under the new id when the mute ends. Keepwatch never carries
+what was sent from one id to the other, since the system may later match a different guest, whose alerts must not
+be silenced by the old one's.
+
+Findings recorded before Keepwatch kept host ids have no known host. One that clears before it is seen again is
+forgotten without a resolved message, and while any mute is in force, messages held from that version are dropped,
+since no mute can be ruled out for them. Held approvals always go.
+
 Each message has a short title, one to three evidence lines, and a link to the page when `server.public_url` is
 set. Sent ids, recent send times and every message not sent yet are kept in `<data_dir>/notify.db`, so a restart
 neither sends them again, loses them, nor resets the rate limit. A change is recorded and queued together, so it is
@@ -44,7 +67,8 @@ before the queue.
 ## Rate limit
 
 At most 10 messages go out in any 10 minutes. When more are waiting, the last free slot carries one summary
-("6 more alerts") instead. Messages that arrive while the window is full wait for room.
+("6 more alerts") instead. Messages that arrive while the window is full wait for room. A message dropped because of
+a mute takes no slot.
 
 ## Setup
 

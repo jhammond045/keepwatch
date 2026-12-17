@@ -15,6 +15,10 @@ import type {
   LogsQuery,
   LogsView,
   Monitor,
+  Mute,
+  MutedFinding,
+  MuteInput,
+  MutesView,
   NetworkView,
   OverviewView,
   ServiceSummary,
@@ -76,19 +80,74 @@ const withCloud = (set: DemoSet, item: BackupItem): BackupItem => ({
   cloud: clouds[set].on.get(item.id) ?? item.cloud,
 });
 
+/** Browser-demo mutes per set, kept for this page load only, like the server demo's. Ends are checked on every read. */
+const mutes: Record<DemoSet, Mute[]> = {
+  typical: fixturesApi.mutes('typical'),
+  incident: fixturesApi.mutes('incident'),
+};
+
+function liveMutes(set: DemoSet): Mute[] {
+  mutes[set] = mutes[set].filter((m) => !m.until || Date.parse(m.until) > Date.now());
+  return mutes[set];
+}
+
+const withMute = <T extends HostSummary>(set: DemoSet, host: T): T => ({
+  ...host,
+  muted: liveMutes(set).find((m) => m.hostId === host.id),
+});
+
+function splitDemoFindings(set: DemoSet): { active: Finding[]; muted: MutedFinding[] } {
+  const active: Finding[] = [];
+  const muted: MutedFinding[] = [];
+  for (const finding of fixturesApi.findings(set)) {
+    const list = liveMutes(set);
+    const mute =
+      list.find((m) => m.findingId === finding.id) ??
+      (finding.hostId ? list.find((m) => m.hostId === finding.hostId) : undefined);
+    if (mute) muted.push({ ...finding, muteId: mute.id });
+    else active.push(finding);
+  }
+  return { active, muted };
+}
+
+export function getDemoMutes(set: DemoSet): MutesView {
+  return { mutes: liveMutes(set), findings: splitDemoFindings(set).muted };
+}
+
+export function muteDemo(input: MuteInput, set: DemoSet): Mute {
+  const id = input.hostId ? `host:${input.hostId}` : `finding:${input.findingId}`;
+  const mute: Mute = { id, ...input, at: new Date().toISOString() };
+  mutes[set] = [...liveMutes(set).filter((m) => m.id !== id), mute];
+  return mute;
+}
+
+export function unmuteDemo(id: string, set: DemoSet): { ok: true } {
+  mutes[set] = liveMutes(set).filter((m) => m.id !== id);
+  return { ok: true };
+}
+
 export function getDemoOverview(set: DemoSet): OverviewView {
   const view = fixturesApi.overview(set);
   const items = getDemoBackups(set).items;
-  return { ...view, offsite: { covered: items.filter((b) => b.cloud).length, total: items.length } };
+  const hostSummaries = view.hostSummaries.map((h) => withMute(set, h));
+  const counted = hostSummaries.filter((h) => !h.muted);
+  const up = counted.filter((h) => h.status !== 'down' && h.status !== 'unknown').length;
+  return {
+    ...view,
+    findings: splitDemoFindings(set).active,
+    hostSummaries,
+    hosts: liveMutes(set).some((m) => m.hostId) ? { up, total: counted.length } : view.hosts,
+    offsite: { covered: items.filter((b) => b.cloud).length, total: items.length },
+  };
 }
 
 export function getDemoHosts(set: DemoSet): HostSummary[] {
-  return fixturesApi.hosts(set);
+  return fixturesApi.hosts(set).map((h) => withMute(set, h));
 }
 
 export function getDemoHostDetail(id: string, set: DemoSet): HostDetail | undefined {
   const detail = fixturesApi.hostDetail(id, set);
-  return detail && { ...detail, backups: detail.backups?.map((b) => withCloud(set, b)) };
+  return detail && withMute(set, { ...detail, backups: detail.backups?.map((b) => withCloud(set, b)) });
 }
 
 export function getDemoServices(set: DemoSet): ServiceSummary[] {
@@ -195,7 +254,7 @@ export function getDemoBackups(set: DemoSet): BackupsView {
 }
 
 export function getDemoFindings(set: DemoSet): Finding[] {
-  return fixturesApi.findings(set);
+  return splitDemoFindings(set).active;
 }
 
 export function getDemoCollectors(set: DemoSet): CollectorStatus[] {

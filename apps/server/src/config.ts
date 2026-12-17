@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { cloudBackupSchema } from './cloud';
+import { muteConfig } from './mutes';
 import { notifySchema } from './notify/config';
 import { securitySchema } from './security/config';
 
@@ -261,6 +262,8 @@ const configSchema = z
       })
       .prefault({}),
     apps: z.array(appInput).default([]),
+    /** Findings or hosts to keep out of Needs you and alerts. */
+    mutes: z.array(muteConfig).max(500).default([]),
     mcp: z
       .object({
         enabled: z.boolean().default(true),

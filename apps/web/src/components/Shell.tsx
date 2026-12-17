@@ -1,7 +1,7 @@
 import type { Finding } from '@keepwatch/shared';
 import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useApprovals, useApps, useFindings, useHosts, useMonitors } from '../api/queries';
+import { useApprovals, useApps, useFindings, useHosts, useMonitors, useMuteExpiry, useMutes } from '../api/queries';
 import { useAppContext } from '../context/AppContext';
 import { findingDrift } from '../lib/findings';
 import { hostDisplayName, type IconName } from '../lib/format';
@@ -68,6 +68,8 @@ export function Shell({ title, tabs, children }: { title: ReactNode; tabs?: Reac
   const navigate = useNavigate();
   const { mode, demoSet, toggleDemoSet, toast, dark, setDark } = useAppContext();
   const { data: findings = [] } = useFindings();
+  const { data: mutes } = useMutes();
+  useMuteExpiry();
   const { data: approvals } = useApprovals();
   const { data: appData } = useApps();
   const { data: checks } = useMonitors();
@@ -250,6 +252,8 @@ export function Shell({ title, tabs, children }: { title: ReactNode; tabs?: Reac
         hostName={hostName}
         onClose={close}
         drifts={checks?.drifts ?? []}
+        muted={mutes?.findings}
+        mutes={mutes?.mutes}
         onPick={setPanel}
       >
         {!!pending.length && <h3>Approvals</h3>}

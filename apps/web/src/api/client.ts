@@ -1,6 +1,6 @@
 import type { DemoSet } from '@keepwatch/fixtures';
 import { security as demoSecurity } from '@keepwatch/fixtures/api';
-import type { ApiRoutes } from '@keepwatch/shared';
+import type { ApiRoutes, MuteInput } from '@keepwatch/shared';
 import {
   acceptDemoSuggestion,
   type CreateAppInput,
@@ -12,11 +12,14 @@ import {
   getDemoHostDetail,
   getDemoHosts,
   getDemoMonitors,
+  getDemoMutes,
   getDemoOverview,
   getDemoServices,
   ignoreDemoSuggestion,
+  muteDemo,
   type PatchAppInput,
   patchDemoApp,
+  unmuteDemo,
 } from './demoStore';
 
 export type RuntimeMode = 'live' | 'demo';
@@ -311,6 +314,27 @@ export const apiClient = {
     return withFallback(
       () => fetchJson<ApiRoutes['GET /api/findings']>('/api/findings'),
       () => getDemoFindings(currentDemoSet),
+    );
+  },
+
+  getMutes(): Promise<ApiRoutes['GET /api/mutes']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/mutes']>('/api/mutes'),
+      () => getDemoMutes(currentDemoSet),
+    );
+  },
+
+  mute(input: MuteInput): Promise<ApiRoutes['POST /api/mutes']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['POST /api/mutes']>('/api/mutes', { method: 'POST', body: JSON.stringify(input) }),
+      () => muteDemo(input, currentDemoSet),
+    );
+  },
+
+  unmute(id: string): Promise<ApiRoutes['DELETE /api/mutes/:id']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['DELETE /api/mutes/:id']>(`/api/mutes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+      () => unmuteDemo(id, currentDemoSet),
     );
   },
 

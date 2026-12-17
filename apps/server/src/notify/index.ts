@@ -12,6 +12,14 @@
  * message is queued and again before anything goes. A rate slot is taken (and kept in `notify.db`) when a message is
  * tried, and its rows leave the outbox only after the attempt. Each message is tried once: a failed channel is
  * logged, not retried. A restart in the middle of a send sends that message again.
+ *
+ * Mutes: a muted finding still counts as present, so muting never resolves it and unmuting never makes it new. A
+ * finding first seen, or risen, while muted is recorded only once unmuted, so it alerts then. Whether a message is
+ * muted is only ever decided by `suppress`, from what the message itself recorded (its finding and host), right
+ * before it goes and when a finding clears: a finding that clears while muted is forgotten without a resolved
+ * message, and so is one recorded before v3 that clears before it is seen again (its host is unknown). So is one
+ * that was muted when it first went missing, even if the mute ends before it counts as resolved. Findings that span
+ * hosts (`HOSTLESS_FINDINGS`) never have a host, whatever an older release recorded for them.
  */
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
@@ -19,6 +27,12 @@ import { join } from 'node:path';
 import type { Approval, Finding, NotifyResult, NotifyView, Severity } from '@keepwatch/shared';
 import { type ChannelResult, channelHost, type Fetch, type Message, type MessageType, send } from './channels';
 import type { NotifyConfig } from './config';
+
+/**
+ * Findings that span hosts and so carry none. Releases before mutes gave them the host of one forward; that host is
+ * ignored by id, so a host mute never hides the part another host caused, in rows of any age.
+ */
+export const HOSTLESS_FINDINGS: ReadonlySet<string> = new Set(['network:nologin', 'network:upnp']);
 
 export type { NotifyResult, NotifyView } from '@keepwatch/shared';
 export { type NotifyConfig, notifySchema } from './config';
@@ -62,7 +76,8 @@ export interface NotifierDeps {
 export interface Notifier {
   /** Sends what an earlier run left waiting. Only the process that notifies calls it, once its state is ready. */
   start(): void;
-  onSnapshot(findings: readonly Finding[], approvals: readonly Approval[]): Promise<void>;
+  /** `muted`: findings a mute hides. They stay known (never resolved, never new again); none is recorded as new. */
+  onSnapshot(findings: readonly Finding[], approvals: readonly Approval[], muted?: readonly Finding[]): Promise<void>;
   /** Owner's "Send test": every channel, now, ignoring quiet hours and the rate limit. */
   test(): Promise<NotifyResult>;
   view(): NotifyView;
@@ -90,6 +105,11 @@ const MIGRATIONS = [
    );
    CREATE INDEX outbox_held ON outbox (held, id);
    CREATE TABLE sent (at INTEGER NOT NULL);`,
+  // Findings that span hosts lose the host an older release gave them (also ignored by id, for rows written later
+  // by an older release). `gone_muted`: NULL while a finding is seen; once it goes missing, whether it was muted then.
+  `UPDATE findings SET host_id = NULL, host_known = 1 WHERE id IN ('network:nologin', 'network:upnp');
+   UPDATE outbox SET host_id = NULL, host_known = 1 WHERE finding_id IN ('network:nologin', 'network:upnp');
+   ALTER TABLE findings ADD COLUMN gone_muted INTEGER;`,
 ];
 
 /**
@@ -100,6 +120,8 @@ const ADOPT_HELD = `CREATE TABLE IF NOT EXISTS held (id INTEGER PRIMARY KEY AUTO
   INSERT INTO outbox (message, host_known, held)
     SELECT message, json_extract(message, '$.type') = 'approval', 1 FROM held ORDER BY id;
   DELETE FROM held;`;
+
+type FindingRow = { id: string; host_id: string | null; host_known: number; gone_muted: number | null };
 
 type OutboxRow = {
   id: number;
@@ -203,11 +225,15 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
   let last: NotifyResult | undefined;
   let closed = false;
 
+  /** What a recorded finding is about. A finding that spans hosts has none, whatever was recorded. */
+  const about = (findingId: string | null, hostId: string | null, hostKnown: number): Omit<Subject, 'type'> => {
+    if (findingId !== null && HOSTLESS_FINDINGS.has(findingId)) return { findingId, hostKnown: true };
+    return { findingId: findingId ?? undefined, hostId: hostId ?? undefined, hostKnown: hostKnown === 1 };
+  };
+
   const subject = (row: OutboxRow): Subject => ({
     type: row.type,
-    findingId: row.finding_id ?? undefined,
-    hostId: row.host_id ?? undefined,
-    hostKnown: row.host_known === 1,
+    ...about(row.finding_id, row.host_id, row.host_known),
   });
 
   const enqueue = (message: Message, held: boolean, about?: Omit<Subject, 'type'>) =>
@@ -247,7 +273,7 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
             link: link(findingPath(finding.link)),
             at: iso,
           },
-          { findingId: finding.id, hostId: finding.hostId, hostKnown: true },
+          about(finding.id, finding.hostId ?? null, 1),
         );
       }
       db.query(
@@ -258,22 +284,21 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
         finding.title,
         t,
         revision,
-        finding.hostId ?? null,
+        HOSTLESS_FINDINGS.has(finding.id) ? null : (finding.hostId ?? null),
       );
     }
     const gone = db
-      .query<{ id: string; title: string; host_id: string | null; host_known: number }, [number]>(
-        'SELECT id, title, host_id, host_known FROM findings WHERE seen < ?',
+      .query<FindingRow & { title: string }, [number]>(
+        'SELECT id, title, host_id, host_known, gone_muted FROM findings WHERE seen < ?',
       )
       .all(t - RESOLVE_AFTER_MS);
-    for (const { id, title, host_id, host_known } of gone) {
-      db.query('DELETE FROM findings WHERE id = ?').run(id);
-      if (config.resolved) {
-        add(
-          { type: 'resolved', severity: 'info', title: words(`Resolved: ${title}`), basedOn: [], at: iso },
-          { findingId: id, hostId: host_id ?? undefined, hostKnown: host_known === 1 },
-        );
-      }
+    for (const row of gone) {
+      db.query('DELETE FROM findings WHERE id = ?').run(row.id);
+      const what = about(row.id, row.host_id, row.host_known);
+      // Muted when it went missing or now, or from before v3 with no host to check: forgotten, never "resolved".
+      if (!config.resolved || row.gone_muted === 1 || !what.hostKnown || deps.suppress?.({ type: 'resolved', ...what }))
+        continue;
+      add({ type: 'resolved', severity: 'info', title: words(`Resolved: ${row.title}`), basedOn: [], at: iso }, what);
     }
     if (config.approvals) {
       for (const approval of approvals) {
@@ -296,6 +321,46 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
     }
     db.query('DELETE FROM approvals WHERE at < ?').run(t - KEEP_APPROVALS_MS);
   });
+
+  /**
+   * Notes, the first time a recorded finding is missing, whether it was muted then; a finding seen again is cleared.
+   * One muted when it went missing is forgotten without "resolved", even if the mute ends before it resolves.
+   */
+  const markGone = (present: ReadonlySet<string>) => {
+    const rows = db.query<FindingRow, []>('SELECT id, host_id, host_known, gone_muted FROM findings').all();
+    for (const row of rows) {
+      if (present.has(row.id)) {
+        if (row.gone_muted !== null) db.query('UPDATE findings SET gone_muted = NULL WHERE id = ?').run(row.id);
+      } else if (row.gone_muted === null) {
+        // A host-unknown finding is forgotten when it resolves anyway: no need to ask.
+        const what = about(row.id, row.host_id, row.host_known);
+        const muted = what.hostKnown && (deps.suppress?.({ type: 'resolved', ...what }) ?? false);
+        db.query('UPDATE findings SET gone_muted = ? WHERE id = ?').run(muted ? 1 : 0, row.id);
+      }
+    }
+  };
+
+  /**
+   * A muted finding is still there: kept fresh so it doesn't resolve. Severity and revision stay as last sent. Only
+   * its own id counts: a finding seen under another id of its host is another finding here, so it can never inherit
+   * (and silence) the record of a different machine that once had that id.
+   */
+  const recordAll = db.transaction(
+    (findings: readonly Finding[], muted: readonly Finding[], approvals: readonly Approval[], at: Date) => {
+      const present = new Set(
+        [...findings.filter((f) => RANK[f.severity] >= RANK[config.min_severity]), ...muted].map(({ id }) => id),
+      );
+      markGone(present);
+      for (const finding of muted) {
+        db.query('UPDATE findings SET seen = ?, host_id = ?, host_known = 1 WHERE id = ?').run(
+          at.getTime(),
+          HOSTLESS_FINDINGS.has(finding.id) ? null : (finding.hostId ?? null),
+          finding.id,
+        );
+      }
+      record(findings, approvals, at);
+    },
+  );
 
   const deliver = async (message: Message, test: boolean) => {
     const channels = await Promise.all(
@@ -470,9 +535,9 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
     start() {
       if (active()) kick();
     },
-    async onSnapshot(findings, approvals) {
+    async onSnapshot(findings, approvals, muted = []) {
       if (!active()) return;
-      record(findings, approvals, now());
+      recordAll(findings, muted, approvals, now());
       await drain();
     },
     async test() {

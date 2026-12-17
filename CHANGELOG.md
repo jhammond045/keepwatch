@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Mute a finding or a whole host, for 1, 7 or 30 days or until unmuted, with an optional note. Muted findings leave
+  Needs you, the host count and notifications, stay listed under Muted, and come back when the mute ends. Mutes can
+  also be set in `mutes` in the config. MCP `findings.list` lists them with `muted: true`. In live mode, muting from
+  the UI needs an owner password. A host's **Needs you** panel offers **Mute** even when nothing is wrong, for planned
+  maintenance.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 
@@ -28,6 +33,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   begin, and a quiet-hours digest lists waiting approvals first. Waiting messages go out at start and when the rate
   limit frees or quiet hours end. The `notify.db` upgrade is one way: back it up first if you might go back (see
   [notifications](docs/notifications.md#upgrading-and-going-back)).
+- The UPnP and public-sites-without-login findings cover many hosts and no longer name one; a host mute never hides
+  them. UPnP evidence keeps two devices with the same name apart.
 - Outside probe findings: one per open port, and quiet port forwards grouped into one finding.
 - The container image starts with no config (demo on loopback) without a tmpfs mount.
 - Login redirects stay under the web app's base path.

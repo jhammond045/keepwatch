@@ -4,8 +4,9 @@ import { createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Approval, Finding } from '@keepwatch/shared';
+import type { Approval, Finding, Mute, NetworkView, PortForward } from '@keepwatch/shared';
 import { parseConfig } from '../src/config';
+import { aliasMap, muteFor, splitFindings } from '../src/mutes';
 import { type Fetch, request, SIGNATURE_HEADER } from '../src/notify/channels';
 import {
   createNotifier,
@@ -15,6 +16,7 @@ import {
   notifySchema,
   type Subject,
 } from '../src/notify/index';
+import { networkFindings } from '../src/rules-network';
 
 /** Invented channels and secrets only. Nothing here contacts a real service: every send goes to `fakeFetch`. */
 const TOKEN = 'tk_fake_ntfy_token_123';
@@ -108,6 +110,8 @@ function setup(
     dataDir?: string;
     fetch?: Fetch;
     suppress?: (subject: Subject) => boolean;
+    /** Shorthand for `suppress`: a finding or resolved message whose finding this mutes. */
+    isMuted?: (finding: { id: string; hostId?: string }) => boolean;
     timer?: (wake: () => void, ms: number) => () => void;
   } = {},
 ) {
@@ -124,7 +128,9 @@ function setup(
     fetch: options.fetch ?? fake.fetch,
     now: time.now,
     log: (line) => logs.push(line),
-    suppress: options.suppress,
+    suppress:
+      options.suppress ??
+      (({ findingId, hostId }) => findingId !== undefined && (options.isMuted?.({ id: findingId, hostId }) ?? false)),
     timer: options.timer ?? fakeTimer().timer,
   });
   notifiers.push(notifier);
@@ -187,6 +193,24 @@ describe('notify config', () => {
     expect(inQuietHours('22:00-07:00', new Date('2026-12-11T09:00:00Z'), 'Pacific/Auckland')).toBe(true);
     expect(inQuietHours('01:00-05:00', new Date('2026-12-11T03:00:00Z'), 'UTC')).toBe(true);
   });
+});
+
+const site = (id: string, targetHostId: string, host: string): PortForward => ({
+  id,
+  externalPort: 443,
+  protocol: 'tcp',
+  targetPort: 443,
+  targetHostId,
+  source: 'router',
+  risk: 'warn',
+  vhosts: [{ host, upstream: `${targetHostId}:80`, login: false }],
+});
+const networkView = (forwards: PortForward[], nodes: NetworkView['nodes'] = []): NetworkView => ({
+  nodes,
+  edges: [],
+  forwards,
+  firewall: [],
+  traffic: { wan: {}, talkers: [], blocked: [], events: [] },
 });
 
 describe('notifier', () => {
@@ -281,6 +305,542 @@ describe('notifier', () => {
     await notifier.onSnapshot([], []);
     expect(calls[1]?.body).toMatchObject({ title: 'Resolved: Disk a nearly full', priority: 3 });
     expect(calls[1]?.body.tags).toContain('white_check_mark');
+  });
+
+  test('muting never resolves a finding and unmuting never makes it new', async () => {
+    const { notifier, calls, time } = setup({ resolved: true });
+    await notifier.onSnapshot([finding('a')], []);
+    await notifier.onSnapshot([], [], [finding('a')]);
+    time.advance(20 * MIN);
+    await notifier.onSnapshot([], [], [finding('a')]);
+    await notifier.onSnapshot([finding('a')], []);
+    expect(calls.map((call) => call.body.title)).toEqual(['Disk a nearly full']);
+  });
+
+  test('a finding first seen, or risen, while muted alerts once the mute ends', async () => {
+    const { notifier, calls } = setup();
+    await notifier.onSnapshot([finding('a')], []);
+    await notifier.onSnapshot([], [], [finding('a', 'crit'), finding('b')]);
+    expect(calls).toHaveLength(1);
+    await notifier.onSnapshot([finding('a', 'crit'), finding('b')], []);
+    await notifier.onSnapshot([finding('a', 'crit'), finding('b')], []);
+    expect(calls.map((call) => [call.body.title, call.body.priority])).toEqual([
+      ['Disk a nearly full', 4],
+      ['Disk a nearly full', 5],
+      ['Disk b nearly full', 4],
+    ]);
+  });
+
+  test('a finding that clears while muted is forgotten without a resolved message', async () => {
+    const muted = new Set(['a']);
+    const { notifier, calls, time } = setup({ resolved: true }, { isMuted: ({ id }) => muted.has(id) });
+    await notifier.onSnapshot([finding('b')], []);
+    muted.add('b');
+    await notifier.onSnapshot([], [], [finding('b')]);
+    await notifier.onSnapshot([], []);
+    time.advance(16 * MIN);
+    await notifier.onSnapshot([], []);
+    expect(calls.map((call) => call.body.title)).toEqual(['Disk b nearly full']);
+  });
+
+  test('a host muted after its finding cleared sends no resolved message, from a digest or live', async () => {
+    const mutedHosts = new Set<string>();
+    const isMuted = ({ hostId }: { id: string; hostId?: string }) => hostId !== undefined && mutedHosts.has(hostId);
+    const nas = (id: string) => finding(id, 'warn', { hostId: 'nas' });
+    // Held overnight, cleared, then the host is muted: nothing about it in the morning digest.
+    const night = setup({ resolved: true, quiet_hours: '22:00-07:00' }, { start: '2026-12-11T23:00:00Z', isMuted });
+    await night.notifier.onSnapshot([nas('a'), finding('b')], []);
+    night.time.advance(MIN);
+    await night.notifier.onSnapshot([finding('b')], []);
+    mutedHosts.add('nas');
+    night.time.advance(20 * MIN);
+    await night.notifier.onSnapshot([finding('b')], []);
+    night.time.advance(8 * 60 * MIN);
+    await night.notifier.onSnapshot([finding('b')], []);
+    expect(night.calls.map((call) => [call.body.title, call.body.message])).toEqual([
+      ['1 alert during quiet hours', 'Disk b nearly full'],
+    ]);
+    // Sent by day, cleared, then the host is muted: no resolved message either.
+    mutedHosts.clear();
+    const day = setup({ resolved: true }, { isMuted });
+    await day.notifier.onSnapshot([nas('a')], []);
+    await day.notifier.onSnapshot([], []);
+    mutedHosts.add('nas');
+    day.time.advance(16 * MIN);
+    await day.notifier.onSnapshot([], []);
+    expect(day.calls.map((call) => call.body.title)).toEqual(['Disk a nearly full']);
+  });
+
+  test('muting and unmuting while another message is sending never sends twice', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const { fetch, calls } = fakeFetch(async () => {
+      if (first) {
+        first = false;
+        await gate;
+      }
+      return new Response('ok');
+    });
+    const { notifier } = setup({}, { fetch });
+    const sending = notifier.onSnapshot([finding('a'), finding('b')], []);
+    await Bun.sleep(0);
+    const muting = notifier.onSnapshot([finding('a')], [], [finding('b')]);
+    const unmuting = notifier.onSnapshot([finding('a'), finding('b')], []);
+    release();
+    await Promise.all([sending, muting, unmuting]);
+    expect(calls.map((call) => call.body.title)).toEqual(['Disk a nearly full', 'Disk b nearly full']);
+  });
+
+  test('a message dropped by a mute leaves its rate slot free', async () => {
+    const muted = new Set(['f0', 'f1', 'f2']);
+    const { notifier, calls } = setup({}, { isMuted: ({ id }) => muted.has(id) });
+    const twelve = Array.from({ length: 12 }, (_, i) => finding(`f${i}`));
+    // The mute lands after the findings were seen, so all twelve were queued; three are dropped at send time.
+    await notifier.onSnapshot(twelve, []);
+    expect(calls.map((call) => call.body.title)).toEqual(twelve.slice(3).map((f) => `Disk ${f.id} nearly full`));
+    await notifier.onSnapshot([...twelve, finding('late')], []);
+    expect(calls.at(-1)?.body.title).toBe('Disk late nearly full');
+    expect(calls).toHaveLength(10);
+  });
+
+  test('a host mute never hides a finding that spans hosts, queued or new', async () => {
+    const mutes: Mute[] = [];
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T23:00:00Z', isMuted: (f) => muteFor(f, mutes) !== undefined },
+    );
+    const snapshot = async (forwards: PortForward[]) => {
+      const { active, muted } = splitFindings(networkFindings(networkView(forwards)), mutes);
+      await notifier.onSnapshot(active, [], muted);
+    };
+    const a = site('fw-a', 'host-a', 'a.example.test');
+    await snapshot([a]);
+    mutes.push({ id: 'host:host-a', hostId: 'host-a' });
+    await snapshot([a, site('fw-b', 'host-b', 'b.example.test')]);
+    time.advance(8 * 60 * MIN);
+    await snapshot([a, site('fw-b', 'host-b', 'b.example.test')]);
+    expect(calls.map((call) => [call.body.title, call.body.message])).toEqual([
+      ['1 alert during quiet hours', 'a.example.test public, no login'],
+    ]);
+  });
+
+  test('a finding muted during quiet hours leaves the digest', async () => {
+    const muted = new Set<string>();
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T06:00:00Z', isMuted: ({ id }) => muted.has(id) },
+    );
+    await notifier.onSnapshot([finding('a'), finding('b')], []);
+    time.advance(30 * MIN);
+    muted.add('a');
+    await notifier.onSnapshot([finding('b')], [], [finding('a')]);
+    time.advance(30 * MIN);
+    await notifier.onSnapshot([finding('b')], [], [finding('a')]);
+    expect(calls.map((call) => [call.body.title, call.body.message])).toEqual([
+      ['1 alert during quiet hours', 'Disk b nearly full'],
+    ]);
+  });
+
+  test('a digest with every finding muted sends nothing', async () => {
+    const muted = new Set<string>();
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T06:00:00Z', isMuted: ({ id }) => muted.has(id) },
+    );
+    await notifier.onSnapshot([finding('a')], []);
+    muted.add('a');
+    await notifier.onSnapshot([], [], [finding('a')]);
+    time.advance(60 * MIN);
+    await notifier.onSnapshot([], [], [finding('a')]);
+    expect(calls).toHaveLength(0);
+  });
+
+  test('a rate-limited alert that is muted, then unmuted, goes out once', async () => {
+    const { notifier, calls, time } = setup();
+    const ten = Array.from({ length: 10 }, (_, i) => finding(`f${i}`));
+    await notifier.onSnapshot(ten, []);
+    expect(calls).toHaveLength(10);
+    time.advance(MIN);
+    await notifier.onSnapshot([...ten, finding('k')], []);
+    await notifier.onSnapshot(ten, [], [finding('k')]);
+    await notifier.onSnapshot([...ten, finding('k')], []);
+    time.advance(10 * MIN);
+    await notifier.onSnapshot([...ten, finding('k')], []);
+    expect(calls.slice(10).map((call) => call.body.title)).toEqual(['Disk k nearly full']);
+  });
+
+  test('a rate-limited alert muted while it waits is never sent', async () => {
+    const muted = new Set<string>();
+    const { notifier, calls, time } = setup({}, { isMuted: ({ id }) => muted.has(id) });
+    const ten = Array.from({ length: 10 }, (_, i) => finding(`f${i}`));
+    await notifier.onSnapshot(ten, []);
+    time.advance(MIN);
+    await notifier.onSnapshot([...ten, finding('k')], []);
+    muted.add('k');
+    await notifier.onSnapshot(ten, [], [finding('k')]);
+    time.advance(10 * MIN);
+    await notifier.onSnapshot(ten, [], [finding('k')]);
+    expect(calls).toHaveLength(10);
+  });
+
+  test('checks mutes again right before each send', async () => {
+    const muted = new Set<string>();
+    const { fetch, calls } = fakeFetch(() => {
+      // A mute lands while the first message is out.
+      muted.add('b');
+      return new Response('ok');
+    });
+    const { notifier } = setup({}, { fetch, isMuted: ({ id }) => muted.has(id) });
+    await notifier.onSnapshot([finding('a'), finding('b')], []);
+    expect(calls.map((call) => call.body.title)).toEqual(['Disk a nearly full']);
+  });
+
+  test('held messages survive a restart, and a mute set meanwhile still drops them', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-held-'));
+    try {
+      const first = setup({ quiet_hours: '22:00-07:00' }, { dataDir, start: '2026-12-11T06:00:00Z' });
+      await first.notifier.onSnapshot([finding('a', 'warn', { hostId: 'nas' }), finding('b')], []);
+      first.notifier.close();
+      // The host is muted by the time Keepwatch is back: only the mute check knows, the finding is gone.
+      const second = setup(
+        { quiet_hours: '22:00-07:00' },
+        { dataDir, start: '2026-12-11T07:05:00Z', isMuted: ({ hostId }) => hostId === 'nas' },
+      );
+      await second.notifier.onSnapshot([finding('b')], []);
+      expect(first.calls).toHaveLength(0);
+      expect(second.calls.map((call) => [call.body.title, call.body.message])).toEqual([
+        ['1 alert during quiet hours', 'Disk b nearly full'],
+      ]);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('an approval held behind many findings survives a mute of their host, and goes alone', async () => {
+    const mutedHosts = new Set<string>();
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T23:00:00Z', isMuted: ({ hostId }) => hostId !== undefined && mutedHosts.has(hostId) },
+    );
+    const warnings = Array.from({ length: 200 }, (_, i) => finding(`f${i}`, 'warn', { hostId: 'nas' }));
+    await notifier.onSnapshot([], [approval('x')]);
+    time.advance(MIN);
+    await notifier.onSnapshot(warnings, [approval('x')]);
+    mutedHosts.add('nas');
+    time.advance(8 * 60 * MIN);
+    await notifier.onSnapshot([], [approval('x')], warnings);
+    await notifier.onSnapshot([], [approval('x')], warnings);
+    expect(calls.map((call) => [call.body.title, call.body.message])).toEqual([
+      ['1 alert during quiet hours', 'Approval waiting'],
+    ]);
+  });
+
+  test('a later mute filters every held message exactly, however many there are', async () => {
+    const mutedHosts = new Set<string>();
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T23:00:00Z', isMuted: ({ hostId }) => hostId !== undefined && mutedHosts.has(hostId) },
+    );
+    const nas = Array.from({ length: 150 }, (_, i) => finding(`nas${i}`, 'warn', { hostId: 'nas' }));
+    const pve = Array.from({ length: 100 }, (_, i) => finding(`pve${i}`, 'warn', { hostId: 'pve' }));
+    await notifier.onSnapshot([...nas, ...pve], []);
+    mutedHosts.add('nas');
+    time.advance(8 * 60 * MIN);
+    await notifier.onSnapshot(pve, [], nas);
+    expect(calls.map((call) => [call.body.title, call.body.message])).toEqual([
+      ['100 alerts during quiet hours', 'Disk pve0 nearly full\nDisk pve1 nearly full\n+98 more'],
+    ]);
+  });
+
+  test('muting the host behind a shared public site never erases the alert another host caused', async () => {
+    const mutes: Mute[] = [];
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T23:00:00Z', isMuted: (f) => muteFor(f, mutes) !== undefined },
+    );
+    const snapshot = async (forwards: PortForward[]) => {
+      const { active, muted } = splitFindings(networkFindings(networkView(forwards)), mutes);
+      await notifier.onSnapshot(active, [], muted);
+    };
+    const a = site('fw-a', 'host-a', 'shared.example.test');
+    const b = site('fw-b', 'host-b', 'shared.example.test');
+    await snapshot([a]); // A serves the site in quiet hours: held.
+    mutes.push({ id: 'host:host-a', hostId: 'host-a' }); // A is muted.
+    time.advance(MIN);
+    await snapshot([a, b]); // B joins.
+    time.advance(MIN);
+    await snapshot([a]); // B leaves.
+    time.advance(8 * 60 * MIN); // Quiet hours end.
+    await snapshot([a]);
+    expect(calls.map((call) => [call.body.title, call.body.message])).toEqual([
+      ['1 alert during quiet hours', 'shared.example.test public, no login'],
+    ]);
+    // B returns: the same finding, already sent, so nothing new.
+    await snapshot([a, b]);
+    expect(calls).toHaveLength(1);
+    // Only a mute on the finding itself hides it.
+    mutes.push({ id: 'finding:network:nologin', findingId: 'network:nologin' });
+    await snapshot([a, b]);
+    time.advance(16 * MIN);
+    await snapshot([a, b]);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a host mute never hides a held UPnP alert, even with another device of the same name', async () => {
+    const mutes: Mute[] = [{ id: 'host:host-a', hostId: 'host-a' }];
+    const { notifier, calls, time } = setup(
+      { quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T23:00:00Z', isMuted: (f) => muteFor(f, mutes) !== undefined },
+    );
+    const upnp = (id: string, targetHostId: string, externalPort: number): PortForward => ({
+      id,
+      externalPort,
+      protocol: 'tcp',
+      targetPort: externalPort,
+      targetHostId,
+      source: 'upnp',
+      risk: 'warn',
+    });
+    const nodes: NetworkView['nodes'] = ['host-a', 'host-b'].map((id) => ({
+      id,
+      label: 'media',
+      kind: 'vm',
+      status: 'ok',
+    }));
+    const snapshot = async (forwards: PortForward[]) => {
+      const { active, muted } = splitFindings(networkFindings(networkView(forwards, nodes)), mutes);
+      await notifier.onSnapshot(active, [], muted);
+    };
+    await snapshot([upnp('u1', 'host-a', 8080), upnp('u2', 'host-b', 9090)]);
+    time.advance(MIN);
+    await snapshot([upnp('u2', 'host-b', 9090)]);
+    time.advance(8 * 60 * MIN);
+    await snapshot([upnp('u2', 'host-b', 9090)]);
+    expect(calls.map((call) => [call.body.title, call.body.message])).toEqual([
+      ['1 alert during quiet hours', 'UPnP opened 2 ports'],
+    ]);
+  });
+
+  test("a finding seen under its host's other id is another finding: muted, it alerts once the mute ends", async () => {
+    const mutes: Mute[] = [];
+    const aliases = aliasMap([['beszel:media', 'pve:qemu:101']]);
+    const { notifier, calls, time } = setup({}, { isMuted: (f) => muteFor(f, mutes, aliases) !== undefined });
+    const snapshot = async (list: Finding[]) => {
+      const { active, muted } = splitFindings(list, mutes, aliases);
+      await notifier.onSnapshot(active, [], muted);
+    };
+    const pve = finding('pve:qemu:101:down', 'crit', { hostId: 'pve:qemu:101', title: 'media down' });
+    const beszel = finding('beszel:media:down', 'crit', { hostId: 'beszel:media', title: 'media down' });
+    await snapshot([pve]);
+    mutes.push({ id: 'host:pve:qemu:101', hostId: 'pve:qemu:101' });
+    await snapshot([pve]);
+    time.advance(MIN); // Proxmox goes away: Beszel reports the same outage under its own id, still muted.
+    await snapshot([beszel]);
+    time.advance(20 * MIN);
+    await snapshot([beszel]);
+    expect(calls).toHaveLength(1);
+    // Known limitation: once unmuted, the outage alerts once more under the Beszel id. A repeat beats a miss.
+    mutes.length = 0;
+    await snapshot([beszel]);
+    await snapshot([beszel]);
+    expect(calls.map((call) => call.body.title)).toEqual(['media down', 'media down']);
+  });
+
+  test('a finding that clears while muted never sends a late resolved message once the mute ends', async () => {
+    const mutedHosts = new Set<string>();
+    const { notifier, calls, time } = setup(
+      { resolved: true, quiet_hours: '22:00-07:00' },
+      { start: '2026-12-11T21:00:00Z', isMuted: ({ hostId }) => hostId !== undefined && mutedHosts.has(hostId) },
+    );
+    const nas = finding('a', 'warn', { hostId: 'nas' });
+    await notifier.onSnapshot([nas], []);
+    mutedHosts.add('nas');
+    await notifier.onSnapshot([], [], [nas]);
+    time.advance(2 * 60 * MIN); // 23:00: cleared while muted.
+    await notifier.onSnapshot([], []);
+    time.advance(16 * MIN);
+    await notifier.onSnapshot([], []);
+    mutedHosts.clear(); // The mute ends overnight.
+    time.advance(8 * 60 * MIN);
+    await notifier.onSnapshot([], []);
+    expect(calls.map((call) => call.body.title)).toEqual(['Disk a nearly full']);
+  });
+
+  test('a finding muted when it went missing sends no resolved, even if unmuted before it resolves', async () => {
+    const mutedHosts = new Set<string>();
+    const { notifier, calls, time } = setup(
+      { resolved: true },
+      { isMuted: ({ hostId }) => hostId !== undefined && mutedHosts.has(hostId) },
+    );
+    const nas = finding('a', 'warn', { hostId: 'nas' });
+    await notifier.onSnapshot([nas], []);
+    mutedHosts.add('nas');
+    await notifier.onSnapshot([], [], [nas]);
+    time.advance(MIN);
+    await notifier.onSnapshot([], []); // Gone while muted.
+    time.advance(4 * MIN);
+    mutedHosts.clear(); // A short mute: over well before the finding counts as resolved.
+    await notifier.onSnapshot([], []);
+    time.advance(16 * MIN);
+    await notifier.onSnapshot([], []);
+    expect(calls.map((call) => call.body.title)).toEqual(['Disk a nearly full']);
+
+    // Seen again, it starts afresh: gone unmuted, it resolves as usual.
+    const b = finding('b', 'warn', { hostId: 'nas' });
+    await notifier.onSnapshot([b], []);
+    mutedHosts.add('nas');
+    await notifier.onSnapshot([], []);
+    mutedHosts.clear();
+    await notifier.onSnapshot([b], []);
+    time.advance(MIN);
+    await notifier.onSnapshot([], []);
+    time.advance(16 * MIN);
+    await notifier.onSnapshot([], []);
+    expect(calls.map((call) => call.body.title)).toEqual([
+      'Disk a nearly full',
+      'Disk b nearly full',
+      'Resolved: Disk b nearly full',
+    ]);
+  });
+
+  test('a host an older release recorded for a finding that spans hosts never lets a host mute hide it', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-v3-hostless-'));
+    try {
+      // notify.db as the outbox release (v3) leaves it: the public-site and UPnP findings recorded with the host of
+      // one forward, and the public-site alert held for the digest with that host.
+      const seen = Date.parse('2026-12-11T07:59:00Z');
+      const message = (title: string) =>
+        JSON.stringify({ type: 'finding', severity: 'warn', title, basedOn: [], at: '2026-12-11T06:00:00.000Z' });
+      const v3 = (db: Database) => {
+        db.query('INSERT INTO findings VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+          'network:nologin',
+          'warn',
+          'shared.example.test public, no login',
+          seen,
+          null,
+          'host-a',
+          1,
+        );
+        db.query('INSERT INTO findings VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+          'network:upnp',
+          'warn',
+          'UPnP opened port 8080',
+          seen,
+          null,
+          'host-a',
+          1,
+        );
+        db.query('INSERT INTO findings VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+          'network:nologin:fw-a',
+          'warn',
+          'Port 8080 open, no login',
+          seen,
+          null,
+          'host-a',
+          1,
+        );
+        db.query('INSERT INTO outbox (message, finding_id, host_id, host_known, held) VALUES (?, ?, ?, 1, 1)').run(
+          message('shared.example.test public, no login'),
+          'network:nologin',
+          'host-a',
+        );
+      };
+      const old = new Database(join(dataDir, 'notify.db'));
+      old.exec(`CREATE TABLE findings (id TEXT PRIMARY KEY, severity TEXT NOT NULL, title TEXT NOT NULL, seen INTEGER NOT NULL);
+        CREATE TABLE approvals (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+        CREATE TABLE held (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL);
+        ALTER TABLE findings ADD COLUMN revision TEXT;
+        ALTER TABLE findings ADD COLUMN host_id TEXT;
+        ALTER TABLE findings ADD COLUMN host_known INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL, finding_id TEXT, host_id TEXT,
+          host_known INTEGER NOT NULL, held INTEGER NOT NULL
+        );
+        CREATE INDEX outbox_held ON outbox (held, id);
+        CREATE TABLE sent (at INTEGER NOT NULL);
+        PRAGMA user_version = 3;`);
+      v3(old);
+      old.close();
+
+      const mutes: Mute[] = [{ id: 'host:host-a', hostId: 'host-a' }];
+      const isMuted = (f: { id: string; hostId?: string }) => muteFor(f, mutes) !== undefined;
+      const first = setup({ resolved: true }, { dataDir, start: '2026-12-11T08:00:00Z', isMuted });
+      // The forward's own finding has its host: the host mute hides it.
+      const own = finding('network:nologin:fw-a', 'warn', { hostId: 'host-a' });
+      await first.notifier.onSnapshot([], [], [own]);
+      expect(first.calls.map((call) => [call.body.title, call.body.message])).toEqual([
+        ['1 alert during quiet hours', 'shared.example.test public, no login'],
+      ]);
+      first.time.advance(16 * MIN);
+      await first.notifier.onSnapshot([], [], [own]);
+      expect(
+        first.calls
+          .map((call) => call.body.title)
+          .slice(1)
+          .sort(),
+      ).toEqual(['Resolved: UPnP opened port 8080', 'Resolved: shared.example.test public, no login']);
+      first.notifier.close();
+
+      // The same rows written again by the outbox release after a downgrade, past the one-time fix: ignored by id.
+      const again = new Database(join(dataDir, 'notify.db'));
+      again.exec("DELETE FROM findings WHERE id != 'network:nologin:fw-a'");
+      again.query('UPDATE findings SET seen = ?').run(seen);
+      again
+        .query(
+          "INSERT INTO findings (id, severity, title, seen, revision, host_id, host_known) VALUES ('network:upnp', 'warn', 'UPnP opened port 8080', ?, NULL, 'host-a', 1)",
+        )
+        .run(seen);
+      again
+        .query('INSERT INTO outbox (message, finding_id, host_id, host_known, held) VALUES (?, ?, ?, 1, 0)')
+        .run(message('UPnP opened port 9090'), 'network:upnp', 'host-a');
+      again.close();
+      const second = setup({ resolved: true }, { dataDir, start: '2026-12-11T09:00:00Z', isMuted });
+      await second.notifier.onSnapshot([], [], [own]);
+      second.time.advance(16 * MIN);
+      await second.notifier.onSnapshot([], [], [own]);
+      expect(second.calls.map((call) => call.body.title)).toEqual([
+        'UPnP opened port 9090',
+        'Resolved: UPnP opened port 8080',
+      ]);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('after a v2 upgrade, a finding that cleared meanwhile sends no resolved for a muted host', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kw-notify-v2-mute-'));
+    try {
+      const old = new Database(join(dataDir, 'notify.db'));
+      old.exec(`CREATE TABLE findings (id TEXT PRIMARY KEY, severity TEXT NOT NULL, title TEXT NOT NULL, seen INTEGER NOT NULL);
+        CREATE TABLE approvals (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+        CREATE TABLE held (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL);
+        ALTER TABLE findings ADD COLUMN revision TEXT;
+        PRAGMA user_version = 2;`);
+      const seen = Date.parse('2026-12-11T11:00:00Z');
+      const row = old.query('INSERT INTO findings VALUES (?, ?, ?, ?, ?)');
+      row.run('synology:nas:volume', 'warn', 'NAS full', seen, null);
+      row.run('pve:disk', 'warn', 'PVE disk nearly full', seen, null);
+      old.close();
+      const { notifier, calls, time } = setup(
+        { resolved: true },
+        { dataDir, isMuted: ({ hostId }) => hostId === 'synology:nas' },
+      );
+      // The NAS finding cleared during the upgrade; the PVE one is still there and is seen with its host.
+      const pve = finding('pve:disk', 'warn', { hostId: 'pve', title: 'PVE disk nearly full' });
+      await notifier.onSnapshot([pve], []);
+      time.advance(16 * MIN);
+      await notifier.onSnapshot([pve], []);
+      expect(calls).toHaveLength(0);
+      // Seen again with its host, the PVE finding resolves like any other.
+      time.advance(16 * MIN);
+      await notifier.onSnapshot([], []);
+      expect(calls.map((call) => call.body.title)).toEqual(['Resolved: PVE disk nearly full']);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 
   test('remembers sent ids across a restart, even after downtime', async () => {
@@ -701,14 +1261,11 @@ describe('notifier', () => {
       time.advance(16 * MIN);
       await notifier.onSnapshot([], []);
       // Each waiting message is asked about again before every send: compare what was asked, once each.
+      // nas:full cleared before it was seen with a host: forgotten, since no mute can be ruled out.
       expect([...new Set(subjects.map((subject) => JSON.stringify(subject)))].map((json) => JSON.parse(json))).toEqual([
-        { type: 'resolved', findingId: 'nas:full', hostId: undefined, hostKnown: false },
         { type: 'resolved', findingId: 'a', hostId: 'pve', hostKnown: true },
       ]);
-      expect(calls.slice(1).map((call) => call.body.title)).toEqual([
-        'Resolved: NAS full',
-        'Resolved: Disk a nearly full',
-      ]);
+      expect(calls.slice(1).map((call) => call.body.title)).toEqual(['Resolved: Disk a nearly full']);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }

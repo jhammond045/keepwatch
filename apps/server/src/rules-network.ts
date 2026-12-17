@@ -22,20 +22,25 @@ export function networkFindings(view: NetworkView, baseline: BlockedBaseline = {
   const label = (ref: string) => view.nodes.find((n) => n.id === ref)?.label ?? ref;
   const list = (items: string[]) => (items.length > 4 ? [...items.slice(0, 4), `+${items.length - 4} more`] : items);
 
+  // Findings below that cover many hosts (UPnP, public sites) carry no host: a host mute never hides another
+  // host's part of them. Only a mute on the finding itself does. Notifications also ignore by id any host an older
+  // release recorded for them (`HOSTLESS_FINDINGS` in notify/).
+
   // Doors devices opened themselves through UPnP: one finding, grouped by device in the evidence.
   const upnp = view.forwards.filter((f) => f.source === 'upnp');
   const [firstUpnp] = upnp;
   if (firstUpnp) {
+    // By device id, so two devices with the same name stay two lines.
     const byDevice = new Map<string, number[]>();
     for (const f of upnp) {
-      const device = label(f.targetHostId ?? f.targetIp ?? 'unknown');
+      const device = f.targetHostId ?? f.targetIp ?? 'unknown';
       byDevice.set(device, [...(byDevice.get(device) ?? []), f.externalPort]);
     }
     add(
       'upnp',
       upnp.length === 1 ? `UPnP opened port ${firstUpnp.externalPort}` : `UPnP opened ${upnp.length} ports`,
-      list([...byDevice].map(([device, ports]) => `${device}: ${ports.sort((a, b) => a - b).join(', ')}`)),
-      byDevice.size === 1 ? firstUpnp.targetHostId : undefined,
+      list([...byDevice].map(([device, ports]) => `${label(device)}: ${ports.sort((a, b) => a - b).join(', ')}`)),
+      undefined,
       firstUpnp.id,
     );
   }
@@ -52,7 +57,7 @@ export function networkFindings(view: NetworkView, baseline: BlockedBaseline = {
       'nologin',
       open.size === 1 ? `${host} public, no login` : `${open.size} public sites, no login`,
       list([...open.keys()]),
-      forward.targetHostId,
+      undefined,
       forward.id,
     );
   }

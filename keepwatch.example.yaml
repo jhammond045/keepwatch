@@ -130,6 +130,11 @@ apps:
     urls: [{ kind: public, url: https://www.example.net }]
     auth: public
 
+# Keep findings or hosts quiet (they stay listed under Muted). `until` is optional; without it the mute lasts.
+# mutes:
+#   - { host: spare-ap, note: Unplugged on purpose }
+#   - { finding: "pve:disk:disk", until: 2027-01-31 }
+
 mcp:
   enabled: true
   # Read tools start on, write tools start off (switch them on the Assistant page). Writes always wait for approval.

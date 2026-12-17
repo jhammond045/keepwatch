@@ -194,13 +194,17 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
   server.registerTool(
     'findings.list',
     {
-      description: 'List current findings and their evidence.',
-      inputSchema: z.object({ severity: z.enum(['info', 'warn', 'crit']).optional() }),
+      description:
+        'List current findings and their evidence. With muted: true, list the mutes and the findings they hide instead.',
+      inputSchema: z.object({ severity: z.enum(['info', 'warn', 'crit']).optional(), muted: z.boolean().optional() }),
       annotations: annotations('findings.list'),
     },
-    guard('findings.list', ({ severity }) =>
-      result(watch.read().findings.filter((finding) => !severity || finding.severity === severity)),
-    ),
+    guard('findings.list', ({ severity, muted }) => {
+      const bySeverity = <T extends { severity: string }>(list: T[]) =>
+        list.filter((finding) => !severity || finding.severity === severity);
+      const { findings, mutes } = watch.read();
+      return result(muted ? { mutes: mutes.mutes, findings: bySeverity(mutes.findings) } : bySeverity(findings));
+    }),
   );
 
   server.registerTool(

@@ -51,6 +51,8 @@ export interface HostSummary {
   pendingCount?: number;
   agentStatus?: 'ok' | 'unknown';
   tags?: string[];
+  /** Set while the host is muted: its findings stay out of Needs you and alerts. */
+  muted?: Mute;
 }
 
 export interface StoragePool {
@@ -283,6 +285,39 @@ export interface Finding {
   link?: { page: 'host' | 'app' | 'backups' | 'monitors' | 'network' | 'security'; id?: string };
 }
 
+/* ---------------------------------------------------------------- mutes */
+
+/** Silences one finding, or every finding of one host, until `until` or until unmuted. */
+export interface Mute {
+  /** `host:<hostId>` or `finding:<findingId>`. */
+  id: string;
+  hostId?: string;
+  findingId?: string;
+  /** When the mute ends. Unset: until unmuted. */
+  until?: string;
+  /** Short reason ("Unplugged on purpose"). */
+  note?: string;
+  /** When it was set. Config mutes have none. */
+  at?: string;
+  /** From `mutes` in keepwatch.yaml: change it there. */
+  config?: boolean;
+}
+
+export type MutedFinding = Finding & { muteId: string };
+
+export interface MutesView {
+  mutes: Mute[];
+  /** Current findings a mute hides. */
+  findings: MutedFinding[];
+}
+
+export interface MuteInput {
+  hostId?: string;
+  findingId?: string;
+  until?: string;
+  note?: string;
+}
+
 /* ----------------------------------------------------------- collectors */
 
 export interface CollectorStatus {
@@ -360,6 +395,9 @@ export interface ApiRoutes {
   'GET /api/security': import('./security').SecurityView;
   'POST /api/security/scan': { started: boolean };
   'GET /api/findings': Finding[];
+  'GET /api/mutes': MutesView;
+  'POST /api/mutes': Mute;
+  'DELETE /api/mutes/:id': { ok: true };
   'GET /api/collectors': CollectorStatus[];
   'GET /api/health': {
     ok: true;

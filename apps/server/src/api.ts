@@ -28,6 +28,7 @@ import {
 import { handleAgentReport } from './collectors/agent';
 import { appInput, appPatch } from './config';
 import { handleMcpHttp } from './mcp';
+import { muteInput } from './mutes';
 import { scheduleInput } from './schedules';
 import type { Keepwatch } from './store/snapshot';
 
@@ -267,6 +268,27 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     return c.json({ started: watch.scanNow() });
   });
   api.get('/api/findings', (c) => c.json(watch.read().findings));
+  // Live actions, mutes and notify tests need an owner login: without one, any loopback client could change the lab.
+  const ownerless = watch.config.mode === 'live' && !configured;
+  const noMuteOwner = (c: Context) => c.json({ error: 'Set an owner password before muting' }, 403);
+  const inConfig = (id: string) => watch.read().mutes.mutes.some((mute) => mute.id === id && mute.config);
+  const setInConfig = (c: Context) => c.json({ error: 'Set in keepwatch.yaml' }, 409);
+  api.get('/api/mutes', (c) => c.json(watch.read().mutes satisfies ApiRoutes['GET /api/mutes']));
+  api.post('/api/mutes', async (c) => {
+    if (ownerless) return noMuteOwner(c);
+    const body = muteInput.safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    if (body.data.until && Date.parse(body.data.until) <= now()) return c.json(invalid, 400);
+    if (watch.configMuteFor(body.data)) return setInConfig(c);
+    const mute = watch.mute(body.data);
+    return mute ? c.json(mute satisfies ApiRoutes['POST /api/mutes'], 201) : c.json(notFound, 404);
+  });
+  api.delete('/api/mutes/:id', (c) => {
+    if (ownerless) return noMuteOwner(c);
+    const id = c.req.param('id');
+    if (inConfig(id)) return setInConfig(c);
+    return watch.unmute(id) ? c.json({ ok: true } satisfies ApiRoutes['DELETE /api/mutes/:id']) : c.json(notFound, 404);
+  });
   api.get('/api/collectors', (c) => c.json(watch.read().collectors));
   api.get('/api/network', (c) => c.json(watch.network()));
   api.post('/api/network/probe', (c) => c.json({ started: watch.probeNow() }));
@@ -274,8 +296,6 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     error instanceof ActionError
       ? c.json({ error: error.message }, error.status)
       : c.json({ error: 'Action failed' }, 500);
-  // Live actions need an owner login: without one, any loopback client could change the lab.
-  const ownerless = watch.config.mode === 'live' && !configured;
   const noOwner = (c: Context) => c.json({ error: 'Set an owner password before using actions' }, 403);
   api.get('/api/actions', (c) => {
     try {

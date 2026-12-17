@@ -1,7 +1,7 @@
-import type { Drift, Finding, RunbookId } from '@keepwatch/shared';
+import type { Drift, Finding, Mute, MutedFinding, RunbookId } from '@keepwatch/shared';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useActions } from '../../api/queries';
+import { useActions, useMutes } from '../../api/queries';
 import { findingGlyph, findingNextStep, groupBySeverity, SEVERITY_LABEL, severityTone } from '../../lib/findings';
 import { formatTimeAgo, type IconName } from '../../lib/format';
 import { RunbookSheet, type SheetTarget } from '../actions/RunbookSheet';
@@ -9,6 +9,7 @@ import { Drifts } from '../Drifts';
 import { Icon } from '../Icon';
 import { Sheet } from '../Sheet';
 import { Trend } from '../Trend';
+import { MuteControl } from './MuteControl';
 
 type HostName = (hostId: string) => string;
 
@@ -50,6 +51,13 @@ export function NeedRow({ finding, hostName, onOpen }: { finding: Finding; hostN
   );
 }
 
+/** What a mute covers: a host by name, a finding by title, or by id once it has cleared. */
+function muteTarget(mute: Mute, muted: MutedFinding[], hostName: HostName) {
+  if (mute.hostId) return hostName(mute.hostId);
+  const finding = muted.find(({ muteId }) => muteId === mute.id);
+  return finding?.title ?? `${mute.findingId} (cleared)`;
+}
+
 /** Every finding, grouped crit, warn, info. Picking one opens its finding sheet. */
 export function AllFindingsSheet({
   open,
@@ -59,8 +67,14 @@ export function AllFindingsSheet({
   onPick,
   children,
   drifts,
+  muted = [],
+  mutes = [],
 }: {
   drifts: Drift[];
+  /** Findings a mute hides, listed last so nothing is hidden for good. */
+  muted?: MutedFinding[];
+  /** Every mute in force, shown even when its finding has cleared, so each one can be ended. */
+  mutes?: Mute[];
   children?: React.ReactNode;
   open: boolean;
   findings: Finding[];
@@ -98,6 +112,34 @@ export function AllFindingsSheet({
           <Drifts items={drifts} hostName={hostName} />
         </>
       )}
+      {!!(muted.length || mutes.length) && (
+        <section className="fgroup">
+          <h3 className="sec">
+            Muted
+            <span className="count">{mutes.length}</span>
+          </h3>
+          {!!muted.length && (
+            <div className="needs kw-muted-needs">
+              {muted.map((f) => (
+                <NeedRow key={f.id} finding={f} hostName={hostName} onOpen={() => onPick(f)} />
+              ))}
+            </div>
+          )}
+          {!!mutes.length && (
+            <ul className="kw-mute-list">
+              {mutes.map((mute) => (
+                <li key={mute.id}>
+                  <b>{muteTarget(mute, muted, hostName)}</b>
+                  <MuteControl
+                    target={mute.hostId ? { hostId: mute.hostId } : { findingId: mute.findingId }}
+                    mute={mute}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </Sheet>
   );
 }
@@ -116,6 +158,7 @@ export function FindingSheet({
 }) {
   const navigate = useNavigate();
   const { data: actions } = useActions();
+  const { data: mutes } = useMutes();
   const [runbook, setRunbook] = useState<SheetTarget | null>(null);
 
   const canRun = (id: RunbookId, hostId: string) =>
@@ -125,6 +168,8 @@ export function FindingSheet({
   const step = finding ? findingNextStep(finding, hostName, canRun) : null;
   const tone = finding ? severityTone(finding.severity) : 'warn';
   const since = sinceDate(finding?.since);
+  const muteId = finding && 'muteId' in finding && typeof finding.muteId === 'string' ? finding.muteId : undefined;
+  const mute = muteId ? mutes?.mutes.find(({ id }) => id === muteId) : undefined;
 
   const go = () => {
     if (!step) return;
@@ -229,6 +274,8 @@ export function FindingSheet({
                 </div>
               )}
             </dl>
+
+            <MuteControl key={finding.id} target={{ findingId: finding.id }} mute={mute} onDone={onClose} />
 
             <div className="sact">
               {step && (

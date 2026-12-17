@@ -15,6 +15,7 @@ import type {
   HostKind,
   HostSummary,
   Monitor,
+  Mute,
   OverviewView,
   ScanTarget,
   SecurityView,
@@ -341,6 +342,12 @@ export function findings(set: DemoSet = 'typical'): Finding[] {
     link: { page: 'security', id: 'devbox' },
   });
   return items;
+}
+
+/** Mutes the demo starts with: the games VM is rebuilt from its repo, so it has no backup on purpose. */
+export function mutes(set: DemoSet = 'typical'): Mute[] {
+  if (set !== 'typical') return [];
+  return [{ id: 'finding:a-games-backup', findingId: 'a-games-backup', note: 'Rebuilt from git, no backup needed' }];
 }
 
 export function collectors(set: DemoSet = 'typical'): CollectorStatus[] {
