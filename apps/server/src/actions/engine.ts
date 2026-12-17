@@ -3,8 +3,10 @@
  *
  * Safety: nothing runs unless config `actions.enabled` is true (live) and the run was approved: the owner's own run
  * of their plan, or an owner decision on an Approval for assistant/schedule requests. Plans expire and run once.
- * Planning gets a writer that refuses every change. One run per host at a time; failed runs undo finished steps in
- * reverse. Demo mode simulates on timers and never talks to anything.
+ * Planning gets a writer that refuses every change and an SSH executor that runs read-only probes only. One run per
+ * host at a time; failed runs undo finished steps in reverse. A step whose outcome is unknown (timeout, lost
+ * connection) keeps its hosts locked until read-only probes prove they settled, or the owner releases them. Demo mode
+ * simulates on timers and never talks to anything.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -26,16 +28,20 @@ import { createGuestExec } from './guest-exec';
 import { createProxmoxWriter, refusingWriter, rollbackTo, sleep } from './proxmox-writer';
 import { redact } from './redact';
 import { runbooks as allRunbooks } from './runbooks';
+import { createSshExec, readOnlyExec, sshTarget } from './ssh-exec';
 import { ActionStore } from './store';
 import {
   type ActionContext,
   ActionError,
+  type DescribeContext,
   type ExecStep,
   type GuestExec,
   type GuestTarget,
+  type HostExec,
   type PlannedRunbook,
   type ProxmoxWriter,
   type RunbookImpl,
+  type SshTarget,
   UnknownStateError,
 } from './types';
 
@@ -70,12 +76,17 @@ export interface EngineDeps {
 export interface EngineOptions {
   proxmox?: ProxmoxWriter;
   guest?: GuestExec;
+  /** Commands on `actions.ssh.hosts`. Default: the system ssh client. */
+  ssh?: HostExec;
   runbooks?: RunbookImpl[];
   now?: () => Date;
   /** Demo: how long each simulated step takes. */
   demoStepMs?: number;
   /** Shutdown: how long `close()` waits for running undo and the sweep. */
   drainMs?: number;
+  /** After an unknown outcome: how often, and how far apart, to probe whether the host settled. */
+  reconcileTries?: number;
+  reconcileMs?: number;
   /**
    * Another process (stdio MCP) that shares the database: it reads, plans and lists approvals but never acts, so it
    * doesn't recover (mark the server's runs interrupted), sweep, run, decide, roll back or cancel.
@@ -101,7 +112,8 @@ interface Active {
   done: Promise<void>;
 }
 
-type Holds = Promise<void>[];
+/** Started once the run is saved: each resolves when its hosts may be unlocked. */
+type Holds = (() => Promise<void>)[];
 
 const SNAPSHOT_KEEP_MS = 3 * 86_400_000;
 const SWEEP_MS = 3_600_000;
@@ -110,6 +122,8 @@ const OUTPUT_LINES = 20;
 const RECENT_RUNS = 50;
 const AUDIT_LINES = 200;
 const DRAIN_MS = 60_000;
+const RECONCILE_TRIES = 3;
+const RECONCILE_MS = 15_000;
 
 /**
  * What the owner approves is exactly what runs: previews and pending approvals show commands and params unredacted.
@@ -139,16 +153,25 @@ export class ActionEngine {
   private readonly store: ActionStore;
   private readonly proxmox: ProxmoxWriter;
   private readonly guest: GuestExec;
+  private readonly ssh: HostExec;
   private readonly runbooks: RunbookImpl[];
   private readonly now: () => Date;
   private readonly demoStepMs: number;
   private readonly drainMs: number;
+  private readonly reconcileTries: number;
+  private readonly reconcileMs: number;
   private readonly plans = new Map<string, Planned>();
   /** Approval id → the plan it will run once approved. */
   private readonly waiting = new Map<string, Planned>();
   private readonly active = new Map<string, Active>();
   /** Hosts a run (or the sweep) is working on. Checked and taken synchronously, so locking is atomic. */
   private readonly busy = new Set<string>();
+  /** Runs whose hosts stay locked after an unknown outcome → those hosts. Only the owner's release clears them. */
+  private readonly held = new Map<string, string[]>();
+  /** Run id → every host it locked, until they are unlocked. */
+  private readonly locks = new Map<string, string[]>();
+  /** Reconciliations in progress (tests and shutdown wait for them). */
+  private readonly reconciling = new Set<Promise<boolean>>();
   private readonly demoApprovals = new Map<DemoSet, Approval[]>();
   private readonly audit: LogLine[] = [];
   private readonly sweepTimer?: ReturnType<typeof setInterval>;
@@ -170,15 +193,20 @@ export class ActionEngine {
     this.now = options.now ?? (() => new Date());
     this.demoStepMs = options.demoStepMs ?? 1500;
     this.drainMs = options.drainMs ?? DRAIN_MS;
+    this.reconcileTries = options.reconcileTries ?? RECONCILE_TRIES;
+    this.reconcileMs = options.reconcileMs ?? RECONCILE_MS;
     this.runbooks = options.runbooks ?? allRunbooks;
     const pve = config.collectors.proxmox;
     this.proxmox =
       options.proxmox ?? (pve.enabled ? createProxmoxWriter(pve) : refusingWriter('Proxmox is not configured'));
     this.guest = options.guest ?? (pve.enabled ? createGuestExec(pve) : noGuest);
+    this.ssh = options.ssh ?? createSshExec();
     this.passive = options.passive ?? false;
     this.preApproved = options.preApproved ?? (() => false);
     if (this.passive) return;
-    this.store.recover(this.iso());
+    // A run cut off on an SSH host may have left a command or a daemon's job going there: recovery holds it like a
+    // lost connection. A restart doesn't make an unknown outcome known either: held hosts stay locked until released.
+    for (const run of this.store.recover(this.iso())) this.hold(run.id, [run.hostId]);
     if (!this.demo && config.actions.enabled) {
       this.sweepTimer = setInterval(() => void this.sweep(), SWEEP_MS);
       this.sweepTimer.unref?.();
@@ -213,9 +241,12 @@ export class ActionEngine {
     return active ? structuredClone(active) : this.store.run(runId);
   }
 
+  /** The newest approvals, then any older one still pending: the owner must always be able to decide it. */
   approvals(): Approval[] {
     this.expireApprovals();
-    const stored = this.store.approvals();
+    const recent = this.store.approvals();
+    const ids = new Set(recent.map((approval) => approval.id));
+    const stored = [...recent, ...this.store.pendingApprovals().filter((approval) => !ids.has(approval.id))];
     return this.demo ? [...stored, ...this.fixtureApprovals()] : stored;
   }
 
@@ -238,7 +269,12 @@ export class ActionEngine {
       hostId: input.hostId,
       // The runbook's cleaned params. Not redacted: the preview shows exactly what will run.
       params: planned.plan.params,
-      steps: planned.steps.map(({ label, where, command }) => (command ? { label, where, command } : { label, where })),
+      steps: planned.steps.map(({ label, where, command, irreversible }) => ({
+        label,
+        where,
+        ...(command ? { command } : {}),
+        ...(irreversible ? { irreversible } : {}),
+      })),
       expiresAt,
     };
     this.plans.set(plan.id, { ...planned, plan, createdBy, hosts: [...new Set([input.hostId, ...planned.hosts])] });
@@ -250,8 +286,8 @@ export class ActionEngine {
     if (!impl) throw new ActionError('Unknown runbook', 404);
     const unavailable = impl.describe(this.describeContext()).unavailable;
     if (unavailable) throw new ActionError(unavailable, 409);
-    // Planning is read-only: the writer refuses every change.
-    const ctx = this.context(new AbortController().signal, () => {}, refusingWriter('Planning cannot change anything'));
+    // Planning is read-only: the writer refuses every change and SSH runs read-only probes only.
+    const ctx = this.probeContext(() => {});
     try {
       const result = await impl.plan(ctx, input.hostId, input.params);
       return {
@@ -318,6 +354,8 @@ export class ActionEngine {
       requestedBy,
       client: requestedBy === 'assistant' ? client : undefined,
       createdAt: this.iso(),
+      // Recorded now: after a restart, recovery holds an interrupted SSH run whatever the config says by then.
+      ...(planned.steps.some((step) => step.where === 'host') ? { via: 'ssh' as const } : {}),
       steps: plan.steps.map((step) => ({ label: step.label, state: 'pending' })),
       progress: 0,
     };
@@ -389,7 +427,7 @@ export class ActionEngine {
     const run = this.store.run(runId);
     if (!run) throw new ActionError('Run not found', 404);
     if (run.status !== 'awaiting-approval') throw new ActionError('Run is not running', 409);
-    const approval = this.store.approvals(500).find((a) => a.runId === runId && a.status === 'pending');
+    const approval = this.store.pendingApprovals().find((a) => a.runId === runId);
     if (approval) {
       this.waiting.delete(approval.id);
       this.store.saveApproval(settledApproval({ ...approval, status: 'denied', decidedAt: this.iso() }));
@@ -439,6 +477,29 @@ export class ActionEngine {
     return structuredClone(next);
   }
 
+  /**
+   * The owner checked a host held after an unknown outcome and lets actions run on it again. Only the owner (the API),
+   * never MCP: the assistant can't vouch for a host's state.
+   */
+  async release(runId: string): Promise<ActionRun> {
+    this.mustAct();
+    const run = this.get(runId);
+    if (!run) throw new ActionError('Run not found', 404);
+    const hosts = this.held.get(runId);
+    if (!hosts) {
+      throw new ActionError(run.held === 'checking' ? 'Still checking the host' : 'Nothing is held for this run', 409);
+    }
+    const released: ActionRun = { ...run, held: undefined, result: 'State unknown · released by owner' };
+    // Save the decision first: if it can't be saved, the hosts stay locked (and stay held after a restart).
+    this.store.saveRun(released);
+    this.held.delete(runId);
+    this.locks.delete(runId);
+    for (const host of hosts) this.busy.delete(host);
+    this.log(released, 'host released by owner');
+    this.ping(true);
+    return structuredClone(released);
+  }
+
   /** Delete expired `kw-` snapshots (three days, or the rollback window). Runs at most hourly. */
   sweep(): Promise<number> {
     const now = this.now().getTime();
@@ -477,9 +538,11 @@ export class ActionEngine {
     return deleted;
   }
 
-  /** Resolves when every running action has finished (tests, shutdown). */
+  /** Resolves when every running action has finished and every reconciliation has decided (tests, shutdown). */
   async idle() {
-    while (this.active.size) await Promise.all([...this.active.values()].map((a) => a.done));
+    while (this.active.size || this.reconciling.size) {
+      await Promise.all([...[...this.active.values()].map((a) => a.done), ...this.reconciling]);
+    }
   }
 
   /**
@@ -511,7 +574,9 @@ export class ActionEngine {
     options: { from?: number; rollback?: boolean } = {},
   ) {
     for (const host of hosts) this.busy.add(host);
+    this.locks.set(run.id, hosts);
     const release = () => {
+      this.locks.delete(run.id);
       for (const host of hosts) this.busy.delete(host);
     };
     const controller = new AbortController();
@@ -539,8 +604,9 @@ export class ActionEngine {
         } catch {
           // The final save failed; the hosts are still released below.
         } finally {
-          // A guest command in an unknown state keeps its hosts locked until it has really finished.
-          if (holds.length) void Promise.allSettled(holds).then(release);
+          // A command in an unknown state keeps its hosts locked until it has really finished (and, over SSH, until
+          // probes prove the host settled; else until the owner releases them).
+          if (holds.length) void Promise.allSettled(holds.map((hold) => hold())).then(release);
           else release();
         }
       });
@@ -562,6 +628,7 @@ export class ActionEngine {
     const ctx = this.context(signal, log, this.recording(run));
     const finished: ExecStep[] = [];
     let failure: number | undefined;
+    let unknown: { step: ExecStep; error: UnknownStateError } | undefined;
     for (const [index, step] of planned.steps.entries()) {
       if (signal.aborted) break;
       current = run.steps[from + index];
@@ -576,7 +643,11 @@ export class ActionEngine {
       } catch (error) {
         current.state = 'failed';
         failure = index + 1;
-        if (error instanceof UnknownStateError) holds.push(error.settled);
+        if (error instanceof UnknownStateError) {
+          unknown = { step, error };
+          const settled = error.settled;
+          holds.push(step.reconcile ? () => this.settle(run, step, settled) : () => settled);
+        }
         log(signal.aborted && !holds.length ? 'Cancelled' : message(error));
       }
       current.finishedAt = this.iso();
@@ -602,19 +673,34 @@ export class ActionEngine {
     } else if (holds.length) {
       // Undoing on top of a command that may still be running would make things worse: stop and tell the owner.
       run.status = 'failed';
-      run.result = 'State unknown: check the guest';
+      if (unknown?.step.reconcile) {
+        run.held = 'checking';
+        run.result = 'State unknown: checking the host';
+      } else {
+        run.result =
+          unknown?.step.where === 'host' ? 'State unknown: check the host' : 'State unknown: check the guest';
+      }
     } else {
       const undo = await this.undo(finished, signal.aborted ? undefined : current, run, holds);
       const cancelled = signal.aborted;
+      const failed = failure === undefined ? undefined : planned.steps[failure - 1];
+      // Steps that say what they do let the result tell what is left on the host when nothing was undone.
+      const changed = undo === 'none' && finished.some((step) => step.effect === 'change');
       run.status = undo === 'failed' ? 'failed' : cancelled ? 'cancelled' : undo === 'done' ? 'rolled-back' : 'failed';
       run.result =
         undo === 'failed'
           ? 'Undo failed: check the guest'
-          : cancelled
-            ? 'Cancelled by owner'
-            : undo === 'done'
-              ? 'Rolled back after a failure'
-              : `Failed at step ${failure ?? finished.length + 1}`;
+          : cancelled && changed
+            ? 'Cancelled after a change was made'
+            : cancelled
+              ? 'Cancelled by owner'
+              : undo === 'done'
+                ? 'Rolled back after a failure'
+                : changed && failed?.effect === 'check'
+                  ? 'Applied, but the check failed'
+                  : changed
+                    ? `Partly applied: failed at step ${failure ?? finished.length + 1}`
+                    : `Failed at step ${failure ?? finished.length + 1}`;
       if (run.rollback && undo === 'done') run.rollback = { ...run.rollback, available: false };
     }
     run.finishedAt = this.iso();
@@ -636,12 +722,83 @@ export class ActionEngine {
         log(`Undo: ${s.label}`);
         await s.undo?.(ctx);
       } catch (error) {
-        if (error instanceof UnknownStateError) holds.push(error.settled);
+        if (error instanceof UnknownStateError) {
+          const settled = error.settled;
+          holds.push(() => settled);
+        }
         log(`Undo failed: ${message(error)}`);
         return 'failed' as const;
       }
     }
     return 'done' as const;
+  }
+
+  /**
+   * After a step ended in an unknown state: wait until its command must have exited, then probe (read-only) whether
+   * the host settled. Resolves once it did; otherwise the hosts stay held and only `release` frees them.
+   */
+  private async settle(run: ActionRun, step: ExecStep, settled: Promise<void>) {
+    const check = settled.then(() => this.reconcile(run, step));
+    this.reconciling.add(check);
+    const ok = await check.catch(() => false).finally(() => this.reconciling.delete(check));
+    // Never resolves: release() unlocks the hosts directly.
+    if (!ok) await new Promise<never>(() => {});
+  }
+
+  private async reconcile(run: ActionRun, step: ExecStep): Promise<boolean> {
+    const output = run.steps.findLast((s) => s.state === 'failed');
+    const ctx = this.probeContext((line) => {
+      if (output) output.output = [...(output.output ?? []), redact(line)].slice(-OUTPUT_LINES);
+    });
+    let note = 'cannot check the host';
+    for (let attempt = 0; attempt < this.reconcileTries && !this.closing; attempt++) {
+      if (attempt) await sleep(this.reconcileMs);
+      const found = await step.reconcile?.(ctx).catch(() => undefined);
+      if (found) note = found.note;
+      if (found?.settled) {
+        // The hosts unlock only once the decision is on disk: else a restart would forget the host settled.
+        const settled: ActionRun = { ...run, held: undefined, result: `State unknown, now ${note}` };
+        if (!(await this.saveDecision(settled))) return false;
+        Object.assign(run, settled);
+        this.log(run, `host settled: ${note}`);
+        this.ping(true);
+        return true;
+      }
+    }
+    // Couldn't prove it: the owner checks the host and releases it. Saved first, so release is offered only once the
+    // database says so too. Until then the hosts stay locked by the run itself.
+    const awaiting: ActionRun = { ...run, held: 'awaiting-release', result: `State unknown: ${note}` };
+    if (!(await this.saveDecision(awaiting))) return false;
+    this.hold(run.id, this.locks.get(run.id) ?? [run.hostId]);
+    Object.assign(run, awaiting);
+    this.log(run, 'host held until the owner releases it');
+    this.ping(true);
+    return false;
+  }
+
+  /**
+   * Save what reconciling decided, trying again until it sticks. False if Keepwatch stops first: the database still
+   * says `checking`, which the next start turns into a hold for the owner.
+   */
+  private async saveDecision(run: ActionRun): Promise<boolean> {
+    for (;;) {
+      // A closed store drops writes without an error: that is not a saved decision.
+      if (this.closed) return false;
+      try {
+        this.store.saveRun(run);
+        return true;
+      } catch {
+        if (this.closing) return false;
+        await sleep(this.reconcileMs);
+      }
+    }
+  }
+
+  /** Keep these hosts locked for this run until the owner releases them. */
+  private hold(runId: string, hosts: string[]) {
+    const unique = [...new Set(hosts)];
+    this.held.set(runId, unique);
+    for (const host of unique) this.busy.add(host);
   }
 
   /**
@@ -683,25 +840,46 @@ export class ActionEngine {
 
   /* ------------------------------------------------------------ helpers */
 
-  private context(signal: AbortSignal, log: (line: string) => void, proxmox: ProxmoxWriter): ActionContext {
+  private context(
+    signal: AbortSignal,
+    log: (line: string) => void,
+    proxmox: ProxmoxWriter,
+    ssh: HostExec = this.ssh,
+  ): ActionContext {
     return {
       proxmox,
       guest: this.guest,
-      hosts: () => this.deps.details(),
-      services: () => this.deps.services(),
-      target: (hostId) => this.target(hostId),
+      ssh,
+      ...this.describeContext(),
       now: () => this.now(),
       signal,
       log,
     };
   }
 
-  private describeContext(): Pick<ActionContext, 'hosts' | 'services' | 'target'> {
+  /** Planning and reconciliation: every executor refuses changes; SSH runs read-only probes only. */
+  private probeContext(log: (line: string) => void): ActionContext {
+    return this.context(
+      new AbortController().signal,
+      log,
+      refusingWriter('Planning cannot change anything'),
+      readOnlyExec(this.ssh),
+    );
+  }
+
+  private describeContext(): DescribeContext {
     return {
       hosts: () => this.deps.details(),
       services: () => this.deps.services(),
       target: (hostId) => this.target(hostId),
+      sshTarget: (hostId) => this.sshTarget(hostId),
     };
+  }
+
+  /** Only hosts listed in `actions.ssh.hosts` can be reached over SSH. */
+  private sshTarget(hostId: string): SshTarget | undefined {
+    const host = this.config.actions.ssh.hosts.find((h) => h.host_id === hostId);
+    return host && sshTarget(host, this.hostName(hostId));
   }
 
   /** `pve:qemu:<vmid>` / `pve:lxc:<vmid>` with parent `pve:node:<name>` → a Proxmox guest. */
@@ -727,6 +905,8 @@ export class ActionEngine {
 
   private mustBeFree(hosts: string[]) {
     if (this.closing) throw new ActionError('Keepwatch is shutting down', 409);
+    const held = [...this.held.values()].some((locked) => hosts.some((host) => locked.includes(host)));
+    if (held) throw new ActionError('Host held after an unknown result: check it, then release it', 409);
     if (hosts.some((host) => this.busy.has(host))) {
       throw new ActionError('Another action is running on this host', 409);
     }
@@ -736,8 +916,8 @@ export class ActionEngine {
     // Expiring writes to the shared database: leave it to the server.
     if (this.passive) return;
     const now = this.now().getTime();
-    for (const approval of this.store.approvals(500)) {
-      if (approval.status !== 'pending' || Date.parse(approval.expiresAt) > now) continue;
+    for (const approval of this.store.pendingApprovals()) {
+      if (Date.parse(approval.expiresAt) > now) continue;
       this.waiting.delete(approval.id);
       this.store.saveApproval(settledApproval({ ...approval, status: 'expired' }));
       const run = approval.runId ? this.store.run(approval.runId) : undefined;
@@ -762,8 +942,12 @@ export class ActionEngine {
     return list;
   }
 
+  /** Held runs first, however old (their hosts stay locked until the owner acts), then the newest. */
   private recentRuns(): ActionRun[] {
-    return this.store.runs(RECENT_RUNS).map((run) => this.get(run.id) ?? run);
+    const held = this.store.heldRuns();
+    const ids = new Set(held.map((run) => run.id));
+    const recent = this.store.runs(RECENT_RUNS).filter((run) => !ids.has(run.id));
+    return [...held, ...recent].map((run) => this.get(run.id) ?? run);
   }
 
   /** Save, audit (when `what` is given) and tell the web. */

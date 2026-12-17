@@ -37,6 +37,7 @@ export function runbookIcon(icon: string): IconName {
 export const WHERE_ICON: Record<ActionPlan['steps'][number]['where'], IconName> = {
   hypervisor: 'server',
   guest: 'cube',
+  host: 'server',
   nas: 'nas',
   router: 'router',
   keepwatch: 'spark',
@@ -75,16 +76,30 @@ export const RUN_STATUS: Record<
 export type ParamValue = string | number | string[];
 export type ParamValues = Record<string, ParamValue>;
 
+/** A select's choices on this host: its own when they differ per host, else the shared list. */
+export function paramOptions(param: RunbookParam, hostId?: string) {
+  return param.hostOptions ? (param.hostOptions[hostId ?? ''] ?? []) : param.options;
+}
+
 /** Starting values for a runbook's form: the param default, the first option, or empty. */
 export function paramDefaults(runbook: Runbook, hostId?: string): ParamValues {
   const values: ParamValues = {};
   for (const p of runbook.params) {
+    const first = paramOptions(p, hostId)?.[0];
     if (p.kind === 'hosts') values[p.key] = hostId ? [hostId] : [];
     else if (p.default !== undefined) values[p.key] = p.default;
-    else if (p.kind === 'select' && p.options?.[0]) values[p.key] = p.options[0].value;
+    else if (p.kind === 'select' && first) values[p.key] = first.value;
     else values[p.key] = '';
   }
   return values;
+}
+
+/** Values that belong to one host (its services, its containers) start over when the host changes. */
+export function forHost(runbook: Runbook, values: ParamValues, hostId: string): ParamValues {
+  const fresh = paramDefaults(runbook, hostId);
+  const next = { ...values };
+  for (const p of runbook.params) if (p.hostOptions || p.kind === 'container') next[p.key] = fresh[p.key] ?? '';
+  return next;
 }
 
 /** The server includes the primary host in the plan. It must be one of the current selections. */
@@ -186,6 +201,23 @@ export function canRollBack(run: Pick<ActionRun, 'rollback' | 'status'>, nowMs =
   if (!run.rollback.until) return true;
   const until = Date.parse(run.rollback.until);
   return Number.isNaN(until) || until > nowMs;
+}
+
+/** A plan with a step that can't be undone warns before it is approved, wherever it is reviewed. */
+export function cantBeUndone(plan: Pick<ActionPlan, 'steps'>): boolean {
+  return plan.steps.some((step) => step.irreversible);
+}
+
+/** Only once Keepwatch has stopped checking the host and handed it to the owner. */
+export function canRelease(run: Pick<ActionRun, 'held'>): boolean {
+  return run.held === 'awaiting-release';
+}
+
+/** A held run's chip and notice: what the host is waiting on. */
+export function holdLabel(run: Pick<ActionRun, 'held'>): string | undefined {
+  if (run.held === 'checking') return 'Checking host';
+  if (run.held === 'awaiting-release') return 'Host held';
+  return undefined;
 }
 
 /** Runbooks that fit one host (its own targets list), for the host detail Actions tab. */

@@ -102,7 +102,14 @@ export function planned(
     runbookId: runbook.id,
     hostId,
     params,
-    steps: steps.map(({ label, where, command }): PlanStep => ({ label, where, command })),
+    steps: steps.map(
+      ({ label, where, command, irreversible }): PlanStep => ({
+        label,
+        where,
+        command,
+        ...(irreversible ? { irreversible } : {}),
+      }),
+    ),
     risk: runbook.risk,
     snapshot: runbook.snapshot,
     ...extra,

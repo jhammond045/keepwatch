@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { RUNBOOK_IDS } from '@keepwatch/shared';
+import { runbookIdSchema } from '../src/actions/types';
 import { createApi } from '../src/api';
 import { newCredential, writePrivate } from '../src/auth';
 import { parseConfig } from '../src/config';
@@ -18,6 +20,7 @@ const mutating: [string, unknown][] = [
   ['/api/actions/run', { planId: 'plan-x' }],
   ['/api/actions/runs/run-x/rollback', {}],
   ['/api/actions/runs/run-x/cancel', {}],
+  ['/api/actions/runs/run-x/release', {}],
   ['/api/approvals/approval-x', { decision: 'approve' }],
 ];
 
@@ -70,5 +73,24 @@ collectors: {checks: {enabled: false}}`),
   } finally {
     await watch.close();
     await rm(dir, { recursive: true });
+  }
+});
+
+test('the dashboard can plan every runbook id: one list for HTTP and MCP', async () => {
+  const watch = new Keepwatch(parseConfig(''), { memory: true });
+  const api = createApi(watch);
+  try {
+    for (const runbookId of RUNBOOK_IDS) {
+      const response = await api.request('/api/actions/plan', post({ runbookId, hostId: 'pve:qemu:101', params: {} }));
+      expect(response.status, runbookId).toBe(200);
+      expect(((await response.json()) as { runbookId: string }).runbookId).toBe(runbookId);
+    }
+    for (const runbookId of ['security-updates', 'rm-rf', '']) {
+      const response = await api.request('/api/actions/plan', post({ runbookId, hostId: 'web1', params: {} }));
+      expect(response.status, runbookId).toBe(400);
+    }
+    expect(runbookIdSchema.options).toEqual([...RUNBOOK_IDS]);
+  } finally {
+    await watch.close();
   }
 });

@@ -1,0 +1,321 @@
+import { afterAll, expect, test } from 'bun:test';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ActionEngine } from '../src/actions/engine';
+import { createSshExec, isReadOnly, readOnlyExec, sshArgs } from '../src/actions/ssh-exec';
+import { type SshTarget, UnknownStateError } from '../src/actions/types';
+import { parseConfig } from '../src/config';
+
+const dir = mkdtempSync(join(tmpdir(), 'kw-ssh-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/** A stand-in for /usr/bin/ssh: never contacts anything. */
+function fakeSsh(name: string, body: string) {
+  const file = join(dir, name);
+  writeFileSync(file, `#!/bin/sh\n${body}\n`);
+  chmodSync(file, 0o755);
+  return file;
+}
+
+const target: SshTarget = {
+  hostId: 'web1',
+  name: 'web1',
+  ssh: 'keepwatch@web1.example.test',
+  sudo: true,
+  units: ['nginx.service'],
+  userUnits: [],
+  docker: false,
+};
+
+const config = (hosts: string) =>
+  parseConfig(`
+mode: live
+actions:
+  enabled: true
+  ssh:
+    hosts:
+${hosts}
+`);
+
+test('config accepts SSH hosts with allowlisted units', () => {
+  const parsed = config(`
+      - host_id: web1
+        ssh: keepwatch@web1.example.test
+        units: [nginx.service, certbot.timer]
+        user_units: [syncthing.service]
+        unit_user: alice
+      - host_id: vps
+        ssh: vps-alias
+        sudo: false
+`);
+  const [web, vps] = parsed.actions.ssh.hosts;
+  expect(web).toEqual({
+    host_id: 'web1',
+    ssh: 'keepwatch@web1.example.test',
+    sudo: true,
+    units: ['nginx.service', 'certbot.timer'],
+    user_units: ['syncthing.service'],
+    unit_user: 'alice',
+    docker: false,
+  });
+  expect(vps?.sudo).toBe(false);
+  expect(parseConfig('mode: live').actions.ssh.hosts).toEqual([]);
+});
+
+test('config refuses destinations, units and keys that could smuggle options or shell', () => {
+  const bad = [
+    '      - { host_id: web1, ssh: "-oProxyCommand=sh" }',
+    '      - { host_id: web1, ssh: "web1 -p 22" }',
+    '      - { host_id: web1, ssh: "web1;id" }',
+    '      - { host_id: web1, ssh: web1, units: ["nginx"] }',
+    '      - { host_id: web1, ssh: web1, units: ["nginx.service;id"] }',
+    '      - { host_id: web1, ssh: web1, units: ["-nginx.service"] }',
+    '      - { host_id: web1, ssh: web1, units: ["a\\\\x2d.service"] }',
+    '      - { host_id: web1, ssh: web1, units: [a.service], user_units: [a.service] }',
+    '      - { host_id: web1, ssh: web1, password: hunter2 }',
+    '      - { host_id: web1, ssh: web1, unit_user: "root;id" }',
+    '      - { host_id: web1, ssh: web1, sudo: false, unit_user: alice }',
+    '      - { host_id: web1, ssh: web1 }\n      - { host_id: web1, ssh: web2 }',
+    // One machine, one host id: two ids for one destination could run two actions on it at once.
+    '      - { host_id: web1, ssh: keepwatch@web1 }\n      - { host_id: web-one, ssh: keepwatch@web1 }',
+    '      - { host_id: web1, ssh: web1 }\n      - { host_id: web-one, ssh: WEB1 }',
+  ];
+  for (const hosts of bad) expect(() => config(hosts), hosts).toThrow('Invalid Keepwatch config');
+});
+
+test('ssh argv: strict options, quoted argv, remote timeout', () => {
+  const args = sshArgs('keepwatch@web1.example.test', ['systemctl', 'is-active', '--', 'x; rm -rf / $(id)'], 30);
+  expect(args.slice(0, -2)).toEqual([
+    '-T',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'StrictHostKeyChecking=yes',
+    '-o',
+    'ConnectTimeout=10',
+    '-o',
+    'PasswordAuthentication=no',
+    '-o',
+    'KbdInteractiveAuthentication=no',
+    '-o',
+    'ForwardAgent=no',
+    '-o',
+    'ForwardX11=no',
+    '-o',
+    'ClearAllForwardings=yes',
+    '-o',
+    'RequestTTY=no',
+    '-o',
+    'ControlMaster=no',
+    '-o',
+    'ControlPath=none',
+    '-o',
+    'ControlPersist=no',
+    '--',
+  ]);
+  expect(args.at(-2)).toBe('keepwatch@web1.example.test');
+  expect(args.at(-1)).toEndWith(` LC_ALL=C timeout -k 10 30s systemctl is-active -- 'x; rm -rf / $(id)'`);
+  expect(sshArgs('h', ["it's"], 1).at(-1)).toEndWith(`'it'\\''s'`);
+  expect(() => sshArgs('h', ['echo', 'a\nb'], 1)).toThrow('Invalid command');
+  expect(() => sshArgs('h', [], 1)).toThrow('Invalid command');
+  expect(() => sshArgs('-oProxyCommand=sh', ['true'], 1)).toThrow('Invalid destination');
+});
+
+test('runs through ssh and returns exit code and output', async () => {
+  const ssh = fakeSsh('echo', 'for a; do dest=$prev; prev=$a; done; echo "dest=$dest"; echo warn >&2; exit 3');
+  const out = await createSshExec({ ssh }).run(target, ['systemctl', 'is-active', '--', 'nginx.service'], 5000);
+  expect(out).toEqual({ exitCode: 3, stdout: 'dest=keepwatch@web1.example.test', stderr: 'warn', truncated: false });
+});
+
+test('keeps only the tail of long output', async () => {
+  const ssh = fakeSsh('long', 'head -c 2500000 /dev/zero | tr "\\0" "a"; echo; echo end');
+  const out = await createSshExec({ ssh }).run(target, ['true'], 5000);
+  expect(out.truncated).toBe(true);
+  expect(out.stdout.length).toBeLessThanOrEqual(1024 * 1024);
+  expect(out.stdout).toEndWith('end');
+});
+
+test('only a failure to start ssh at all proves nothing ran', async () => {
+  const error = await createSshExec({ ssh: join(dir, 'missing') })
+    .run(target, ['true'], 5000)
+    .catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(Error);
+  expect(error).not.toBeInstanceOf(UnknownStateError);
+  expect((error as Error).message).toStartWith('SSH failed:');
+});
+
+test('exit 255 is always unknown, even when stderr looks like a failure before login', async () => {
+  // The remote command's stderr arrives on the same stream as ssh's own, so this text proves nothing.
+  const looksEarly = fakeSsh('refused', 'echo "ssh: connect to host web1 port 22: Connection refused" >&2; exit 255');
+  const early = await createSshExec({ ssh: looksEarly, settleMs: 1 })
+    .run(target, ['true'], 5000)
+    .catch((e: unknown) => e);
+  expect(early).toBeInstanceOf(UnknownStateError);
+  expect((early as Error).message).toBe('State unknown: check the host');
+
+  const lost = fakeSsh('lost', 'echo started; exit 255');
+  const error = await createSshExec({ ssh: lost, graceMs: 10 })
+    .run(target, ['true'], 1000)
+    .catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(UnknownStateError);
+
+  const hang = fakeSsh('hang', 'exec sleep 5');
+  const killed = await createSshExec({ ssh: hang, graceMs: 50 })
+    .run(target, ['true'], 100)
+    .catch((e: unknown) => e);
+  expect(killed).toBeInstanceOf(UnknownStateError);
+});
+
+test('a remote timeout (124, or 137 after -k) is unknown: a daemon may still be doing the work', async () => {
+  for (const code of [124, 137]) {
+    const ssh = fakeSsh(`timeout${code}`, `exit ${code}`);
+    const error = await createSshExec({ ssh, settleMs: 1 })
+      .run(target, ['sleep', '9'], 2000)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(UnknownStateError);
+    expect((error as Error).message).toBe('Timed out after 2 s: check the host');
+  }
+});
+
+test('the read-only executor runs the exact probes and refuses everything else', async () => {
+  const format = '{{.Id}} {{.Name}} {{.State.Status}} {{.State.StartedAt}}';
+  const id = 'a'.repeat(64);
+  const reads = [
+    ['systemctl', 'show', '--property=LoadState', '--value', '--', 'nginx.service'],
+    ['systemctl', 'show', '--property=ActiveState,SubState,Job', '--', 'nginx.service'],
+    ['systemctl', '--user', 'show', '--property=LoadState', '--value', '--', 'syncthing.service'],
+    [
+      'sudo',
+      '-n',
+      'systemctl',
+      '--machine=alice@',
+      '--user',
+      'show',
+      '--property=LoadState',
+      '--value',
+      '--',
+      's.service',
+    ],
+    ['sudo', '-n', 'docker', 'inspect', '--type', 'container', '--format', format, '--', 'app'],
+    ['docker', 'inspect', '--type', 'container', '--format', format, '--', id],
+    ['sudo', '-n', 'journalctl', '--disk-usage'],
+    ['pgrep', '-f', '--', 'journalctl --vacuum-size[=]'],
+  ];
+  const writes = [
+    ['sudo', '-n', 'systemctl', 'restart', '--', 'nginx.service'],
+    ['systemctl', '--user', 'restart', '--', 'syncthing.service'],
+    // Options that take the next word as their value: the real verb hides behind them.
+    ['systemctl', '--property', 'show', 'restart', '--', 'example.service'],
+    ['systemctl', '-p', 'show', 'restart', '--', 'example.service'],
+    ['systemctl', '--machine', 'show', 'restart', '--', 'example.service'],
+    ['systemctl', '-H', 'show', 'stop', '--', 'example.service'],
+    ['systemctl', '--user', '--property', 'show', 'restart', 'example.service'],
+    ['systemctl', 'show', '--property=LoadState', '--value', '--', 'nginx.service', 'restart'],
+    ['systemctl', 'show', '--property=LoadState', '--value', 'nginx.service'],
+    ['systemctl', 'show', '--property=LoadState', '--value', '--', '-nginx.service'],
+    ['systemctl', '--machine=root@host', '--user', 'show', '--property=LoadState', '--value', '--', 's.service'],
+    ['systemctl', 'is-active', '--', 'nginx.service'],
+    ['docker', '--config', 'inspect', 'restart', 'app'],
+    ['docker', '-H', 'inspect', 'restart', 'app'],
+    ['docker', '-c', 'ps', 'restart', 'app'],
+    ['docker', '--context', 'inspect', 'restart', '--', 'app'],
+    ['docker', '--log-level', 'ps', 'rm', '-f', 'app'],
+    ['docker', 'inspect', '--type', 'container', '--format', '{{.Id}}', '--', 'app'],
+    ['docker', 'inspect', '--type', 'container', '--format', format, '--', 'app', 'db'],
+    ['docker', 'inspect', '--type', 'container', '--format', format, '--', '--help'],
+    ['sudo', '-n', 'docker', 'restart', '--', 'app'],
+    ['docker', 'ps', '-a'],
+    ['docker', '-H', 'tcp://x', 'ps'],
+    ['journalctl', '-D', '--disk-usage', '--vacuum-size=1M'],
+    ['journalctl', '--directory', '--disk-usage', '--rotate'],
+    ['journalctl', '--disk-usage', '--rotate'],
+    ['sudo', '-n', 'journalctl', '--vacuum-size=500M'],
+    ['pgrep', '-f', '--signal', 'KILL', 'journalctl --vacuum-size[=]'],
+    ['pgrep', '--signal', '-f', '--', 'journalctl --vacuum-size[=]'],
+    ['pkill', '-f', '--', 'journalctl --vacuum-size[=]'],
+    ['pgrep', '-f', '--', 'sshd'],
+    ['sudo', 'systemctl', 'show', '--property=LoadState', '--value', '--', 'nginx.service'],
+    ['sudo', '-n', '-u', 'alice', 'journalctl', '--disk-usage'],
+    ['sudo', '-n', 'sudo', '-n', 'journalctl', '--disk-usage'],
+    ['sh', '-c', 'systemctl show'],
+  ];
+  for (const argv of reads) expect(isReadOnly(argv), argv.join(' ')).toBe(true);
+  for (const argv of writes) expect(isReadOnly(argv), argv.join(' ')).toBe(false);
+  const ran: string[] = [];
+  const probe = readOnlyExec({
+    run: async (_t, argv) => {
+      ran.push(argv.join(' '));
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+  });
+  await probe.run(target, ['journalctl', '--disk-usage'], 1000);
+  await expect(probe.run(target, ['sudo', '-n', 'systemctl', 'restart', '--', 'nginx.service'], 1000)).rejects.toThrow(
+    'Planning cannot change anything',
+  );
+  expect(ran).toEqual(['journalctl --disk-usage']);
+});
+
+test('the engine hands runbooks only configured SSH hosts, and planning only a read-only executor', async () => {
+  const parsed = config(`
+      - { host_id: web1, ssh: keepwatch@web1.example.test, units: [nginx.service] }
+`);
+  const seen: unknown[] = [];
+  const sent: string[] = [];
+  const engine = new ActionEngine(
+    parsed,
+    {
+      dataDir: '/nonexistent',
+      memory: true,
+      demoSet: () => 'typical',
+      details: () => [{ id: 'web1', name: 'Web one', kind: 'device', status: 'ok' }],
+      services: () => [],
+      changed: () => {},
+    },
+    {
+      ssh: {
+        run: async (_t, argv) => {
+          sent.push(argv.join(' '));
+          return { exitCode: 0, stdout: 'active', stderr: '' };
+        },
+      },
+      runbooks: [
+        {
+          id: 'run-command',
+          describe: (ctx) => ({
+            id: 'run-command',
+            name: 'Test',
+            icon: 'term',
+            why: 'Test',
+            risk: 'none',
+            targets: ctx.sshTarget('web1') ? ['web1'] : [],
+            params: [],
+            snapshot: false,
+          }),
+          async plan(ctx, hostId) {
+            const ssh = ctx.sshTarget(hostId);
+            seen.push(ssh, ctx.sshTarget('other'));
+            if (ssh) {
+              // A plan may probe, but a write fails before it reaches ssh.
+              const show = ['systemctl', 'show', '--property=LoadState', '--value', '--', 'nginx.service'];
+              seen.push((await ctx.ssh.run(ssh, show, 1000)).stdout);
+              const write = await ctx.ssh
+                .run(ssh, ['sudo', '-n', 'systemctl', 'restart', '--', 'nginx.service'], 1000)
+                .catch((e: Error) => e.message);
+              seen.push(write);
+            }
+            return {
+              plan: { runbookId: 'run-command', hostId, params: {}, steps: [], risk: 'none', snapshot: false },
+              steps: [],
+            };
+          },
+        },
+      ],
+    },
+  );
+  expect(engine.view().runbooks[0]?.targets).toEqual(['web1']);
+  await engine.plan({ runbookId: 'run-command', hostId: 'web1', params: {} });
+  expect(seen).toEqual([{ ...target, name: 'Web one' }, undefined, 'active', 'Planning cannot change anything']);
+  expect(sent).toEqual(['systemctl show --property=LoadState --value -- nginx.service']);
+  await engine.close();
+});
