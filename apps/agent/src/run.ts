@@ -11,6 +11,15 @@ export const trustedDirs = ['/usr/bin', '/usr/sbin', '/bin', '/sbin'];
 const env = { PATH: trustedDirs.join(':'), LANG: 'C', LC_ALL: 'C' };
 const killGraceMs = 2000;
 
+/** Bun.spawn throws when the file can't be executed (permissions, gone, not a program). */
+function start(argv: string[]) {
+  try {
+    return Bun.spawn(argv, { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', env });
+  } catch {
+    return undefined;
+  }
+}
+
 /** First `dir/command` that exists. `exists` is swappable for tests. */
 export function resolveTool(command: string, exists: (file: string) => boolean = existsSync) {
   if (!/^[\w.+-]+$/.test(command)) return;
@@ -19,7 +28,8 @@ export function resolveTool(command: string, exists: (file: string) => boolean =
 
 /**
  * On the deadline the command gets SIGTERM, then SIGKILL after 2 s, and its output is no longer read: a run never
- * waits past the deadline + 3 s, even if the process ignores both signals.
+ * waits past the deadline + 3 s, even if the process ignores both signals. A run never throws: a tool that can't be
+ * started (permissions, gone, not a program) or whose output breaks off is a failed result.
  */
 export function commandRunner(
   timeoutMs = 10_000,
@@ -29,7 +39,8 @@ export function commandRunner(
   return async ([command = '', ...args]) => {
     const file = resolve(command);
     if (!file) return { ok: false, reason: 'not installed' };
-    const proc = Bun.spawn([file, ...args], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', env });
+    const proc = start([file, ...args]);
+    if (!proc) return { ok: false, reason: 'cannot start' };
     const reader = proc.stdout.getReader();
     const timers: ReturnType<typeof setTimeout>[] = [];
     const { promise: backstop, resolve: giveUp } = Promise.withResolvers<RunResult>();
@@ -61,8 +72,13 @@ export function commandRunner(
       if (timedOut) return { ok: false, reason: 'timed out' };
       return { ok: true, code, stdout: Buffer.concat(chunks).toString('utf8') };
     };
+    const readSafely = () =>
+      read().catch((): RunResult => {
+        proc.kill('SIGKILL');
+        return { ok: false, reason: timedOut ? 'timed out' : 'read failed' };
+      });
     try {
-      return await Promise.race([read(), backstop]);
+      return await Promise.race([readSafely(), backstop]);
     } finally {
       for (const timer of timers) clearTimeout(timer);
     }

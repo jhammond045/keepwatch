@@ -31,6 +31,7 @@ export async function send(config: AgentConfig, report: AgentReport, fetcher: ty
 
 async function once(config: AgentConfig, since: Date) {
   const now = new Date();
+  // collect() isolates each source; this is a last guard so one bad round can't stop the loop.
   const report = await collect(run, {
     hostId: config.hostId,
     hostname: hostname().slice(0, 128),
@@ -38,7 +39,11 @@ async function once(config: AgentConfig, since: Date) {
     since,
     now,
     metrics,
-  });
+  }).catch(() => undefined);
+  if (!report) {
+    console.error('keepwatch-agent: could not collect a report');
+    return;
+  }
   try {
     const status = await send(config, report);
     if (status >= 200 && status < 300) return now;

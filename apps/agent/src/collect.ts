@@ -1,5 +1,14 @@
 import type { MetricsReader } from './metrics';
-import { type AgentReport, type FirewallSummary, fitReport, type SmartDisk, type Source } from './report';
+import {
+  type AgentReport,
+  type Container,
+  type FirewallSummary,
+  fitReport,
+  type JournalLine,
+  type Listening,
+  type SmartDisk,
+  type Source,
+} from './report';
 import type { Run, RunResult } from './run';
 import {
   addPeers,
@@ -41,7 +50,35 @@ const ran = (result: RunResult, anyExit = false): result is Ran => result.ok && 
 const reason = (result: RunResult) =>
   result.ok ? (result.code ? `exit ${result.code}` : 'unreadable output') : result.reason;
 
-async function firewall(run: Run): Promise<FirewallSummary | string> {
+/** A source's data, or why it couldn't be read. */
+type Read<T> = Promise<T | string>;
+
+/** Runs one source; anything it throws becomes a skip reason, so one source can't sink the report. */
+const isolate = <T>(read: () => Read<T>): Read<T> => read().catch(() => 'failed');
+
+/** A runner that never throws, whatever the one it wraps does. */
+const safe =
+  (run: Run): Run =>
+  async (argv) => {
+    try {
+      return await run(argv);
+    } catch {
+      return { ok: false, reason: 'cannot run' };
+    }
+  };
+
+async function containers(run: Run): Read<Container[]> {
+  const docker = await run(dockerArgv);
+  return ran(docker) ? parseDocker(docker.stdout) : reason(docker);
+}
+
+async function sockets(run: Run): Read<Listening[]> {
+  const [listening, established] = await Promise.all([run(listeningArgv), run(establishedArgv)]);
+  if (!ran(listening)) return reason(listening);
+  return addPeers(parseListening(listening.stdout), ran(established) ? established.stdout : '');
+}
+
+async function firewall(run: Run): Read<FirewallSummary> {
   const nft = await run(nftArgv);
   const fromNft = ran(nft) ? parseNft(nft.stdout) : undefined;
   if (fromNft?.rules.length) return fromNft;
@@ -50,7 +87,12 @@ async function firewall(run: Run): Promise<FirewallSummary | string> {
   return fromIptables ?? fromNft ?? `nft ${reason(nft)}, iptables ${reason(iptables)}`;
 }
 
-async function disks(run: Run): Promise<SmartDisk[] | string> {
+async function journal(run: Run, since: Date): Read<JournalLine[]> {
+  const result = await run(journalArgv(since));
+  return ran(result) ? parseJournal(result.stdout) : reason(result);
+}
+
+async function disks(run: Run): Read<SmartDisk[]> {
   const scan = await run(smartScanArgv);
   if (!ran(scan, true)) return reason(scan);
   const results = await Promise.all(
@@ -62,37 +104,39 @@ async function disks(run: Run): Promise<SmartDisk[] | string> {
   return results.filter((disk) => disk !== undefined);
 }
 
-/** Reads every source (in parallel, each bounded by the runner) and builds one report under the size cap. */
-export async function collect(run: Run, options: CollectOptions): Promise<AgentReport> {
+/**
+ * Reads every source (in parallel, each bounded by the runner) and builds one report under the size cap. Never
+ * throws: a source that fails or throws is listed under `skipped` and the others are still sent.
+ */
+export async function collect(unsafeRun: Run, options: CollectOptions): Promise<AgentReport> {
+  const run = safe(unsafeRun);
   const skipped: Skip[] = [];
-  const skip = (source: Source, reason: string) => {
-    skipped.push({ source, reason: reason.slice(0, 120) });
+  const keep = <T>(source: Source, value: T | string | undefined) => {
+    if (typeof value !== 'string') return value;
+    skipped.push({ source, reason: value.slice(0, 120) });
     return undefined;
   };
-  const [docker, listening, established, fw, journal, smart, usage] = await Promise.all([
-    run(dockerArgv),
-    run(listeningArgv),
-    run(establishedArgv),
-    firewall(run),
-    run(journalArgv(options.since)),
-    disks(run),
-    options.metrics?.(),
+  const metrics = options.metrics;
+  const [docker, listening, fw, lines, smart, usage] = await Promise.all([
+    isolate(() => containers(run)),
+    isolate(() => sockets(run)),
+    isolate(() => firewall(run)),
+    isolate(() => journal(run, options.since)),
+    isolate(() => disks(run)),
+    metrics ? isolate(metrics) : undefined,
   ]);
-  const sockets = ran(listening)
-    ? addPeers(parseListening(listening.stdout), ran(established) ? established.stdout : '')
-    : skip('sockets', reason(listening));
   return fitReport({
     hostId: options.hostId,
     hostname: options.hostname,
     at: options.now.toISOString(),
     agent: agentVersion,
     intervalSeconds: options.intervalSeconds,
-    containers: ran(docker) ? parseDocker(docker.stdout) : skip('docker', reason(docker)),
-    listening: sockets,
-    firewall: typeof fw === 'string' ? skip('firewall', fw) : fw,
-    journal: ran(journal) ? parseJournal(journal.stdout) : skip('journal', reason(journal)),
-    disks: typeof smart === 'string' ? skip('smart', smart) : smart,
-    metrics: typeof usage === 'string' ? skip('metrics', usage) : usage,
+    containers: keep('docker', docker),
+    listening: keep('sockets', listening),
+    firewall: keep('firewall', fw),
+    journal: keep('journal', lines),
+    disks: keep('smart', smart),
+    metrics: keep('metrics', usage),
     skipped: skipped.length ? skipped : undefined,
   });
 }

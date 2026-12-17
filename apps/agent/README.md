@@ -21,7 +21,8 @@ JSON keys like `"secret": …`, `Bearer …`), plus any `Authorization` value in
 is taken from `/usr/bin`, `/usr/sbin`, `/bin` or `/sbin` (never `PATH`) and runs with a 10 s deadline (then SIGTERM,
 SIGKILL 2 s later), a 4 MB output cap and an environment of only `PATH`, `LANG` and `LC_ALL`. A report stays under the
 server's 256 KB cap; the oldest journal lines are dropped first. A missing tool or a failed command is listed under
-`skipped` with a short reason. The other sources are still sent.
+`skipped` with a short reason, and so is a tool that cannot be started or a source that fails. The other sources are
+still sent.
 
 Usage reads only the five `/proc` files listed (1 MB each at most). `df` only gets local disk file systems (ext4, xfs,
 btrfs, zfs, vfat and the like), so tmpfs, overlay, squashfs, network and pseudo file systems are never read, and a hung
