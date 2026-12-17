@@ -5,7 +5,9 @@ import { WAN_OUT } from './networkTrace';
 export function mapLanes(graph: TraceGraph, visible?: Set<string>) {
   const shown = (n: TraceNode) => !visible || visible.has(n.id);
   const all = [...graph.nodes.values()];
-  const boundary = all.filter((n) => n.node && ['internet', 'router', 'device'].includes(n.node.kind)).filter(shown);
+  const boundary = all
+    .filter((n) => n.node && ['internet', 'modem', 'router', 'device'].includes(n.node.kind))
+    .filter(shown);
   const { doors, links } = mapForwards(graph, visible);
   const exits = all
     .filter((n) => n.node?.kind === 'nas' || n.node?.kind === 'storage' || n.id === WAN_OUT || n.node?.kind === 'cloud')

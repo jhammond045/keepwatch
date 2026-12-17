@@ -168,6 +168,7 @@ More in [docs/security.md](docs/security.md).
 | nginx | apps and their URLs (local or over SSH) |
 | Synology DSM | disks, volumes, shares, Hyper Backup tasks, logs |
 | ASUS router + UPnP | port forwards and UPnP mappings |
+| Cable modem (Hitron) | DOCSIS channel power, SNR, errors and provisioning |
 | Outside probe | which ports answer from the internet (a Cloudflare Worker you deploy) |
 | keepwatch-agent | CPU, memory, disk and uptime, containers and ports, listening sockets, host firewall, logs, SMART |
 | Security | Trivy advisories, end-of-support warnings, server versions and APT updates |

@@ -24,9 +24,10 @@ const HOUR = 3600;
 const statusOf = (s: string | undefined): Status =>
   s === 'ok' || s === 'warn' || s === 'crit' || s === 'down' ? s : 'unknown';
 
-/** Hand-placed lanes: internet → router → hypervisor guests → storage/devices → cloud. */
+/** Hand-placed lanes: internet → modem → router → hypervisor guests → storage/devices → cloud. */
 const LAYOUT: Record<string, { lane: number; row: number }> = {
   internet: { lane: 0, row: 2 },
+  modem: { lane: 0, row: 3 },
   router: { lane: 1, row: 2 },
   pve: { lane: 2, row: 0 },
   edge: { lane: 2, row: 1 },
