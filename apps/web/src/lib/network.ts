@@ -98,6 +98,7 @@ export function nodeGlyph(node: Pick<TopologyNode, 'id' | 'kind'>): IconName {
   if (node.kind === 'cloud') return 'cloud';
   if (node.kind === 'storage') return 'db';
   if (node.kind === 'router' || node.id === 'router' || node.id === 'gateway') return 'router';
+  if (node.kind === 'modem') return 'plug';
   if (node.kind === 'nas' || node.id === 'nas') return 'nas';
   if (node.kind === 'device' || node.id === 'cams') return 'camera';
   if (node.kind === 'hypervisor' || node.id === 'pve') return 'server';
@@ -122,6 +123,7 @@ export function nodeDisplayName(node: Pick<TopologyNode, 'id' | 'label'>): strin
 
 const DEFAULT_LANE_BY_KIND: Record<NodeKind, number> = {
   internet: 0,
+  modem: 0,
   router: 1,
   hypervisor: 2,
   vm: 2,
