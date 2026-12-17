@@ -6,7 +6,7 @@ import { collect } from '../src/collect';
 import { loadConfig } from '../src/config';
 import { send } from '../src/index';
 import { fitReport } from '../src/report';
-import { commandRunner, resolveTool } from '../src/run';
+import { commandRunner, type Run, resolveTool } from '../src/run';
 import { fakeMetrics, fakeRun, fullOutputs, iptablesOut } from './fakes';
 
 const options = {
@@ -59,11 +59,34 @@ test('missing tools are skipped with a reason; iptables is the firewall fallback
   expect(report.firewall?.backend).toBe('iptables');
   expect(report.containers).toBeUndefined();
   expect(report.skipped).toEqual([
-    { source: 'sockets', reason: 'timed out' },
     { source: 'docker', reason: 'not installed' },
+    { source: 'sockets', reason: 'timed out' },
     { source: 'journal', reason: 'exit 1' },
     { source: 'smart', reason: 'not installed' },
     { source: 'metrics', reason: 'unreadable /proc' },
+  ]);
+});
+
+test('a runner or a source that throws is skipped; the other sources are still sent', async () => {
+  const good = fakeRun(fullOutputs);
+  const run: Run = async (argv) => {
+    if (argv[0] === 'docker') throw new Error('EACCES: permission denied, posix_spawn');
+    if (argv[0] === 'smartctl') return Promise.reject(new Error('stream closed'));
+    return good(argv);
+  };
+  const report = await collect(run, {
+    ...options,
+    metrics: async () => {
+      throw new Error('boom');
+    },
+  });
+  expect(report.listening?.length).toBeGreaterThan(0);
+  expect(report.firewall?.backend).toBe('nft');
+  expect(report.journal).toHaveLength(3);
+  expect(report.skipped).toEqual([
+    { source: 'docker', reason: 'cannot run' },
+    { source: 'smart', reason: 'cannot run' },
+    { source: 'metrics', reason: 'failed' },
   ]);
 });
 
@@ -149,6 +172,20 @@ test('command runner: missing tool, minimal env, output cap', async () => {
   ).toEqual(['LANG', 'LC_ALL', 'PATH']);
   expect(await run(['seq', '1', '1000'])).toEqual({ ok: false, reason: 'output too large' });
   expect(await commandRunner(50)(['sleep', '2'])).toEqual({ ok: false, reason: 'timed out' });
+});
+
+test('command runner: a tool that cannot be started is a failed result, never a throw', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-run-'));
+  try {
+    const notExecutable = join(dir, 'plain');
+    writeFileSync(notExecutable, '#!/bin/sh\necho hi\n');
+    chmodSync(notExecutable, 0o644);
+    for (const file of [notExecutable, join(dir, 'gone'), dir]) {
+      expect(await commandRunner(1000, 1024, () => file)(['tool'])).toEqual({ ok: false, reason: 'cannot start' });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('trusted binaries only: PATH is never searched; a run that ignores SIGTERM ends by deadline + 3 s', async () => {
