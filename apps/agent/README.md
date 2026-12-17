@@ -54,16 +54,25 @@ process file name, never its path) and message, masked like journal lines. macOS
 it reads at most the last two minutes. Three tools come from extra directories, on macOS only and each for itself:
 `socketfilterfw` from `/usr/libexec/ApplicationFirewall`, `smartctl` from `/opt/homebrew/sbin` or `/usr/local/sbin`, and
 `docker` from `/usr/local/bin`. Homebrew and `/usr/local` often belong to a user, and whoever can write there could
-make root run anything. So as root the agent only uses a tool from these directories when root owns the file, every
-directory above it and, for a symlink such as Docker Desktop's, the same for where it points, and none of them is
-writable by group or others. Otherwise that source is skipped with `not root-owned`. Run as a user, it uses them as
-found. To use a tool anyway, set its absolute path in the config; the agent then runs it as given, so only point at a
-file that only root can change:
+make root run anything. So as root the agent resolves such a tool's path itself, one name at a time, and only uses it
+when root owns the file, every directory on the way and every symlink it follows, and none of the files or directories
+is writable by group or others. It then runs the real path it checked, never the name again. Otherwise that source is
+skipped with `not root-owned`. Run as a user, it uses them as found. To use a tool from somewhere else, set its
+absolute path in the config. As root, that path must pass the same check:
 
 ```yaml
 tools:                                  # macOS only: smartctl, docker, socketfilterfw
-  smartctl: /opt/homebrew/sbin/smartctl
+  smartctl: /Library/Keepwatch/smartctl
 ```
+
+The fixed system directories (`/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`, and `/usr/libexec/ApplicationFirewall` for
+the firewall tool) are trusted without this check. That assumes only root can change them: on macOS, System Integrity
+Protection guards them (keep it on); on Linux, the distribution's packages own them.
+
+As root, the Docker source usually stays empty on a Mac. Docker Desktop installs `/usr/local/bin/docker` as a link into
+`/Applications/Docker.app`, and `/Applications` is writable by the admin group, so the check fails. Containers then
+show as skipped with `not root-owned`. Root gets them only when the whole path is root's, for example a copy of the
+CLI in a root-owned directory set under `tools`, or when the agent runs as the user (see the launchd daemon below).
 
 Run `keepwatch-agent --print` to see exactly what it would send. It prints one report and sends nothing.
 
@@ -104,6 +113,17 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
    Env works too and wins over the file: `KEEPWATCH_URL`, `KEEPWATCH_HOST_ID`, `KEEPWATCH_AGENT_TOKEN`, and
    `KEEPWATCH_AGENT_CONFIG` for the file path (default `./keepwatch-agent.yaml`). Use HTTPS or a private network
    such as a tailnet: the token travels in the `Authorization` header.
+
+   As root (the units below), the agent never reads a config from the working directory, `--print` included. It reads
+   `KEEPWATCH_AGENT_CONFIG`, which must be an absolute path, else `/etc/keepwatch/agent.yaml`. That file must be owned
+   by root and not writable by group or others, and so must every directory above it and any symlink on the way
+   (`/etc` on macOS is one). Otherwise the agent stops with an error rather than read it: the config picks the tools
+   root runs.
+
+   ```sh
+   sudo install -d -m 0755 -o root /etc/keepwatch
+   sudo install -m 0644 -o root agent.yaml /etc/keepwatch/agent.yaml
+   ```
 
 ## systemd unit
 
@@ -148,8 +168,9 @@ journalctl -u keepwatch-agent -f
 
 `pfctl` and other users' sockets need root, so the daemon runs as root. launchd has no read-only sandbox like the
 systemd unit: the agent itself only runs the commands listed above. To skip pf and see only one user's sockets, add
-a `UserName` key with that user. For containers as root, turn on "Allow the default Docker socket to be used" in
-Docker Desktop's advanced settings; `docker` itself must pass the root check above or be set under `tools`.
+a `UserName` key with that user. As root, Docker Desktop's containers usually don't show (see above): its `docker`
+must pass the root check, and then "Allow the default Docker socket to be used" must be on in Docker Desktop's
+advanced settings. With `UserName` set, the agent finds Docker Desktop's CLI as that user.
 
 Root runs the binary, so keep it where only root can change it: `/Library/Keepwatch`, not `/usr/local/bin`, which
 Homebrew may own on Intel Macs.
