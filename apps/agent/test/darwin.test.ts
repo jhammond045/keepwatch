@@ -12,7 +12,7 @@ import {
   parseUnifiedLog,
 } from '../src/darwin';
 import { cpuTimesFromOs, darwinMetrics, parseDarwinMounts, parseDf, parseSysctl, parseVmStat } from '../src/metrics';
-import { commandRunner, resolveTool, rootControlled } from '../src/run';
+import { commandRunner, type PathFs, resolveTool, rootControlledPath } from '../src/run';
 import { addPeers } from '../src/sources';
 import {
   darwinDfOut,
@@ -244,24 +244,32 @@ test('mounts: one per APFS container, but every partition of a plain disk', () =
   ]);
 });
 
-test('as root, a tool from Homebrew or /usr/local is only used when root controls its whole path', () => {
+test('as root, a tool from Homebrew, /usr/local or the config is only used when root controls its whole path', () => {
   const homebrew = (f: string) => f === '/opt/homebrew/sbin/smartctl';
-  const owned = (ok: boolean) => ({ root: true, controlled: () => ok });
-  expect(resolveTool('smartctl', homebrew, 'darwin', owned(false))).toEqual({ reason: 'not root-owned' });
-  expect(resolveTool('smartctl', homebrew, 'darwin', owned(true))).toBe('/opt/homebrew/sbin/smartctl');
+  // The check hands back the verified real path, and that is what runs.
+  const owned = (real: string | undefined) => ({ root: true, controlled: () => real });
+  expect(resolveTool('smartctl', homebrew, 'darwin', owned(undefined))).toEqual({ reason: 'not root-owned' });
+  expect(resolveTool('smartctl', homebrew, 'darwin', owned('/opt/homebrew/Cellar/sm/7.4/sbin/smartctl'))).toBe(
+    '/opt/homebrew/Cellar/sm/7.4/sbin/smartctl',
+  );
   // Not root: Homebrew discovery as before.
-  expect(resolveTool('smartctl', homebrew, 'darwin', { root: false, controlled: () => false })).toBe(
+  expect(resolveTool('smartctl', homebrew, 'darwin', { root: false, controlled: () => undefined })).toBe(
     '/opt/homebrew/sbin/smartctl',
   );
   // The system directories need no check.
-  expect(resolveTool('lsof', (f) => f === '/usr/sbin/lsof', 'darwin', owned(false))).toBe('/usr/sbin/lsof');
-  // A path set in the config is used as given, and only for the macOS tools.
+  expect(resolveTool('lsof', (f) => f === '/usr/sbin/lsof', 'darwin', owned(undefined))).toBe('/usr/sbin/lsof');
+  // A path set in the config: as root it must pass the same check; as a user it is used as given.
   const paths = { smartctl: '/Users/Shared/tools/smartctl', lsof: '/tmp/lsof' };
   const all = () => true;
-  expect(resolveTool('smartctl', all, 'darwin', { ...owned(false), paths })).toBe('/Users/Shared/tools/smartctl');
-  expect(resolveTool('smartctl', () => false, 'darwin', { ...owned(false), paths })).toBeUndefined();
-  expect(resolveTool('lsof', all, 'darwin', { ...owned(false), paths })).toBe('/usr/bin/lsof');
-  expect(resolveTool('smartctl', all, 'linux', { ...owned(false), paths })).toBe('/usr/bin/smartctl');
+  expect(resolveTool('smartctl', all, 'darwin', { ...owned(undefined), paths })).toEqual({ reason: 'not root-owned' });
+  expect(resolveTool('smartctl', all, 'darwin', { ...owned('/Library/Keepwatch/smartctl'), paths })).toBe(
+    '/Library/Keepwatch/smartctl',
+  );
+  expect(resolveTool('smartctl', all, 'darwin', { paths })).toBe('/Users/Shared/tools/smartctl');
+  expect(resolveTool('smartctl', () => false, 'darwin', { ...owned(undefined), paths })).toBeUndefined();
+  // Only the macOS tools can be set, and only on macOS.
+  expect(resolveTool('lsof', all, 'darwin', { ...owned(undefined), paths })).toBe('/usr/bin/lsof');
+  expect(resolveTool('smartctl', all, 'linux', { ...owned(undefined), paths })).toBe('/usr/bin/smartctl');
 });
 
 test('a refused tool is skipped with its reason', async () => {
@@ -269,37 +277,130 @@ test('a refused tool is skipped with its reason', async () => {
   expect(await run(['docker', 'ps'])).toEqual({ ok: false, reason: 'not root-owned' });
 });
 
-test('rootControlled checks the file, every directory above it, and where a symlink points', () => {
-  type Entry = { uid: number; mode: number; link?: string };
+type Entry = { uid: number; mode: number; link?: string };
+const dir = (uid = 0, mode = 0o755): Entry => ({ uid, mode: 0o40000 | mode });
+const file = (uid = 0, mode = 0o755): Entry => ({ uid, mode: 0o100000 | mode });
+const link = (target: string, uid = 0): Entry => ({ uid, mode: 0o120755, link: target });
+
+/** An invented file system. `readlink` reads each link's target at the time it is called. */
+function fakeFs(tree: Record<string, Entry>, readlinks: string[] = []): PathFs {
+  return {
+    lstat(path) {
+      const entry = tree[path];
+      if (!entry) throw new Error('ENOENT');
+      return {
+        uid: entry.uid,
+        mode: entry.mode,
+        isSymbolicLink: () => entry.link !== undefined,
+        isFile: () => (entry.mode & 0o170000) === 0o100000,
+      };
+    },
+    readlink(path) {
+      readlinks.push(path);
+      const target = tree[path]?.link;
+      if (target === undefined) throw new Error('EINVAL');
+      return target;
+    },
+  };
+}
+
+/** A Mac with Docker Desktop and Homebrew. */
+const macTree = (): Record<string, Entry> => ({
+  '/': dir(),
+  '/usr': dir(),
+  '/usr/local': dir(),
+  '/usr/local/bin': dir(),
+  '/usr/local/bin/docker': link('/Applications/Docker.app/bin/docker'),
+  '/usr/local/bin/tool': file(),
+  '/usr/local/bin/open': file(0, 0o777),
+  '/opt': dir(),
+  '/opt/homebrew': dir(501),
+  '/opt/homebrew/sbin': dir(501),
+  '/opt/homebrew/sbin/smartctl': file(501),
+  '/Applications': dir(0, 0o775),
+  '/Applications/Docker.app': dir(),
+  '/Applications/Docker.app/bin': dir(),
+  '/Applications/Docker.app/bin/docker': file(),
+  '/Library': dir(),
+  '/Library/Keepwatch': dir(),
+  '/Library/Keepwatch/real-tool': file(),
+  '/Users': dir(),
+  '/Users/demo': dir(501),
+  '/Users/demo/bin': dir(501),
+  '/Users/demo/bin/evil': file(501),
+});
+
+test('rootControlledPath checks the file, every directory above it, and where a symlink points', () => {
+  const tree = macTree();
+  const check = (path: string) => rootControlledPath(path, fakeFs(tree));
+  expect(check('/usr/local/bin/tool')).toBe('/usr/local/bin/tool');
+  expect(check('/usr/local/bin/open')).toBeUndefined(); // writable by others
+  expect(check('/opt/homebrew/sbin/smartctl')).toBeUndefined(); // owned by the Homebrew user
+  expect(check('/usr/local/bin/docker')).toBeUndefined(); // points into an admin-writable /Applications
+  tree['/Applications'] = dir();
+  // The real path comes back, so the link is never followed again.
+  expect(check('/usr/local/bin/docker')).toBe('/Applications/Docker.app/bin/docker');
+  expect(check('/usr/local/bin/missing')).toBeUndefined();
+  expect(check('/usr/local/bin')).toBeUndefined(); // not a file
+  expect(check('usr/local/bin/tool')).toBeUndefined(); // not absolute
+});
+
+test('rootControlledPath follows a chain of links and checks every hop and the directory holding it', () => {
   const tree: Record<string, Entry> = {
-    '/': { uid: 0, mode: 0o40755 },
-    '/usr': { uid: 0, mode: 0o40755 },
-    '/usr/local': { uid: 0, mode: 0o40755 },
-    '/usr/local/bin': { uid: 0, mode: 0o40755 },
-    '/usr/local/bin/docker': { uid: 0, mode: 0o120755, link: '/Applications/Docker.app/bin/docker' },
-    '/usr/local/bin/tool': { uid: 0, mode: 0o100755 },
-    '/usr/local/bin/open': { uid: 0, mode: 0o100777 },
-    '/opt': { uid: 0, mode: 0o40755 },
-    '/opt/homebrew': { uid: 501, mode: 0o40755 },
-    '/opt/homebrew/sbin': { uid: 501, mode: 0o40755 },
-    '/opt/homebrew/sbin/smartctl': { uid: 501, mode: 0o100755 },
-    '/Applications': { uid: 0, mode: 0o40775 },
-    '/Applications/Docker.app': { uid: 0, mode: 0o40755 },
-    '/Applications/Docker.app/bin': { uid: 0, mode: 0o40755 },
-    '/Applications/Docker.app/bin/docker': { uid: 0, mode: 0o100755 },
+    ...macTree(),
+    '/usr/local/bin/a': link('../lib/b'),
+    '/usr/local/lib': dir(),
+    '/usr/local/lib/b': link('/Library/Keepwatch/c'),
+    '/Library/Keepwatch/c': link('real-tool'),
   };
-  const lstat = (path: string) => {
-    const entry = tree[path];
-    if (!entry) throw new Error('ENOENT');
-    return { uid: entry.uid, mode: entry.mode, isSymbolicLink: () => entry.link !== undefined };
-  };
-  const realpath = (path: string) => tree[path]?.link ?? path;
-  const check = (file: string) => rootControlled(file, lstat, realpath);
-  expect(check('/usr/local/bin/tool')).toBe(true);
-  expect(check('/usr/local/bin/open')).toBe(false); // writable by others
-  expect(check('/opt/homebrew/sbin/smartctl')).toBe(false); // owned by the Homebrew user
-  expect(check('/usr/local/bin/docker')).toBe(false); // points into an admin-writable /Applications
-  tree['/Applications'] = { uid: 0, mode: 0o40755 };
-  expect(check('/usr/local/bin/docker')).toBe(true);
-  expect(check('/usr/local/bin/missing')).toBe(false);
+  const check = (path: string) => rootControlledPath(path, fakeFs(tree));
+  // Three root-owned hops through root-owned directories, relative and absolute.
+  expect(check('/usr/local/bin/a')).toBe('/Library/Keepwatch/real-tool');
+
+  // The middle hop sits in a directory a user can write: they could point it anywhere. Neither end shows it.
+  tree['/usr/local/lib'] = dir(0, 0o777);
+  expect(check('/usr/local/bin/a')).toBeUndefined();
+  tree['/usr/local/lib'] = dir(501);
+  expect(check('/usr/local/bin/a')).toBeUndefined();
+  tree['/usr/local/lib'] = dir();
+
+  // A hop owned by a user is refused too.
+  tree['/usr/local/lib/b'] = link('/Library/Keepwatch/c', 501);
+  expect(check('/usr/local/bin/a')).toBeUndefined();
+  tree['/usr/local/lib/b'] = link('/Library/Keepwatch/c');
+
+  // A hop that leads through a user's directory, even to a root-owned file.
+  tree['/Users/demo/bin/root-tool'] = file();
+  tree['/Library/Keepwatch/c'] = link('/Users/demo/bin/root-tool');
+  expect(check('/usr/local/bin/a')).toBeUndefined();
+
+  // A loop, or a chain longer than the hop limit.
+  tree['/Library/Keepwatch/c'] = link('/usr/local/bin/a');
+  expect(check('/usr/local/bin/a')).toBeUndefined();
+});
+
+test('a link swapped after the check: the verified real path runs, the link is never read again', () => {
+  const tree = macTree();
+  tree['/Applications'] = dir();
+  const readlinks: string[] = [];
+  const fs = fakeFs(tree, readlinks);
+  const trust = { root: true, controlled: (path: string) => rootControlledPath(path, fs) };
+  const resolved = resolveTool('docker', (f) => f in tree, 'darwin', trust);
+  expect(resolved).toBe('/Applications/Docker.app/bin/docker');
+  expect(readlinks).toEqual(['/usr/local/bin/docker']);
+  // Someone swaps the link (in a real attack, between the check and the spawn). What runs is unchanged.
+  tree['/usr/local/bin/docker'] = link('/Users/demo/bin/evil');
+  expect(resolved).toBe('/Applications/Docker.app/bin/docker');
+  // A fresh check sees the swap and refuses.
+  expect(resolveTool('docker', (f) => f in tree, 'darwin', trust)).toEqual({ reason: 'not root-owned' });
+});
+
+test('the runner spawns the path the resolver verified, not the name it was asked for', async () => {
+  const seen: string[] = [];
+  const run = commandRunner(2000, 1024, (command) => {
+    seen.push(command);
+    return '/bin/echo';
+  });
+  expect(await run(['docker', 'ok'])).toEqual({ ok: true, code: 0, stdout: 'ok\n' });
+  expect(seen).toEqual(['docker']);
 });

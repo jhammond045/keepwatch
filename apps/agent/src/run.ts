@@ -2,8 +2,7 @@
  * Runs read-only commands with a deadline, an output cap and a minimal environment (no inherited env reaches them).
  * Tools come only from fixed system directories, never from `PATH`, so a writable directory on `PATH` can't swap one.
  */
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, lstatSync, readlinkSync } from 'node:fs';
 
 export type RunResult = { ok: true; code: number; stdout: string } | { ok: false; reason: string };
 /** Why a tool isn't used, when it is there but not trusted. */
@@ -16,7 +15,7 @@ export const trustedDirs = ['/usr/bin', '/usr/sbin', '/bin', '/sbin'];
 /**
  * macOS only, and only for the one tool each: the Application Firewall tool, smartctl from Homebrew and the Docker
  * Desktop CLI. Homebrew directories belong to the Homebrew user, so as root a tool here is only used when root
- * controls its whole path (see `rootControlled`); otherwise set its path in the config (`tools`).
+ * controls its whole path (see `rootControlledPath`).
  */
 export const darwinToolDirs: Record<string, string[]> = {
   socketfilterfw: ['/usr/libexec/ApplicationFirewall'],
@@ -41,46 +40,73 @@ function start(argv: string[]) {
 export type ToolPaths = Partial<Record<string, string>>;
 
 export interface ToolTrust {
-  /** The agent runs as root: a tool from `darwinToolDirs` must pass `controlled`. */
+  /** The agent runs as root: a tool from `darwinToolDirs` or the config must pass `controlled`. */
   root?: boolean;
-  /** Absolute paths the owner set in the config. Used as given, before any search. */
+  /** Absolute paths the owner set in the config. Used before any search. */
   paths?: ToolPaths;
-  controlled?: (file: string) => boolean;
+  /** The verified real path of a file only root can change, or undefined. `rootControlledPath` unless swapped. */
+  controlled?: (file: string) => string | undefined;
 }
 
-type Lstat = (path: string) => { uid: number; mode: number; isSymbolicLink(): boolean };
+/** What `rootControlledPath` needs from the file system. Swappable for tests. */
+export interface PathFs {
+  lstat(path: string): { uid: number; mode: number; isSymbolicLink(): boolean; isFile(): boolean };
+  readlink(path: string): string;
+}
+const nodeFs: PathFs = { lstat: lstatSync, readlink: (path) => readlinkSync(path, 'utf8') };
+/** More symlink hops than this is refused. Docker Desktop's CLI takes one, Homebrew's tools two. */
+export const maxHops = 8;
 
 /**
- * Whether only root can change what runs at `file`: the file, every directory up to `/`, and the same for the path a
- * symlink resolves to, are owned by root and not writable by group or others. A user who can write anywhere on that
- * path could swap the tool and have root run it.
+ * The real path of `file` when only root can change what runs there, else undefined. It resolves the path itself,
+ * one name at a time from `/`: every directory it passes through, the final file, and every symlink on the way (and
+ * so the directory holding each one) must be owned by root, and none but a symlink may be writable by group or
+ * others. A user who can write anywhere on that path could swap the tool and have root run it. Spawn the returned
+ * path, never `file`: resolving `file` again could follow a link that was swapped after the check.
  */
-export function rootControlled(
-  file: string,
-  lstat: Lstat = lstatSync,
-  realpath: (path: string) => string = realpathSync.native,
-): boolean {
-  const chain = (path: string) => {
-    const out = [path];
-    for (let at = path; at !== dirname(at); at = dirname(at)) out.push(dirname(at));
-    return out;
-  };
+export function rootControlledPath(file: string, fs: PathFs = nodeFs): string | undefined {
+  type Stat = ReturnType<PathFs['lstat']>;
+  const safe = (stat: Stat) => stat.uid === 0 && !(stat.mode & 0o022);
+  if (!file.startsWith('/')) return;
   try {
-    for (const path of new Set([...chain(file), ...chain(realpath(file))])) {
-      const stat = lstat(path);
-      // A symlink's own mode means nothing; its directory decides who can replace it.
-      if (stat.uid !== 0 || (!stat.isSymbolicLink() && stat.mode & 0o022)) return false;
+    if (!safe(fs.lstat('/'))) return;
+    let real: string[] = [];
+    const pending = file.split('/');
+    let last: Stat | undefined;
+    let hops = 0;
+    for (let name = pending.shift(); name !== undefined; name = pending.shift()) {
+      if (name === '' || name === '.') continue;
+      if (name === '..') {
+        real.pop();
+        last = undefined;
+        continue;
+      }
+      const path = `/${[...real, name].join('/')}`;
+      const stat = fs.lstat(path);
+      if (stat.isSymbolicLink()) {
+        // Its directory is already checked, so only root can replace it. A symlink's own mode means nothing.
+        if (stat.uid !== 0 || ++hops > maxHops) return;
+        const target = fs.readlink(path);
+        if (target.startsWith('/')) real = [];
+        pending.unshift(...target.split('/'));
+        last = undefined;
+        continue;
+      }
+      if (!safe(stat)) return;
+      real.push(name);
+      last = stat;
     }
-    return true;
+    return last?.isFile() ? `/${real.join('/')}` : undefined;
   } catch {
-    return false;
+    return;
   }
 }
 
 /**
  * First `dir/command` that exists: the fixed system directories, then on macOS that tool's own directories. As root,
- * a tool from its own directories needs a root-controlled path, or a path set in the config. `exists` and
- * `trust.controlled` are swappable for tests.
+ * a tool from its own directories or the config needs a root-controlled path, and the verified real path is what
+ * runs. The system directories are trusted as they are (on macOS, System Integrity Protection guards them).
+ * `exists` and `trust.controlled` are swappable for tests.
  */
 export function resolveTool(
   command: string,
@@ -91,12 +117,15 @@ export function resolveTool(
   if (!/^[\w.+-]+$/.test(command)) return;
   const own = platform === 'darwin' ? (darwinToolDirs[command] ?? []) : [];
   const configured = own.length ? trust.paths?.[command] : undefined;
-  if (configured) return exists(configured) ? configured : undefined;
-  const system = trustedDirs.map((dir) => `${dir}/${command}`).find(exists);
+  const system = configured ? undefined : trustedDirs.map((dir) => `${dir}/${command}`).find(exists);
   if (system) return system;
-  const found = own.map((dir) => `${dir}/${command}`).find(exists);
-  if (!found || !trust.root || (trust.controlled ?? rootControlled)(found)) return found;
-  return { reason: 'not root-owned' };
+  const found = configured
+    ? exists(configured)
+      ? configured
+      : undefined
+    : own.map((d) => `${d}/${command}`).find(exists);
+  if (!found || !trust.root) return found;
+  return (trust.controlled ?? rootControlledPath)(found) ?? { reason: 'not root-owned' };
 }
 
 /**
