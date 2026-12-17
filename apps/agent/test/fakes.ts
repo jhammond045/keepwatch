@@ -466,6 +466,15 @@ map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
 //demo@nas.example.test/share on /Volumes/share (smbfs, nodev, nosuid, mounted by demo)
 `;
 
+/** One external disk with two plain partitions, and one APFS container with two volumes. */
+export const darwinMixedMountOut = `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+/dev/disk8s1 on /Volumes/CAMERA (msdos, local, nodev, nosuid, noowners)
+/dev/disk8s2 on /Volumes/Archive (exfat, local, nodev, nosuid, noowners)
+/dev/disk8s3 on /Volumes/Old Mac (hfs, local, nodev, nosuid, journaled, noowners)
+/dev/disk9s1 on /Volumes/Projects (apfs, local, nodev, nosuid, journaled, noowners)
+/dev/disk9s2 on /Volumes/Projects Data (apfs, local, nodev, nosuid, journaled, noowners)
+`;
+
 export const darwinDfOut = `Filesystem     1024-blocks      Used Available Capacity  Mounted on
 /dev/disk3s1s1   970000000  12000000 430000000     3%    /
 /dev/disk6s1    1953314816 900000000 1053314816    47%    /Volumes/Example Backup

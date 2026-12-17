@@ -274,7 +274,8 @@ const darwinFsTypes = new Set(['apfs', 'hfs', 'msdos', 'exfat', 'ntfs']);
 
 /**
  * `mount` → local disk mounts the user can see: `/` and external disks. System volumes (`nobrowse`) share the startup
- * disk's container, so they are left out, as is any later volume of a container already listed.
+ * disk's container, so they are left out, as is any later APFS volume of a container already listed (its volumes
+ * share one pool of space). Other partitions are separate file systems, even on one disk, so each one is kept.
  */
 export function parseDarwinMounts(stdout: string): { mount: string; type: string }[] {
   const containers = new Set<string>();
@@ -286,7 +287,7 @@ export function parseDarwinMounts(stdout: string): { mount: string; type: string
     const options = flags.split(', ').map((flag) => flag.trim());
     if (!darwinFsTypes.has(type) || !options.includes('local') || options.includes('nobrowse')) continue;
     if (mount.length > 128 || /\p{Cc}/u.test(mount)) continue;
-    const container = /^\/dev\/(disk\d+)/.exec(device)?.[1] ?? device;
+    const container = (type === 'apfs' && /^\/dev\/(disk\d+)s\d/.exec(device)?.[1]) || device;
     if (containers.has(container)) continue;
     containers.add(container);
     out.push({ mount, type });
