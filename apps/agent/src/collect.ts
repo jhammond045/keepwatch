@@ -54,7 +54,13 @@ const reason = (result: RunResult) =>
 type Read<T> = Promise<T | string>;
 
 /** Runs one source; anything it throws becomes a skip reason, so one source can't sink the report. */
-const isolate = <T>(read: () => Read<T>): Read<T> => read().catch(() => 'failed');
+const isolate = async <T>(read: () => Read<T>): Read<T> => {
+  try {
+    return await read();
+  } catch {
+    return 'failed';
+  }
+};
 
 /** A runner that never throws, whatever the one it wraps does. */
 const safe =
