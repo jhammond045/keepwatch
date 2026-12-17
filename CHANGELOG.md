@@ -49,6 +49,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Login redirects stay under the web app's base path.
 - A Proxmox guest that Beszel also watches is judged on Beszel's disk figure, the one it shows.
 - A NAS volume that is only full says how much is free ("volume1 12 GB free") instead of "volume1 failing".
+- keepwatch-agent disk usage follows `rules.disk` too, on agent-only hosts and where the agent fills in a guest's disk.
 - The lab's hosts-up history counts the same hosts as the overview, NAS, router and agent-only hosts included.
 - `keepwatch-agent` binaries no longer read `.env` or `bunfig.toml` from the directory they start in. As root, the
   agent reads its config and `token_file` only from files root controls, and the token file must be mode 0600.

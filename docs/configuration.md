@@ -178,7 +178,8 @@ full and warn still comes before critical. With `warn_free_gb: 20` and `crit_fre
 
 A Proxmox guest that Beszel also watches shows Beszel's disk figure, and its disk status is judged on that figure. A
 stopped or paused guest stays down. On a NAS, "volume1 failing" means DSM reports the volume or its pool as failing;
-a healthy volume that is only full says how much is free.
+a healthy volume that is only full says how much is free. keepwatch-agent's disk and file systems are judged the same
+way, and so is a disk figure the agent fills in for a guest Proxmox has none for.
 
 | Key | Type | Default | What |
 | --- | --- | --- | --- |
