@@ -68,6 +68,67 @@ Nothing changes your lab without you.
 - **Least access.** The Proxmox token only needs action privileges if you turn actions on. See
   [collectors.md](collectors.md#actions).
 
+### SSH hosts
+
+Hosts without Proxmox (a plain Linux box running `keepwatch-agent`, a VPS) can run actions over SSH once you list them
+in `actions.ssh.hosts` ([configuration.md](configuration.md#actions)).
+
+- **Only listed hosts.** Nothing else can become an SSH target. A host is only reachable for the units it lists.
+  List each machine once, under one host id: locks are per host id.
+- **Your ssh client, your keys.** Keepwatch runs `/usr/bin/ssh` with `BatchMode=yes`, `StrictHostKeyChecking=yes`,
+  a connect timeout, no password or keyboard-interactive login, no agent, X11 or port forwarding, and no shared
+  connections (`ControlMaster=no`, `ControlPath=none`). Add the host key to `known_hosts` yourself first. Keepwatch
+  never stores a key or password.
+- **Exact commands.** Each step is a fixed argv. Every argument is quoted, so nothing from a plan is read as shell
+  syntax, and every parameter is checked against a strict pattern and the host's config first. The plan shows the
+  command as it runs, including `sudo -n`, and marks each step that can't be undone.
+- **Planning only reads.** While planning or checking a host after an unknown result, the SSH executor runs only the
+  exact read-only probes the runbooks use (`systemctl show` of two fixed property sets, `docker inspect` of one
+  container with a fixed format, `journalctl --disk-usage`, one fixed `pgrep`), matched argument for argument,
+  optionally under `sudo -n`. Anything else is refused before it reaches `ssh`. Only the steps of an approved plan get
+  the full executor.
+- **Unknown means locked.** Each command runs under `timeout` on the host, and output is capped. If a command times
+  out or the connection drops, Keepwatch can't know what happened: `systemctl` and `docker` hand work to a daemon
+  that carries on. It undoes nothing, waits until the remote `timeout` must have ended the command, then checks the
+  host read-only (`systemctl show -p ActiveState,SubState,Job`, `docker inspect`, `pgrep`). The host is free again
+  only when that shows it settled. Otherwise it stays locked, across restarts too, until you check it and press
+  **Checked, release** on the run (offered once checking is over). A Keepwatch restart in the middle of a run on an
+  SSH host, or while it was checking one, is treated the same way. A held run is never dropped from the run history.
+- **Clear results.** A run says whether the change was applied but its check failed, was only partly applied, or was
+  cancelled after a change was made. Cancelling never kills a command mid-way: the running step finishes, then the
+  run stops.
+- **A dedicated user.** Use a `keepwatch` user with its own key and a sudoers file that allows only the exact
+  commands your runbooks need, rather than root or your own account.
+
+What can run on an SSH host:
+
+| Runbook | Runs | Rollback |
+| --- | --- | --- |
+| Restart a service | `systemctl restart -- <unit>` for a unit in `units` or `user_units`, then `systemctl is-active`. | None: a restart can't be undone. |
+| Shrink the journal | `journalctl --vacuum-size=<100M, 250M, 500M or 1G>`, then `journalctl --disk-usage`. | None: old logs are deleted. |
+| Restart a container | With `docker: true`: only a running container reported there by `keepwatch-agent` or the Docker or Beszel collector. The plan records its full ID; immediately before the restart, the run checks it is still that container and running, then `docker restart -- <id>` and `docker inspect`. A container found stopped is refused. The check and the restart are separate commands, so if something else stops the container in between, the restart starts it again. | None. |
+
+Set it up on each host:
+
+```sh
+sudo useradd --system --create-home --shell /bin/sh keepwatch
+sudo install -d -m 0700 -o keepwatch -g keepwatch ~keepwatch/.ssh
+# Put the Keepwatch server's public key (a key just for this) in ~keepwatch/.ssh/authorized_keys, then:
+sudo visudo -cf keepwatch && sudo install -m 0440 keepwatch /etc/sudoers.d/keepwatch
+```
+
+The sample [`docs/sudoers/keepwatch`](sudoers/keepwatch) has one exact line per command. Keep only what you use. The
+Docker lines are sudoers regular expressions, which need sudo 1.9.10 or later: they allow inspecting one container by
+name or ID and restarting exactly one container by its full ID. That is still any one container on the host, running
+or stopped; Keepwatch itself only ever sends the ID of a running container reported there by `keepwatch-agent` or the
+Docker or Beszel collector. For older sudo the file has commented wildcard lines instead, but a `*` matches several
+words, so they also allow restarting many containers at once, stopped ones included. `visudo -c` checks the syntax but not the regular expressions themselves. With
+`sudo: false`, Keepwatch runs the same commands as the SSH user itself, so that user must already be allowed to run
+them.
+
+On the Keepwatch server, add the host key first (`ssh-keyscan` and compare, or one manual `ssh`). Keepwatch never
+accepts an unknown key.
+
 ## What Keepwatch never stores
 
 - **Secret values.** Config holds only file paths or `env:` names. Collectors read secrets when they connect and keep

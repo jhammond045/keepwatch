@@ -185,7 +185,7 @@ and `user@host` for the same machine can't be told apart.
 | `units` | list | `[]` | System units it may restart, with their type: `nginx.service`. |
 | `user_units` | list | `[]` | `systemctl --user` units it may restart. |
 | `unit_user` | string | the SSH user | Whose user units those are. Another user needs `sudo: true` (`systemctl --machine=<user>@ --user`). |
-| `docker` | bool | `false` | May restart running Docker containers the agent reports on this host. |
+| `docker` | bool | `false` | May restart running Docker containers reported on this host by `keepwatch-agent` or the Docker or Beszel collector. |
 
 ## `notify`
 

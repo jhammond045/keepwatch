@@ -94,3 +94,50 @@ test('the dashboard can plan every runbook id: one list for HTTP and MCP', async
     await watch.close();
   }
 });
+
+test('live: the SSH runbooks pass HTTP validation and reach the engine', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'keepwatch-actions-api-'));
+  const password = newCredential();
+  writePrivate(
+    join(dir, 'password.hash'),
+    await Bun.password.hash(password, { algorithm: 'argon2id', memoryCost: 1024, timeCost: 2 }),
+  );
+  const watch = new Keepwatch(
+    parseConfig(`mode: live
+server: {data_dir: ${dir}}
+auth: {password_hash_file: ${join(dir, 'password.hash')}}
+actions:
+  enabled: true
+  ssh:
+    hosts:
+      - { host_id: web1, ssh: keepwatch@web1.example.test, units: [nginx.service], docker: true }
+collectors: {checks: {enabled: false}}`),
+    { memory: true },
+  );
+  const api = createApi(watch);
+  try {
+    const login = await api.request('/api/auth/login', post({ password }));
+    const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const plan = (body: unknown) =>
+      api.request('/api/actions/plan', { ...post(body), headers: { 'Content-Type': 'application/json', cookie } });
+    const cases = [
+      { runbookId: 'restart-unit', hostId: 'web1', params: { unit: 'nginx.service' } },
+      { runbookId: 'vacuum-journal', hostId: 'web1', params: { size: '500M' } },
+      { runbookId: 'restart-container', hostId: 'web1', params: { container: 'app' } },
+    ];
+    for (const body of cases) {
+      const response = await plan(body);
+      // No agent has reported web1 yet, so the engine says why it can't plan: not the HTTP schema's 400.
+      expect(response.status, body.runbookId).toBe(409);
+      expect(await response.json()).not.toEqual({ error: 'Invalid request body' });
+    }
+    const release = await api.request('/api/actions/runs/run-x/release', {
+      ...post({}),
+      headers: { 'Content-Type': 'application/json', cookie },
+    });
+    expect(release.status).toBe(404);
+  } finally {
+    await watch.close();
+    await rm(dir, { recursive: true });
+  }
+});
