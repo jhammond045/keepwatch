@@ -42,7 +42,12 @@ export function diskCheck(
   const byPct = free < thresholds.crit_free_pct ? 'crit' : free < thresholds.warn_free_pct ? 'warn' : 'ok';
   if (typeof input === 'number' || !input) return { status: byPct, pct, byFreeSpace: false };
   const freeBytes = Math.max(0, input.total - input.used);
-  const below = (gb: number | undefined) => gb !== undefined && freeBytes < gb * GB;
+  // The floors never ask for more than half the filesystem free: a 20 GB floor would otherwise keep a small
+  // partition (a 128 MB EFI system partition, a 16 GB boot disk) permanently "full". Both floors shrink by the
+  // same factor, so warn still comes before critical.
+  const largest = Math.max(thresholds.warn_free_gb ?? 0, thresholds.crit_free_gb ?? 0) * GB;
+  const scale = largest > input.total / 2 ? input.total / 2 / largest : 1;
+  const below = (gb: number | undefined) => gb !== undefined && freeBytes < gb * GB * scale;
   const byGb = below(thresholds.crit_free_gb) ? 'crit' : below(thresholds.warn_free_gb) ? 'warn' : 'ok';
   const rank = { ok: 0, warn: 1, crit: 2 } as const;
   return rank[byGb] > rank[byPct]

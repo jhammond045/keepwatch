@@ -46,7 +46,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   macOS binaries, and the agent README has a launchd daemon.
 - Live browser demo on GitHub Pages, on a made-up lab.
 - Configurable disk thresholds: `rules.disk` sets the free-space percentage for warn and critical, and optional free
-  GB floors. Whichever trips first wins; the defaults (10% and 5% free) match the old behaviour.
+  GB floors. Whichever trips first wins; the defaults (10% and 5% free) match the old behaviour. A GB floor is
+  capped at half the filesystem, so small partitions are not always full.
 
 ### Changed
 

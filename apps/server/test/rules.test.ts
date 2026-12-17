@@ -95,6 +95,22 @@ test('disk thresholds default to warn under 10% free and crit under 5% free', ()
   expect(diskStatus({ used: 80 * 1024 * GB, total: 100 * 1024 * GB })).toBe('ok');
 });
 
+test('a GB floor is capped at half the filesystem, so small partitions are not always full', () => {
+  const thresholds = { warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 20, crit_free_gb: 5 };
+  const MB = 1024 ** 2;
+  // A 128 MB EFI system partition, nearly empty: fine, though far under the 20 GB floor.
+  expect(diskCheck({ used: 0.2 * MB, total: 128 * MB }, thresholds)).toMatchObject({ status: 'ok' });
+  // The same partition 60% full is under half free: the capped warn floor trips.
+  expect(diskCheck({ used: 77 * MB, total: 128 * MB }, thresholds)).toMatchObject({
+    status: 'warn',
+    byFreeSpace: true,
+  });
+  // 96% full, the percentage floor still says critical.
+  expect(diskCheck({ used: 123 * MB, total: 128 * MB }, thresholds)).toMatchObject({ status: 'crit' });
+  // A 16 GB disk with 9 GB free: the 20 GB floor counts as 8 GB, so it is fine.
+  expect(diskCheck({ used: 7 * GB, total: 16 * GB }, thresholds)).toMatchObject({ status: 'ok' });
+});
+
 test('disk thresholds trip on a percentage or a GB floor, whichever comes first', () => {
   const thresholds = { warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 20, crit_free_gb: 5 };
   // 12 GB free of 64 GB (19% free): only the GB floor trips.

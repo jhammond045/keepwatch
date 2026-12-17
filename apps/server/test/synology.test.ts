@@ -234,8 +234,8 @@ test('maps redundant layouts, failing disks and DSM local times', () => {
     ['SHR', true, 'crit'],
     ['Basic', false, 'ok'],
   ]);
-  // A 1 GB volume with half free trips a 1 GB floor.
-  const gb = { ...storage, volumes: [{ ...storage.volumes[1], size: { used: 2 ** 29, total: 2 ** 30 } }] };
+  // A 1 GB volume with 40% free trips a 1 GB floor (capped at half the volume).
+  const gb = { ...storage, volumes: [{ ...storage.volumes[1], size: { used: 0.6 * 2 ** 30, total: 2 ** 30 } }] };
   expect(mapVolumes(gb, { warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 1 }).map(({ status }) => status)).toEqual([
     'warn',
   ]);

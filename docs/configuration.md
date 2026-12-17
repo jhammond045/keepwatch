@@ -235,7 +235,9 @@ per series. Log lines take roughly 200 to 400 bytes each, so 50 000 lines is abo
 
 When a host disk, Proxmox storage pool or NAS volume counts as full. A status trips on whichever floor it crosses
 first: the free percentage or, if set, free GB. Host status, pool and volume colours and Needs you findings all use
-these. When a GB floor trips, the finding says how much is free ("12 GB free").
+these. When a GB floor trips, the finding says how much is free ("12 GB free"). The GB floors never ask for more than half of a filesystem free: on a small partition (a 128 MB EFI
+system partition, a 16 GB boot disk) both floors shrink by the same factor, so it is not always full and warn still
+comes before critical.
 
 | Key | Type | Default | What |
 | --- | --- | --- | --- |
