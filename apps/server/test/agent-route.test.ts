@@ -171,6 +171,11 @@ test('a host enrolled as agent:web-01 never shares history with the agent usage 
     const cpu = (id: string) => watch.metrics(id, 'cpu', 60, 5).values.filter((value) => value !== null);
     expect(cpu('web-01')).toEqual([40]);
     expect(cpu('agent:web-01')).toEqual([7]);
+    // Range queries read the same history: an agent-only host's range is its agent/<id> series.
+    const range = (id: string) => watch.metricsRange(id, 'cpu', '24h');
+    expect(range('web-01').values.filter((value) => value !== null)).toEqual([40]);
+    expect(range('web-01')).toEqual(range('agent/web-01'));
+    expect(range('agent:web-01').values.filter((value) => value !== null)).toEqual([7]);
   } finally {
     await watch.close();
   }
