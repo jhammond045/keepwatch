@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "bun src/index.ts",
-    "compile": "bun build src/index.ts --compile --minify --outfile dist/keepwatch-agent",
+    "compile": "bun build src/index.ts --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/keepwatch-agent",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   }
