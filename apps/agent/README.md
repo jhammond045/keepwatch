@@ -55,9 +55,10 @@ it reads at most the last two minutes. Three tools come from extra directories, 
 `socketfilterfw` from `/usr/libexec/ApplicationFirewall`, `smartctl` from `/opt/homebrew/sbin` or `/usr/local/sbin`, and
 `docker` from `/usr/local/bin`. Homebrew and `/usr/local` often belong to a user, and whoever can write there could
 make root run anything. So as root the agent resolves such a tool's path itself, one name at a time, and only uses it
-when root owns the file, every directory on the way and every symlink it follows, and none of the files or directories
-is writable by group or others. It then runs the real path it checked, never the name again. Otherwise that source is
-skipped with `not root-owned`. Run as a user, it uses them as found. To use a tool from somewhere else, set its
+when root owns the file, every directory on the way and every symlink it follows, none of the files or directories
+is writable by group or others, and none of them has an ACL entry that allows anything (`ls -le` shows them; `deny`
+entries are fine). It then runs the real path it checked, never the name again. Otherwise that source is skipped with
+`not root-owned`. Run as a user, it uses them as found. To use a tool from somewhere else, set its
 absolute path in the config. As root, that path must pass the same check:
 
 ```yaml
