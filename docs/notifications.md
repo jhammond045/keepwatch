@@ -12,14 +12,34 @@ Keepwatch can tell you when something needs you, so you don't have to keep the p
 - **A resolved finding**, when one has been gone for 15 minutes. Off unless `resolved: true`.
 
 Each message has a short title, one to three evidence lines, and a link to the page when `server.public_url` is
-set. Sent ids are kept in `<data_dir>/notify.db`, so a restart does not send them again.
+set. Sent ids, recent send times and every message not sent yet are kept in `<data_dir>/notify.db`, so a restart
+neither sends them again, loses them, nor resets the rate limit. A change is recorded and queued together, so it is
+never marked as sent without its message waiting. Each message is tried once; a channel that fails is logged, not
+retried. If Keepwatch stops in the middle of a send, that message goes again after the restart. Waiting messages go
+out after the next snapshot, when Keepwatch starts, and when the rate limit frees or quiet hours end, without waiting
+for something else to change.
+
+### Upgrading and going back
+
+The first start of this version upgrades `notify.db` (v3: one queue for every waiting message). The upgrade is one
+way. An older Keepwatch still starts on the upgraded file and keeps sending, but it never sends the messages that
+were waiting in the new queue. To be able to go back exactly, stop Keepwatch and copy the file first:
+
+```sh
+cp <data_dir>/notify.db <data_dir>/notify.db.bak   # with Keepwatch stopped; copy notify.db-wal too if it exists
+```
+
+Restore the copy, with Keepwatch stopped, before you start the older version.
 
 Keepwatch never sends a message in demo mode. "Send test" there is simulated.
 
 ## Quiet hours
 
 `quiet_hours: "22:00-07:00"` uses the lab timezone and may wrap midnight. During quiet hours only `crit` messages go
-out. Everything else is held and sent as one digest ("3 alerts during quiet hours") once quiet hours end.
+out. Everything else is held and sent as one digest ("3 alerts during quiet hours") once quiet hours end. A message
+still waiting for room in the rate limit when quiet hours begin is held too. The digest lists waiting approvals
+first, then the oldest findings, and counts the rest ("+12 more"). New messages go before the digest, as they did
+before the queue.
 
 ## Rate limit
 

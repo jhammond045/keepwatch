@@ -58,6 +58,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   out, unreachable, host name not found, closed the connection, redirect, TLS handshake failed, cancelled or
   unexpected data, instead of a bare "request failed". On Bun 1.3 a closed port, an unknown host name and TLS to a
   plain HTTP port are all "could not connect"; newer Bun tells them apart.
+- Notifications not sent yet wait in `notify.db`, queued in the same step that records them, so a failed write or a
+  restart never loses one. The rate limit holds across restarts, a message waiting for room is held once quiet hours
+  begin, and a quiet-hours digest lists waiting approvals first. Waiting messages go out at start and when the rate
+  limit frees or quiet hours end. The `notify.db` upgrade is one way: back it up first if you might go back (see
+  [notifications](docs/notifications.md#upgrading-and-going-back)).
 - Outside probe findings: one per open port, and quiet port forwards grouped into one finding.
 - The container image starts with no config (demo on loopback) without a tmpfs mount.
 - Login redirects stay under the web app's base path.
