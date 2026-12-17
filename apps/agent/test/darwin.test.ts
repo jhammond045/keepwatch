@@ -12,7 +12,15 @@ import {
   parseUnifiedLog,
 } from '../src/darwin';
 import { cpuTimesFromOs, darwinMetrics, parseDarwinMounts, parseDf, parseSysctl, parseVmStat } from '../src/metrics';
-import { commandRunner, type PathFs, resolveTool, rootControlledPath } from '../src/run';
+import {
+  aclAllowsNothing,
+  commandRunner,
+  type PathFs,
+  pathFs,
+  resolveTool,
+  rootControlledPath,
+  rootSecretPath,
+} from '../src/run';
 import { addPeers } from '../src/sources';
 import {
   darwinDfOut,
@@ -282,8 +290,12 @@ const dir = (uid = 0, mode = 0o755): Entry => ({ uid, mode: 0o40000 | mode });
 const file = (uid = 0, mode = 0o755): Entry => ({ uid, mode: 0o100000 | mode });
 const link = (target: string, uid = 0): Entry => ({ uid, mode: 0o120755, link: target });
 
-/** An invented file system. `readlink` reads each link's target at the time it is called. */
-function fakeFs(tree: Record<string, Entry>, readlinks: string[] = []): PathFs {
+/**
+ * An invented file system. `readlink` reads each link's target at the time it is called. With `acls`, it is a Mac's:
+ * `acl` gives that listing, or a plain `ls -lde` line for a path without one (null: `ls` fails).
+ */
+function fakeFs(tree: Record<string, Entry>, readlinks: string[] = [], acls?: Record<string, string | null>): PathFs {
+  const type = (path: string) => (tree[path]?.mode ?? 0) & 0o170000;
   return {
     lstat(path) {
       const entry = tree[path];
@@ -292,7 +304,8 @@ function fakeFs(tree: Record<string, Entry>, readlinks: string[] = []): PathFs {
         uid: entry.uid,
         mode: entry.mode,
         isSymbolicLink: () => entry.link !== undefined,
-        isFile: () => (entry.mode & 0o170000) === 0o100000,
+        isFile: () => type(path) === 0o100000,
+        isDirectory: () => type(path) === 0o040000,
       };
     },
     readlink(path) {
@@ -301,6 +314,13 @@ function fakeFs(tree: Record<string, Entry>, readlinks: string[] = []): PathFs {
       if (target === undefined) throw new Error('EINVAL');
       return target;
     },
+    ...(acls && {
+      acl: (path: string) => {
+        const listing = acls[path];
+        if (listing === null) return;
+        return listing ?? `drwxr-xr-x  2 root  wheel  64 Dec 17 11:19 ${path}\n`;
+      },
+    }),
   };
 }
 
@@ -403,4 +423,95 @@ test('the runner spawns the path the resolver verified, not the name it was aske
   });
   expect(await run(['docker', 'ok'])).toEqual({ ok: true, code: 0, stdout: 'ok\n' });
   expect(seen).toEqual(['docker']);
+});
+
+test('rootControlledPath refuses a file used as a directory, as the kernel does', () => {
+  const tree: Record<string, Entry> = {
+    ...macTree(),
+    '/Library/Keepwatch/to-file': link('real-tool'),
+    '/Library/Keepwatch/to-file-slash': link('real-tool/'),
+    '/Library/Keepwatch/through-file': link('real-tool/../real-tool'),
+  };
+  const check = (path: string) => rootControlledPath(path, fakeFs(tree));
+  expect(check('/Library/Keepwatch/real-tool')).toBe('/Library/Keepwatch/real-tool');
+  expect(check('//Library/./Keepwatch/../Keepwatch/real-tool')).toBe('/Library/Keepwatch/real-tool');
+  expect(check('/Library/Keepwatch/to-file')).toBe('/Library/Keepwatch/real-tool');
+  // A trailing slash, `.` or `..` after a file: ENOTDIR, never the file or its neighbour.
+  expect(check('/Library/Keepwatch/real-tool/')).toBeUndefined();
+  expect(check('/Library/Keepwatch/real-tool/.')).toBeUndefined();
+  expect(check('/Library/Keepwatch/real-tool/../real-tool')).toBeUndefined();
+  expect(check('/usr/local/bin/tool/../../../Library/Keepwatch/real-tool')).toBeUndefined();
+  // The same, when a symlink's target brings the slash, or a link to a file is followed by one.
+  expect(check('/Library/Keepwatch/to-file-slash')).toBeUndefined();
+  expect(check('/Library/Keepwatch/through-file')).toBeUndefined();
+  expect(check('/Library/Keepwatch/to-file/')).toBeUndefined();
+  expect(check('/Library/Keepwatch/to-file/../real-tool')).toBeUndefined();
+});
+
+test('rootSecretPath also needs a file group and others cannot read', () => {
+  const tree: Record<string, Entry> = {
+    ...macTree(),
+    '/Library/Keepwatch/token': file(0, 0o600),
+    '/Library/Keepwatch/group-token': file(0, 0o640),
+    '/Library/Keepwatch/world-token': file(0, 0o604),
+    '/Library/Keepwatch/to-token': link('token'),
+    '/Users/demo/token': file(501, 0o600),
+  };
+  const check = (path: string) => rootSecretPath(path, fakeFs(tree));
+  expect(check('/Library/Keepwatch/token')).toBe('/Library/Keepwatch/token');
+  expect(check('/Library/Keepwatch/to-token')).toBe('/Library/Keepwatch/token');
+  expect(check('/Library/Keepwatch/group-token')).toBeUndefined();
+  expect(check('/Library/Keepwatch/world-token')).toBeUndefined();
+  expect(check('/Users/demo/token')).toBeUndefined(); // a user's
+  expect(check('/Library/Keepwatch/token/')).toBeUndefined();
+  expect(check('/Library/Keepwatch')).toBeUndefined(); // not a file
+});
+
+/** `ls -lde` output recorded on macOS 27.2 (names and paths changed). `@`: the file has extended attributes. */
+const lsAcl = {
+  allowDir:
+    'drwxr-xr-x@ 4 root  wheel  128 Dec 17 11:19 /Library/Keepwatch\n' +
+    ' 0: group:everyone deny delete\n' +
+    ' 1: group:staff allow add_file,add_subdirectory,delete_child\n',
+  allowFile:
+    '-rwxr-xr-x@ 1 root  wheel  0 Dec 17 11:19 /Library/Keepwatch/real-tool\n' +
+    ' 0: user:nobody allow write,append,writesecurity\n',
+  denyOnly: 'drwxr-x---+ 128 root  wheel  4096 Dec 17 11:17 /Library\n 0: group:everyone deny delete\n',
+  plain: 'drwxr-xr-x   23 root      wheel   736 Nov  5 21:22 /\n',
+  link: 'lrwxr-xr-x@ 1 root  wheel  11 Nov  5 21:22 /etc -> private/etc\n',
+};
+
+test('an ACL entry that allows anything is unsafe; deny entries and no ACL are fine', () => {
+  expect(aclAllowsNothing(lsAcl.plain)).toBe(true);
+  expect(aclAllowsNothing(lsAcl.link)).toBe(true);
+  expect(aclAllowsNothing(lsAcl.denyOnly)).toBe(true);
+  expect(aclAllowsNothing(' 0: user:demo inherited deny write\n'.replace(/^/, lsAcl.plain))).toBe(true);
+  expect(aclAllowsNothing(lsAcl.allowDir)).toBe(false);
+  expect(aclAllowsNothing(lsAcl.allowFile)).toBe(false);
+  expect(aclAllowsNothing(`${lsAcl.plain} 0: user:demo inherited allow writesecurity\n`)).toBe(false);
+  // A principal can't hide an allow entry by having "deny" in its name.
+  expect(aclAllowsNothing(`${lsAcl.plain} 0: user:deny allow chown\n`)).toBe(false);
+  // A name with a newline, an empty or failed listing: unsafe.
+  expect(aclAllowsNothing('-rwxr-xr-x 1 root wheel 0 Dec 17 11:19 /Library/a\nb\n')).toBe(false);
+  expect(aclAllowsNothing('')).toBe(false);
+});
+
+test('on macOS, an ACL that allows anything anywhere on the path is refused, whatever the mode bits say', () => {
+  const tree: Record<string, Entry> = { ...macTree(), '/Applications': dir() };
+  const check = (acls: Record<string, string | null>, path = '/Library/Keepwatch/real-tool') =>
+    rootControlledPath(path, fakeFs(tree, [], acls));
+  expect(check({})).toBe('/Library/Keepwatch/real-tool');
+  expect(check({ '/Library': lsAcl.denyOnly })).toBe('/Library/Keepwatch/real-tool');
+  expect(check({ '/Library/Keepwatch': lsAcl.allowDir })).toBeUndefined();
+  expect(check({ '/Library/Keepwatch/real-tool': lsAcl.allowFile })).toBeUndefined();
+  expect(check({ '/': `${lsAcl.plain} 0: group:admin allow add_subdirectory\n` })).toBeUndefined();
+  expect(check({ '/Library/Keepwatch': null })).toBeUndefined(); // `ls` failed
+  // Every hop of a link too: the link itself, and the directories its target passes through.
+  const docker = '/usr/local/bin/docker';
+  expect(check({}, docker)).toBe('/Applications/Docker.app/bin/docker');
+  expect(check({ [docker]: `${lsAcl.link} 0: user:demo allow delete\n` }, docker)).toBeUndefined();
+  expect(check({ '/Applications/Docker.app/bin': lsAcl.allowDir }, docker)).toBeUndefined();
+  // Linux has no `ls -e`: there the ACL isn't asked for.
+  expect(pathFs('linux').acl).toBeUndefined();
+  expect(pathFs('darwin').acl).toBeFunction();
 });
