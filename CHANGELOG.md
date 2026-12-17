@@ -32,6 +32,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Outside probe findings: one per open port, and quiet port forwards grouped into one finding.
 - The container image starts with no config (demo on loopback) without a tmpfs mount.
 - Login redirects stay under the web app's base path.
+- `keepwatch-agent` binaries no longer read `.env` or `bunfig.toml` from the directory they start in. As root, the
+  agent reads its config and `token_file` only from files root controls, and the token file must be mode 0600.
 
 ## 0.1.0 (2026-12-11)
 

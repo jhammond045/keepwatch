@@ -62,7 +62,8 @@ async function once(config: AgentConfig, since: Date, { run, metrics }: Host) {
 }
 
 async function main(args: string[]) {
-  const reader = host(loadTools());
+  // macOS only: on Linux the config's `tools` is never read, so a bad entry there can't stop the agent.
+  const reader = host(loadTools(process.env, undefined, undefined, platform));
   const { run, metrics } = reader;
   if (args[0] === '--print') {
     const hostId = process.env.KEEPWATCH_HOST_ID ?? hostname();
