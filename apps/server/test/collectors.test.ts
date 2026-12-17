@@ -3,7 +3,7 @@ import type { CollectorStatus } from '@keepwatch/shared';
 import { z } from 'zod';
 import { visibleSuggestions } from '../src/apps';
 import { beszelCollector } from '../src/collectors/beszel';
-import { checksCollector } from '../src/collectors/checks';
+import { checksCollector, nextCheckState } from '../src/collectors/checks';
 import { type Fetch, requestFailure, sourceJson } from '../src/collectors/http';
 import { parseNginx } from '../src/collectors/nginx';
 import { Scheduler } from '../src/collectors/scheduler';
@@ -145,12 +145,71 @@ test('probes HTTP and TCP on loopback and records degradation', async () => {
     });
     expect(result.checks?.map(({ status }) => status)).toEqual(['warn', 'ok', 'ok']);
     expect(result.checkSamples?.map(({ state }) => state)).toEqual(['d', 'u', 'u']);
-    // Latency for each check plus an up/down sample per run (for the flapping rule).
+    // Latency for each check; the first confirmed status of each (degraded counts as up) for the flapping rule.
     expect(result.metrics?.filter(({ metric }) => metric === 'latencyMs')).toHaveLength(3);
-    expect(result.metrics?.filter(({ metric }) => metric === 'up').map(({ value }) => value)).toEqual([1, 1, 1]);
+    expect(result.checkChanges?.map(({ up }) => up)).toEqual([true, true, true]);
   } finally {
     await server.stop(true);
   }
+});
+
+test('a failed probe counts as down only after down_after in a row', () => {
+  const run = (probes: Parameters<typeof nextCheckState>[1][], downAfter: number) => {
+    let state: ReturnType<typeof nextCheckState> | undefined;
+    return probes.map((probe) => {
+      state = nextCheckState(state, probe, downAfter);
+      return state.status;
+    });
+  };
+  expect(run(['ok', 'down', 'ok'], 1)).toEqual(['ok', 'down', 'ok']);
+  expect(run(['ok', 'down', 'ok', 'down', 'down', 'down', 'ok'], 3)).toEqual([
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+    'down',
+    'ok',
+  ]);
+  // A pending failure keeps a degraded status; with no status yet it is unknown.
+  expect(run(['warn', 'down'], 2)).toEqual(['warn', 'warn']);
+  expect(run(['down', 'down'], 2)).toEqual(['unknown', 'down']);
+});
+
+test('down_after holds the status; daily uptime keeps every failed probe', async () => {
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(null, { status: 204 }) });
+  const target = `127.0.0.1:${server.port}`;
+  const checks = parseConfig('').collectors.checks;
+  checks.extra.push({ name: 'Default', kind: 'tcp', target }, { name: 'Patient', kind: 'tcp', target, down_after: 3 });
+  const collector = checksCollector(checks, 'UTC', 2);
+  const run = async () => {
+    const result = await collector.run(context());
+    result.saved?.();
+    return {
+      status: result.checks?.map(({ status }) => status),
+      days: result.checkSamples?.map(({ state }) => state),
+      changes: result.checkChanges?.map(({ up }) => up),
+    };
+  };
+  try {
+    // The first known status is saved as a baseline.
+    expect(await run()).toEqual({ status: ['ok', 'ok'], days: ['u', 'u'], changes: [true, true] });
+  } finally {
+    await server.stop(true);
+  }
+  expect(await run()).toEqual({ status: ['ok', 'ok'], days: ['x', 'x'], changes: [] });
+  expect(await run()).toEqual({ status: ['down', 'ok'], days: ['x', 'x'], changes: [false] });
+  expect(await run()).toEqual({ status: ['down', 'down'], days: ['x', 'x'], changes: [false] });
+});
+
+test('a check restored as down stays down on its next failure', async () => {
+  const checks = parseConfig('').collectors.checks;
+  checks.extra.push({ name: 'Closed', kind: 'tcp', target: '127.0.0.1:1' });
+  const [check] = (await checksCollector(checks, 'UTC').run(context())).checks ?? [];
+  const restored = checksCollector(checks, 'UTC', 5, new Map([[check?.id ?? '', false]]));
+  const result = await restored.run(context());
+  expect(result.checks?.map(({ status }) => status)).toEqual(['down']);
+  expect(result.checkChanges).toEqual([]);
 });
 
 test('scheduler waits for each run before retrying and reports a sanitized failure', async () => {

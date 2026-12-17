@@ -17,6 +17,8 @@ export interface DriftCheck {
   hostId?: string;
   /** Days until the TLS certificate expires (http checks). */
   certDays?: number;
+  /** Confirmed up/down changes in the last 24 h (after `down_after`), from history. */
+  flips?: number;
 }
 
 export interface DriftInput {
@@ -167,19 +169,6 @@ const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 const inDays = (eta: number) => (eta < 1 ? 'within a day' : `in ~${plural(Math.round(eta), 'day')}`);
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)}`;
 
-/** Count up/down flips in a 0/1 series, skipping gaps. */
-function flips(series: Series) {
-  let previous: boolean | undefined;
-  let count = 0;
-  for (const value of series.values) {
-    if (value === null) continue;
-    const up = value >= 0.5;
-    if (previous !== undefined && up !== previous) count++;
-    previous = up;
-  }
-  return count;
-}
-
 /** Uptime resets in a series of uptime seconds (a drop of more than two minutes). */
 function resets(series: Series) {
   let previous: number | undefined;
@@ -274,7 +263,7 @@ export function driftFindings(input: DriftInput): Finding[] {
         link,
       });
     }
-    const changes = flips(series(check.id, 'up', MINUTE, (24 * HOUR) / MINUTE));
+    const changes = check.flips ?? 0;
     if (changes >= 3)
       findings.push({
         id: `check:${check.id}:flapping`,

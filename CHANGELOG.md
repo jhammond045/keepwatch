@@ -11,7 +11,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Configurable history: a `history` block sets how long one-minute samples, hourly and daily rollups, check results,
   collector runs and logs are kept. Rollups now keep each hour's and day's min and max, so spikes survive.
   `GET /api/metrics` serves host metrics, monitor latency and lab hosts up over 24 h, 7 d, 30 d, 90 d or 1 y. The
-  database moves to schema 4 on first start, and older releases refuse to open it: back up `keepwatch.db` before
+  database moves to schema 5 on first start, and older releases refuse to open it: back up `keepwatch.db` before
   upgrading if you might roll back.
 - Host metrics and monitor latency have a range picker (24h to 1y). Every range draws each point's min and max as a
   faint band, so spikes stay visible, and refreshes as new samples arrive.
@@ -53,6 +53,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Configurable disk thresholds: `rules.disk` sets the free-space percentage for warn and critical, and optional free
   GB floors. Whichever trips first wins; the defaults (10% and 5% free) match the old behaviour. A GB floor is
   capped at half the filesystem, so small partitions are not always full.
+- Check failure threshold: `rules.checks.down_after` calls a check down only after that many failed probes in a
+  row, and an extra check can set its own. The default (1) matches the old behaviour. Down and flapping findings
+  wait for it; daily uptime still counts every probe. A check that is down stays down across a restart.
 
 ### Changed
 
@@ -74,6 +77,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The lab's hosts-up history counts the same hosts as the overview, NAS, router and agent-only hosts included.
 - `keepwatch-agent` binaries no longer read `.env` or `bunfig.toml` from the directory they start in. As root, the
   agent reads its config and `token_file` only from files root controls, and the token file must be mode 0600.
+- Flapping counts confirmed up/down changes saved with their exact time, not per-minute samples.
 
 ## 0.1.0 (2026-12-11)
 

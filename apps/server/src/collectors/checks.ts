@@ -5,12 +5,12 @@ import { connect as tlsConnect } from 'node:tls';
 import type { App, Monitor, Status } from '@keepwatch/shared';
 import { stableKey } from '../apps';
 import { type Config, httpUrl } from '../config';
-import type { CheckSample } from '../store/db';
+import type { CheckChange, CheckSample } from '../store/db';
 import { calendarDay, DAY, epoch } from '../time';
 import { batch } from './http';
 import type { CheckResult, Collector } from './types';
 
-type Spec = Pick<Monitor, 'id' | 'name' | 'kind' | 'target' | 'hostId'> & { appId?: string };
+type Spec = Pick<Monitor, 'id' | 'name' | 'kind' | 'target' | 'hostId'> & { appId?: string; downAfter?: number };
 type Probe = { status: Status; responseMs?: number; certDays?: number };
 
 function appSpecs(app: App): Spec[] {
@@ -136,13 +136,51 @@ async function checkPing(target: string, signal: AbortSignal, ping: string | nul
   }
 }
 
-export function checksCollector(config: Config['collectors']['checks'], timeZone: string): Collector {
+/** What a check shows between probes: its status and how many probes in a row have failed. */
+export interface CheckState {
+  status: Status;
+  failures: number;
+}
+
+/**
+ * The status after one probe (not 'unknown'). A failed probe counts as down once `downAfter` probes in a row have
+ * failed, or at once if the check is already down; until then the check keeps the status it had ('unknown' if none).
+ */
+export function nextCheckState(previous: CheckState | undefined, probe: Status, downAfter: number): CheckState {
+  if (probe !== 'down') return { status: probe, failures: 0 };
+  const failures = (previous?.failures ?? 0) + 1;
+  const down = failures >= downAfter || previous?.status === 'down';
+  return { status: down ? 'down' : (previous?.status ?? 'unknown'), failures };
+}
+
+/** Up (ok or degraded), down, or not yet known. */
+const confirmedUp = (status: Status | undefined) =>
+  status === 'down' ? false : status === 'ok' || status === 'warn' ? true : undefined;
+
+/**
+ * Uptime checks. `restore` is each check's last confirmed status from history (true: up): a check that was down when
+ * Keepwatch stopped is still down after a restart, until a probe succeeds, so an ongoing outage is not resolved.
+ *
+ * Confirmed changes go out in `checkChanges` until the server calls `saved` after writing them, so a failed write loses
+ * none: they are sent again with the next run. Writing one twice is harmless, as (check, time) is its key.
+ */
+export function checksCollector(
+  config: Config['collectors']['checks'],
+  timeZone: string,
+  downAfter = 1,
+  restore = new Map<string, boolean>(),
+): Collector {
   const extra = config.extra.map(
-    (spec): Spec => ({
+    ({ down_after, ...spec }): Spec => ({
       ...spec,
       id: `check-${stableKey(JSON.stringify([spec.name, spec.kind, spec.target]))}`,
+      downAfter: down_after,
     }),
   );
+  const states = new Map<string, CheckState>(
+    [...restore].map(([id, up]) => [id, { status: up ? 'ok' : 'down', failures: 0 }]),
+  );
+  const unsaved = new Map<string, CheckChange>();
   return {
     id: 'checks',
     name: 'Uptime checks',
@@ -151,28 +189,51 @@ export function checksCollector(config: Config['collectors']['checks'], timeZone
     async run(ctx) {
       const specs = [...new Map([...ctx.apps().flatMap(appSpecs), ...extra].map((spec) => [spec.id, spec])).values()];
       const ping = specs.some(({ kind }) => kind === 'ping') ? Bun.which('ping') : null;
-      const checks = await batch(specs, 12, async (spec): Promise<CheckResult> => {
+      const probes = await batch(specs, 12, async (spec): Promise<CheckResult> => {
         const result = await (spec.kind === 'http'
           ? checkHttp(spec.target, ctx.signal, ctx.now)
           : spec.kind === 'tcp'
             ? checkTcp(spec.target, ctx.signal)
             : checkPing(spec.target, ctx.signal, ping));
-        return { ...spec, ...result, days: '', responseMs: result.responseMs ?? null };
+        return {
+          ...spec,
+          ...result,
+          days: '',
+          responseMs: result.responseMs ?? null,
+          downAfter: spec.downAfter ?? downAfter,
+        };
       });
+      // Daily uptime records every probe as it was. The status shown, the down finding and flapping wait for
+      // failures in a row: only confirmed changes are kept for them.
       const ts = epoch(ctx.now);
+      const checks = probes.map((probe): CheckResult => {
+        const previous = states.get(probe.id);
+        // An inconclusive probe (no ping binary, a bad target) changes nothing. A confirmed outage stays down, with its
+        // finding, instead of turning unknown and letting the notifier call it resolved.
+        if (probe.status === 'unknown') return previous?.status === 'down' ? { ...probe, status: 'down' } : probe;
+        const state = nextCheckState(previous, probe.status, probe.downAfter ?? downAfter);
+        states.set(probe.id, state);
+        const up = confirmedUp(state.status);
+        if (up !== undefined && up !== confirmedUp(previous?.status))
+          unsaved.set(`${probe.id}@${ts}`, { id: probe.id, ts, up });
+        return { ...probe, status: state.status };
+      });
+      const changes = [...unsaved];
+      const current = new Set(specs.map(({ id }) => id));
+      for (const id of states.keys()) if (!current.has(id)) states.delete(id);
       const day = calendarDay(ctx.now, timeZone);
       return {
         checks,
-        metrics: checks.flatMap(({ id, responseMs, status }) => [
-          ...(responseMs == null ? [] : [{ hostId: id, metric: 'latencyMs', ts, value: responseMs }]),
-          // Up/down per run, for the flapping rule.
-          ...(status === 'unknown'
-            ? []
-            : [{ hostId: id, metric: 'up', ts, value: status === 'ok' || status === 'warn' ? 1 : 0 }]),
-        ]),
-        checkSamples: checks.flatMap(({ id, status }): CheckSample[] =>
+        metrics: probes.flatMap(({ id, responseMs }) =>
+          responseMs == null ? [] : [{ hostId: id, metric: 'latencyMs', ts, value: responseMs }],
+        ),
+        checkSamples: probes.flatMap(({ id, status }): CheckSample[] =>
           status === 'unknown' ? [] : [{ id, day, state: status === 'ok' ? 'u' : status === 'warn' ? 'd' : 'x' }],
         ),
+        checkChanges: changes.map(([, change]) => change),
+        saved: () => {
+          for (const [key] of changes) unsaved.delete(key);
+        },
         warning: specs.some(({ kind }) => kind === 'ping') && !ping ? 'Ping is unavailable' : undefined,
         items: `${checks.length} checks`,
       };

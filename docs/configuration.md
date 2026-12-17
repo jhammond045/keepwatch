@@ -183,9 +183,11 @@ Uptime checks. Every app URL is checked without extra config.
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | |
 | `interval` | duration | `60s` | |
-| `extra` | list | `[]` | Extra targets: `{name, kind, target, hostId?}`. `kind` is `http`, `tcp` or `ping`. |
+| `extra` | list | `[]` | Extra targets: `{name, kind, target, hostId?, down_after?}`. `kind` is `http`, `tcp` or `ping`. `down_after` overrides `rules.checks.down_after` for that check. |
 
 ## `rules`
+
+When statuses and findings call a disk full (`rules.disk`) or an uptime check down (`rules.checks`).
 
 ### `rules.disk`
 
@@ -213,16 +215,46 @@ way, and so is a disk figure the agent fills in for a guest Proxmox has none for
 
 Sources that report only a percentage (some Beszel systems) use the percentage floors.
 
+### `rules.checks`
+
+When an uptime check counts as down. With `down_after: 3`, one or two failed probes in a row leave the check as it
+was; the third makes it down, and the next successful probe makes it up. The status on Uptime, the down finding and
+the flapping finding ("12 up/down changes in 24 h") all use this confirmed status, so a link that drops one probe now
+and then stays quiet. Once down, a check stays down until a probe succeeds.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `down_after` | 1–60 | `1` | Failed probes in a row before a check is down. `1` reports every failure. |
+
+An extra check can set its own `down_after` (see `collectors.checks`). The wait is in probes, so with a 60 s interval
+`down_after: 3` reports an outage after about three minutes.
+
+What counts each failure, and what waits:
+
+- **Daily bars and 30-day uptime** count every probe, failed or not, whatever `down_after` says.
+- **Latency charts** keep one sample per minute, the last probe in it.
+- **Flapping** counts confirmed changes between up and down, each saved with its exact time, so several probes in a
+  minute are never merged.
+
+**Restarts.** Keepwatch saves each check's confirmed status. After a restart a check that was down is still down,
+and a failed probe keeps it down at once, so an ongoing outage is not resolved and notified again. A check that was
+up needs `down_after` failures in a row again. The count of failures in a row starts from zero.
+
+**Changing `down_after`.** The new value applies from the next probe. A check that is already down stays down until a
+probe succeeds. Changes saved before stay as they were, so the flapping count can reflect the old value for up to
+24 hours.
+
 ## `history`
 
 How long Keepwatch keeps history in `data_dir`. Defaults match earlier releases. Old rows and log lines are removed
 once an hour (log lines also as new ones arrive), so the databases stop growing once each tier is full.
 
-This release moves `keepwatch.db` to schema 4 (min and max columns on the rollups, a record of how far each tier has
-been pruned, and a table for collector state such as the TP-Link collector's rejected-password marker) on first start.
-Older releases refuse to open a newer database, so copy `keepwatch.db` somewhere safe before upgrading if you might roll
-back. Keepwatch also checks the columns it needs on start, and stops with a message naming the missing ones if the file
-came from a different build that used the same schema version.
+This release moves `keepwatch.db` to schema 5 (min and max columns on the rollups, a record of how far each tier has
+been pruned, a table for collector state such as the TP-Link collector's rejected-password marker, and each uptime
+check's confirmed up/down changes) on first start. Older releases refuse to open a newer database, so copy
+`keepwatch.db` somewhere safe before upgrading if you might roll back. Keepwatch also checks the columns it needs on
+start, and stops with a message naming the missing ones if the file came from a different build that used the same
+schema version.
 
 | Key | Type | Default | Range | What |
 | --- | --- | --- | --- | --- |

@@ -148,6 +148,8 @@ const keepwatchAgentSettings = {
   /** Optional second listener (e.g. a LAN address) that serves only the report route, for hosts outside the tailnet. */
   listen: z.object({ host: z.string().min(1), port: z.number().int().min(1).max(65535) }).optional(),
 };
+/** Failed probes in a row before a check counts as down. */
+const downAfter = z.number().int().min(1).max(60);
 const bindHost = z.string().refine((value) => isIP(value) !== 0 || /^[a-z0-9][a-z0-9.-]*$/i.test(value));
 const configSchema = z
   .object({
@@ -311,6 +313,8 @@ const configSchema = z
                   kind: z.enum(['http', 'tcp', 'ping']),
                   target: z.string().trim().min(1),
                   hostId: z.string().min(1).optional(),
+                  /** Overrides `rules.checks.down_after` for this check. */
+                  down_after: downAfter.optional(),
                 }),
               )
               .default([]),
@@ -318,7 +322,7 @@ const configSchema = z
           .prefault({}),
       })
       .prefault({}),
-    /** When findings and statuses call a disk, pool or volume full. */
+    /** When findings and statuses call a disk, pool or volume full, or a check down. */
     rules: z
       .object({
         /** Free space below a percentage, or below an optional GB floor, whichever comes first. */
@@ -339,6 +343,8 @@ const configSchema = z
               warn_free_gb === undefined || crit_free_gb === undefined || crit_free_gb <= warn_free_gb,
             { message: 'crit_free_gb must not be above warn_free_gb', path: ['crit_free_gb'] },
           ),
+        /** A check is down only after this many failed probes in a row; 1 reports every failure. */
+        checks: z.object({ down_after: downAfter.default(1) }).prefault({}),
       })
       .prefault({}),
     /** rclone cloud backup (see cloud.ts): off by default; `items` is everything that can ever be synced. */
