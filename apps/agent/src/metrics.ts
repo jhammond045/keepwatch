@@ -1,10 +1,9 @@
 /**
  * Host usage: CPU, memory, load, uptime and file system usage. On Linux it reads a fixed list of `/proc` files (no
- * command) and runs `df` for local disk file systems only. These are the host's numbers, not a container's: inside a
+ * command) and runs `stat` and `df` on local disk file systems only. These are the host's numbers, not a container's: inside a
  * container `/proc` still shows the whole host's CPU and memory (it is not cgroup-aware), so run the agent natively. CPU is the busy share between two `/proc/stat` samples, so
  * the reader keeps the last sample between reports.
  */
-import { statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import type { Filesystem, HostMetrics } from './report';
 import type { Run } from './run';
@@ -124,28 +123,53 @@ const maxFilesystems = 32;
 const mountPath = (path: string) =>
   path.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
 
-/** Whether a mount point is a directory. A file bind mount (`/etc/hosts` in a container) is not a file system. */
-export type IsDirectory = (path: string) => boolean;
-export const isDirectory: IsDirectory = (path) => {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-};
+/** A local disk mount from `/proc/self/mounts`. */
+export interface MountEntry {
+  device: string;
+  mount: string;
+  type: string;
+}
+/** At most this many mounts are inspected, so `stat` and `df` argv stay small. */
+const maxCandidates = 128;
 
-/**
- * `/proc/self/mounts` → local disk mounts, one per device (the first mount of a device wins over bind mounts). File
- * bind mounts are left out, so in a container the host disk behind `/etc/hosts` doesn't pose as a file system.
- */
-export function parseMounts(text: string, directory: IsDirectory = isDirectory): { mount: string; type: string }[] {
-  const devices = new Set<string>();
-  const out: { mount: string; type: string }[] = [];
+/** `/proc/self/mounts` → local disk mounts with safe paths, in order, each mount point once. */
+export function parseMounts(text: string): MountEntry[] {
+  const mounts = new Set<string>();
+  const out: MountEntry[] = [];
   for (const line of text.split('\n')) {
     const [device, rawMount, type] = line.split(' ');
-    if (!device || !rawMount || !type || !localFsTypes.has(type) || devices.has(device)) continue;
+    if (!device || !rawMount || !type || !localFsTypes.has(type)) continue;
     const mount = mountPath(rawMount);
-    if (!mount.startsWith('/') || mount.length > 128 || /\p{Cc}/u.test(mount) || !directory(mount)) continue;
+    if (!mount.startsWith('/') || mount.length > 128 || /\p{Cc}/u.test(mount) || mounts.has(mount)) continue;
+    mounts.add(mount);
+    out.push({ device, mount, type });
+    if (out.length >= maxCandidates) break;
+  }
+  return out;
+}
+
+/**
+ * `stat` on the mount points, to tell directories from file bind mounts. It runs as a command, under the runner's
+ * deadline, so a stalled FUSE or NFS mount can only time it out: it never blocks the agent or one of its threads.
+ */
+export const statArgv = (mounts: string[]) => ['stat', '-c', '%F %n', '--', ...mounts];
+
+/** `stat -c '%F %n'` lines → the paths that are directories. Mount paths never hold a newline (see `parseMounts`). */
+export function parseStat(stdout: string): Set<string> {
+  const out = new Set<string>();
+  for (const line of stdout.split('\n')) if (line.startsWith('directory /')) out.add(line.slice('directory '.length));
+  return out;
+}
+
+/**
+ * Directories only, one mount per device (the first mount of a device wins over bind mounts). File bind mounts are
+ * left out, so in a container the host disk behind `/etc/hosts` doesn't pose as a file system.
+ */
+export function pickFilesystems(entries: MountEntry[], directories: Set<string>): { mount: string; type: string }[] {
+  const devices = new Set<string>();
+  const out: { mount: string; type: string }[] = [];
+  for (const { device, mount, type } of entries) {
+    if (devices.has(device) || !directories.has(mount)) continue;
     devices.add(device);
     out.push({ mount, type });
     if (out.length >= maxFilesystems) break;
@@ -216,7 +240,6 @@ export function linuxMetrics(
   read: ReadFile = readProc,
   sleep: (ms: number) => Promise<unknown> = Bun.sleep,
   firstSampleMs = 1000,
-  directory: IsDirectory = isDirectory,
 ): MetricsReader {
   let previous: CpuTimes | undefined;
   const cpu = async () => {
@@ -230,7 +253,11 @@ export function linuxMetrics(
     return { pct: before && now ? cpuPct(before, now) : undefined, cpus: now?.cpus || undefined };
   };
   const filesystems = async () => {
-    const mounts = parseMounts((await read('/proc/self/mounts')) ?? '', directory);
+    const entries = parseMounts((await read('/proc/self/mounts')) ?? '');
+    if (!entries.length) return;
+    // stat exits 1 when one path can't be read; the others are still printed. A timeout leaves file systems out.
+    const stat = await run(statArgv(entries.map((m) => m.mount)));
+    const mounts = stat.ok ? pickFilesystems(entries, parseStat(stat.stdout)) : [];
     if (!mounts.length) return;
     // df exits 1 when one mount can't be read; the others are still printed.
     const result = await run(dfArgv(mounts.map((m) => m.mount)));

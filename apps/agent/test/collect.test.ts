@@ -42,6 +42,7 @@ test('collect reads every source and only runs read-only commands', async () => 
     'nft',
     'smartctl',
     'ss',
+    'stat',
   ]);
   for (const argv of calls) expect(argv.join(' ')).not.toMatch(/\b(rm|kill|stop|restart|delete|-F|--flush|-D)\b/);
 });

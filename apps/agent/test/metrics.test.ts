@@ -12,23 +12,28 @@ import {
   parseLoadavg,
   parseMeminfo,
   parseMounts,
+  parseStat,
   parseUptime,
+  pickFilesystems,
   procFiles,
   readCapped,
   readProc,
+  statArgv,
 } from '../src/metrics';
+import { commandRunner, type Run } from '../src/run';
 import {
   dfOut,
-  fakeDirectory,
   fakeRead,
   fakeRun,
   fullOutputs,
   meminfoOut,
   mountsOut,
   overlayMountsOut,
+  overlayStatOut,
   procOut,
   statAfter,
   statBefore,
+  statOut,
 } from './fakes';
 
 test('cpu: busy share between two /proc/stat samples, iowait counts as idle', () => {
@@ -55,7 +60,18 @@ test('memory, load and uptime', () => {
 });
 
 test('file systems: local disk mounts only, one per device, df on those mounts only', () => {
-  const mounts = parseMounts(mountsOut, fakeDirectory);
+  const entries = parseMounts(mountsOut);
+  expect(statArgv(entries.map((m) => m.mount))).toEqual([
+    'stat',
+    '-c',
+    '%F %n',
+    '--',
+    '/',
+    '/boot/efi',
+    '/srv/media library',
+    '/var/lib/docker/bind',
+  ]);
+  const mounts = pickFilesystems(entries, parseStat(statOut));
   expect(mounts).toEqual([
     { mount: '/', type: 'ext4' },
     { mount: '/boot/efi', type: 'vfat' },
@@ -76,7 +92,7 @@ test('the reader samples CPU twice on the first call, then compares with the pre
   const waits: number[] = [];
   const stats = [statBefore, statAfter, statAfter.replace('cpu  1300 0 600 8500', 'cpu  1300 0 600 9500')];
   const read = fakeRead({ ...procOut, '/proc/stat': stats }, reads);
-  const metrics = linuxMetrics(fakeRun(fullOutputs), read, async (ms) => waits.push(ms), 1000, fakeDirectory);
+  const metrics = linuxMetrics(fakeRun(fullOutputs), read, async (ms) => waits.push(ms), 1000);
   expect(await metrics()).toEqual({
     cpuPct: 40,
     cpus: 2,
@@ -97,7 +113,7 @@ test('the reader samples CPU twice on the first call, then compares with the pre
 
 test('no /proc and no df: a short reason; df missing still sends the rest', async () => {
   expect(await linuxMetrics(fakeRun({}), fakeRead({}), async () => {})()).toBe('unreadable /proc');
-  const partial = await linuxMetrics(fakeRun({}), fakeRead(procOut), async () => {}, 1000, fakeDirectory)();
+  const partial = await linuxMetrics(fakeRun({}), fakeRead(procOut), async () => {}, 1000)();
   expect(partial).toMatchObject({ cpuPct: 40, uptimeSeconds: 123456 });
   expect(typeof partial !== 'string' && partial.filesystems).toBeUndefined();
 });
@@ -109,11 +125,33 @@ test('readProc refuses any file outside its list', async () => {
 
 test('in a container: file bind mounts are not file systems, so the host disk behind /etc/hosts is left out', () => {
   // overlay root, then /etc/resolv.conf, /etc/hostname and /etc/hosts bound from the host's /dev/sda1.
-  expect(parseMounts(overlayMountsOut, fakeDirectory)).toEqual([
+  expect(pickFilesystems(parseMounts(overlayMountsOut), parseStat(overlayStatOut))).toEqual([
     { mount: '/srv/app', type: 'ext4' },
     { mount: '/data', type: 'xfs' },
   ]);
+  // A path stat couldn't read (it printed nothing for it) is left out too.
+  expect(pickFilesystems(parseMounts(overlayMountsOut), parseStat('directory /data\n'))).toEqual([
+    { mount: '/data', type: 'xfs' },
+  ]);
 });
+
+test('a mount whose inspection never completes: the report still goes out, without file systems', async () => {
+  // A stalled FUSE or NFS mount: stat never returns. The real runner gives up on its deadline.
+  const script = 'trap "" TERM; sleep 30';
+  const runner = commandRunner(100, 1024, (command) => (command === 'stat' ? '/bin/sh' : undefined));
+  const calls: string[][] = [];
+  const hung: Run = (argv) => {
+    calls.push(argv);
+    return argv[0] === 'stat' ? runner(['stat', '-c', script]) : fakeRun(fullOutputs)(argv);
+  };
+  const started = Date.now();
+  const metrics = await linuxMetrics(hung, fakeRead(procOut), async () => {}, 1000)();
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(metrics).toMatchObject({ cpuPct: 40, uptimeSeconds: 123456 });
+  expect(typeof metrics !== 'string' && metrics.filesystems).toBeUndefined();
+  // df is never run on a mount that couldn't be inspected.
+  expect(calls.map((argv) => argv[0])).toEqual(['stat']);
+}, 10_000);
 
 test('df: a full disk with negative available space and over 100% still shows, as full', () => {
   const mounts = [{ mount: '/', type: 'ext4' }];
