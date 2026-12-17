@@ -8,14 +8,20 @@
  */
 import { hostname } from 'node:os';
 import { collect } from './collect';
-import { type AgentConfig, loadConfig } from './config';
+import { type AgentConfig, loadConfig, loadTools } from './config';
 import { metricsFor } from './metrics';
 import type { AgentReport } from './report';
-import { commandRunner, currentPlatform } from './run';
+import { commandRunner, currentPlatform, resolveTool, type ToolPaths } from './run';
 
-const run = commandRunner();
 const platform = currentPlatform();
-const metrics = metricsFor(platform, run);
+
+/** The runner and usage reader for this host. As root, macOS tools outside the system directories need a safe path. */
+function host(tools: ToolPaths) {
+  const trust = { root: process.getuid?.() === 0, paths: tools };
+  const run = commandRunner(undefined, undefined, (command) => resolveTool(command, undefined, platform, trust));
+  return { run, metrics: metricsFor(platform, run) };
+}
+type Host = ReturnType<typeof host>;
 /** Never look further back than this for journal lines (e.g. after the server was unreachable). */
 const maxJournalLookback = 3600 * 1000;
 
@@ -30,7 +36,7 @@ export async function send(config: AgentConfig, report: AgentReport, fetcher: ty
   return response.status;
 }
 
-async function once(config: AgentConfig, since: Date) {
+async function once(config: AgentConfig, since: Date, { run, metrics }: Host) {
   const now = new Date();
   // collect() isolates each source; this is a last guard so one bad round can't stop the loop.
   const report = await collect(run, {
@@ -56,6 +62,8 @@ async function once(config: AgentConfig, since: Date) {
 }
 
 async function main(args: string[]) {
+  const reader = host(loadTools());
+  const { run, metrics } = reader;
   if (args[0] === '--print') {
     const hostId = process.env.KEEPWATCH_HOST_ID ?? hostname();
     const now = new Date();
@@ -68,13 +76,13 @@ async function main(args: string[]) {
   const config = loadConfig();
   let since = new Date(Date.now() - config.intervalSeconds * 1000);
   if (args[0] === '--once') {
-    if (!(await once(config, since))) process.exitCode = 1;
+    if (!(await once(config, since, reader))) process.exitCode = 1;
     return;
   }
   if (args.length) throw new Error('Usage: keepwatch-agent [--once | --print]');
   for (;;) {
     const started = Date.now();
-    since = (await once(config, since)) ?? new Date(Math.max(since.getTime(), started - maxJournalLookback));
+    since = (await once(config, since, reader)) ?? new Date(Math.max(since.getTime(), started - maxJournalLookback));
     await Bun.sleep(Math.max(1000, config.intervalSeconds * 1000 - (Date.now() - started)));
   }
 }

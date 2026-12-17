@@ -2,9 +2,12 @@
  * Runs read-only commands with a deadline, an output cap and a minimal environment (no inherited env reaches them).
  * Tools come only from fixed system directories, never from `PATH`, so a writable directory on `PATH` can't swap one.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 export type RunResult = { ok: true; code: number; stdout: string } | { ok: false; reason: string };
+/** Why a tool isn't used, when it is there but not trusted. */
+export type Refused = { reason: string };
 export type Run = (argv: string[]) => Promise<RunResult>;
 
 export type Platform = 'linux' | 'darwin';
@@ -12,8 +15,8 @@ export type Platform = 'linux' | 'darwin';
 export const trustedDirs = ['/usr/bin', '/usr/sbin', '/bin', '/sbin'];
 /**
  * macOS only, and only for the one tool each: the Application Firewall tool, smartctl from Homebrew and the Docker
- * Desktop CLI. Homebrew directories belong to the Homebrew user, so only install smartctl there if you trust that
- * user as much as root.
+ * Desktop CLI. Homebrew directories belong to the Homebrew user, so as root a tool here is only used when root
+ * controls its whole path (see `rootControlled`); otherwise set its path in the config (`tools`).
  */
 export const darwinToolDirs: Record<string, string[]> = {
   socketfilterfw: ['/usr/libexec/ApplicationFirewall'],
@@ -34,15 +37,66 @@ function start(argv: string[]) {
   }
 }
 
-/** First `dir/command` that exists. `exists` is swappable for tests. */
+/** The tools whose path the config may set (macOS only): the ones from `darwinToolDirs`. */
+export type ToolPaths = Partial<Record<string, string>>;
+
+export interface ToolTrust {
+  /** The agent runs as root: a tool from `darwinToolDirs` must pass `controlled`. */
+  root?: boolean;
+  /** Absolute paths the owner set in the config. Used as given, before any search. */
+  paths?: ToolPaths;
+  controlled?: (file: string) => boolean;
+}
+
+type Lstat = (path: string) => { uid: number; mode: number; isSymbolicLink(): boolean };
+
+/**
+ * Whether only root can change what runs at `file`: the file, every directory up to `/`, and the same for the path a
+ * symlink resolves to, are owned by root and not writable by group or others. A user who can write anywhere on that
+ * path could swap the tool and have root run it.
+ */
+export function rootControlled(
+  file: string,
+  lstat: Lstat = lstatSync,
+  realpath: (path: string) => string = realpathSync.native,
+): boolean {
+  const chain = (path: string) => {
+    const out = [path];
+    for (let at = path; at !== dirname(at); at = dirname(at)) out.push(dirname(at));
+    return out;
+  };
+  try {
+    for (const path of new Set([...chain(file), ...chain(realpath(file))])) {
+      const stat = lstat(path);
+      // A symlink's own mode means nothing; its directory decides who can replace it.
+      if (stat.uid !== 0 || (!stat.isSymbolicLink() && stat.mode & 0o022)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * First `dir/command` that exists: the fixed system directories, then on macOS that tool's own directories. As root,
+ * a tool from its own directories needs a root-controlled path, or a path set in the config. `exists` and
+ * `trust.controlled` are swappable for tests.
+ */
 export function resolveTool(
   command: string,
   exists: (file: string) => boolean = existsSync,
   platform: Platform = currentPlatform(),
-) {
+  trust: ToolTrust = {},
+): string | Refused | undefined {
   if (!/^[\w.+-]+$/.test(command)) return;
-  const dirs = platform === 'darwin' ? [...trustedDirs, ...(darwinToolDirs[command] ?? [])] : trustedDirs;
-  return dirs.map((dir) => `${dir}/${command}`).find(exists);
+  const own = platform === 'darwin' ? (darwinToolDirs[command] ?? []) : [];
+  const configured = own.length ? trust.paths?.[command] : undefined;
+  if (configured) return exists(configured) ? configured : undefined;
+  const system = trustedDirs.map((dir) => `${dir}/${command}`).find(exists);
+  if (system) return system;
+  const found = own.map((dir) => `${dir}/${command}`).find(exists);
+  if (!found || !trust.root || (trust.controlled ?? rootControlled)(found)) return found;
+  return { reason: 'not root-owned' };
 }
 
 /**
@@ -53,11 +107,11 @@ export function resolveTool(
 export function commandRunner(
   timeoutMs = 10_000,
   maxBytes = 4 * 1024 * 1024,
-  resolve: (command: string) => string | undefined = resolveTool,
+  resolve: (command: string) => string | Refused | undefined = resolveTool,
 ): Run {
   return async ([command = '', ...args]) => {
     const file = resolve(command);
-    if (!file) return { ok: false, reason: 'not installed' };
+    if (typeof file !== 'string') return { ok: false, reason: file?.reason ?? 'not installed' };
     const proc = start([file, ...args]);
     if (!proc) return { ok: false, reason: 'cannot start' };
     const reader = proc.stdout.getReader();

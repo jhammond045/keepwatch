@@ -23,7 +23,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   shows its usage and history. For a host another collector reports, it only fills what that collector lacks.
 - `keepwatch-agent` runs on macOS (Apple silicon and Intel): sockets from `lsof`, pf rules and the Application
   Firewall, errors and faults from the unified log, disks from `diskutil` or `smartctl`, and usage. Releases attach
-  macOS binaries, and the agent README has a launchd daemon.
+  macOS binaries, and the agent README has a launchd daemon. As root, it only runs a tool from Homebrew or
+  `/usr/local` when root controls its whole path, or when its path is set under `tools` in the agent config.
 - Live browser demo on GitHub Pages, on a made-up lab.
 
 ### Changed

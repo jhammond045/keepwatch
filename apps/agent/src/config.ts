@@ -5,8 +5,11 @@
  *   host_id: web-01                       # KEEPWATCH_HOST_ID
  *   token_file: /etc/keepwatch/agent.token # or KEEPWATCH_AGENT_TOKEN
  *   interval: 60s
+ *   tools:                                 # macOS only, optional: absolute paths, used as given
+ *     smartctl: /opt/homebrew/sbin/smartctl
  */
 import { readFileSync } from 'node:fs';
+import { darwinToolDirs, type ToolPaths } from './run';
 
 export interface AgentConfig {
   url: string;
@@ -37,11 +40,33 @@ function seconds(value: unknown) {
 
 const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
 
-export function loadConfig(env: Env = process.env, read: Read = readText): AgentConfig {
-  const file = env.KEEPWATCH_AGENT_CONFIG ?? './keepwatch-agent.yaml';
-  const source = read(file);
+function readYaml(env: Env, read: Read) {
+  const source = read(env.KEEPWATCH_AGENT_CONFIG ?? './keepwatch-agent.yaml');
   const parsed: unknown = source ? Bun.YAML.parse(source) : {};
-  const yaml = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
+  return (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
+}
+
+/**
+ * `tools` from the config file: absolute paths for the tools macOS keeps outside the system directories (smartctl,
+ * docker, socketfilterfw). The owner vouches for these, so they are used as given, even as root. Empty when unset.
+ */
+export function loadTools(env: Env = process.env, read: Read = readText): ToolPaths {
+  const tools = readYaml(env, read).tools;
+  if (tools === undefined || tools === null) return {};
+  if (typeof tools !== 'object' || Array.isArray(tools)) throw new Error('tools: use a map of tool name to path.');
+  const names = Object.keys(darwinToolDirs);
+  return Object.fromEntries(
+    Object.entries(tools).map(([name, path]) => {
+      if (!names.includes(name)) throw new Error(`tools: only ${names.join(', ')} can be set.`);
+      if (typeof path !== 'string' || !/^\/[^\0]*[^/]$/.test(path) || path.split('/').includes('..'))
+        throw new Error(`tools: use an absolute path for ${name}.`);
+      return [name, path];
+    }),
+  );
+}
+
+export function loadConfig(env: Env = process.env, read: Read = readText): AgentConfig {
+  const yaml = readYaml(env, read);
 
   const url = text(env.KEEPWATCH_URL) ?? text(yaml.url);
   const parsedUrl = url ? URL.parse(url) : null;
