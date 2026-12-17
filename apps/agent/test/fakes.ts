@@ -213,6 +213,21 @@ export const overlayMountsOut = [
   '/dev/sdb1 /data xfs rw,relatime 0 0',
 ].join('\n');
 
+/** `stat -c '%F %n'` on the invented mounts: every mount point is a directory. */
+export const statOut = `directory /
+directory /boot/efi
+directory /srv/media library
+directory /var/lib/docker/bind
+`;
+
+/** The container's mounts: three file bind mounts, then real directories. */
+export const overlayStatOut = `regular file /etc/resolv.conf
+regular file /etc/hostname
+regular file /etc/hosts
+directory /srv/app
+directory /data
+`;
+
 export const dfOut = `Filesystem     1024-blocks      Used Available Capacity Mounted on
 /dev/sda2         61255492  45000000  13126208      78% /
 /dev/sda1           523248      6220    517028       2% /boot/efi
@@ -249,6 +264,7 @@ export const fullOutputs: Record<string, RunResult> = {
   'smartctl --scan': { ok: true, code: 0, stdout: smartScanOut },
   'smartctl --json --all -n standby -d sat /dev/sda': { ok: true, code: 4, stdout: smartSdaOut },
   'smartctl --json --all -n standby -d nvme /dev/nvme0': { ok: true, code: 0, stdout: smartNvmeOut },
+  'stat -c %F %n': { ok: true, code: 0, stdout: statOut },
   'df -P -k': { ok: true, code: 0, stdout: dfOut },
 };
 
@@ -264,9 +280,5 @@ export function fakeRun(outputs: Record<string, RunResult>, calls: string[][] = 
   };
 }
 
-/** Every invented mount point is a directory, except the file bind mounts a container gets. */
-export const fakeDirectory = (path: string) => !['/etc/hosts', '/etc/hostname', '/etc/resolv.conf'].includes(path);
-
 /** A Linux metrics reader over invented /proc files that never waits. */
-export const fakeMetrics = (run: Run, files = procOut) =>
-  linuxMetrics(run, fakeRead(files), async () => {}, 1000, fakeDirectory);
+export const fakeMetrics = (run: Run, files = procOut) => linuxMetrics(run, fakeRead(files), async () => {}, 1000);
