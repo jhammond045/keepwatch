@@ -84,7 +84,8 @@ a command from the socket. Treat the helper and Trivy as privileged code and kee
 Build on a trusted machine matching the target architecture.
 
 ```sh
-bun build apps/server/src/security/image-helper.ts --compile --minify --outfile dist/keepwatch-images
+bun build apps/server/src/security/image-helper.ts --compile --minify \
+  --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/keepwatch-images
 ```
 
 On the target install the compiled binary as `/usr/local/lib/keepwatch-images/report` and a verified Trivy

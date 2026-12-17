@@ -92,9 +92,15 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
 2. On the host, build the single-file binary and install it (or run `bun apps/agent/src/index.ts` with Bun):
 
    ```sh
-   bun build apps/agent/src/index.ts --compile --minify --outfile dist/keepwatch-agent
+   bun build apps/agent/src/index.ts --compile --minify \
+     --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/keepwatch-agent
    sudo install -m 0755 dist/keepwatch-agent /usr/local/bin/keepwatch-agent
    ```
+
+   Keep both `--no-compile-autoload` flags: without them the binary reads `.env` and `bunfig.toml` from the working
+   directory it starts in, and a `bunfig.toml` there can run any code. The release binaries are built with them. To
+   run from source as root, do the same by hand: start it from a directory only root can change (such as `/`), from
+   a checkout only root can change, with `bun --no-env-file --config=/dev/null apps/agent/src/index.ts`.
 
    Releases attach binaries for Linux (x64, arm64) and macOS (`keepwatch-agent-darwin-arm64`, `-darwin-x64`). To
    build for a Mac from another machine, add `--target=bun-darwin-arm64` (or `bun-darwin-x64`). A binary downloaded
