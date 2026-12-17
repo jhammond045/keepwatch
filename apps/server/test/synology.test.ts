@@ -219,6 +219,17 @@ test('rejects a malformed credentials file before contacting DSM', async () => {
   expect(calls).toEqual([]);
 });
 
+test('a refused connection or a non-JSON page says so, without the url', async () => {
+  const refused: Fetch = async () => {
+    throw Object.assign(new TypeError('ECONNREFUSED: https://vault.example.test:5001/webapi/query.cgi'), {
+      code: 'ECONNREFUSED',
+    });
+  };
+  await expect(run(refused)).rejects.toThrow(/^Synology refused the connection$/);
+  const html: Fetch = async () => new Response('<html>Sign in</html>', { headers: { 'content-type': 'text/html' } });
+  await expect(run(html)).rejects.toThrow(/^Synology returned unexpected data$/);
+});
+
 test('maps redundant layouts, failing disks and DSM local times', () => {
   const storage = {
     storagePools: [

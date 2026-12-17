@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import type { CollectorStatus } from '@keepwatch/shared';
+import { z } from 'zod';
 import { visibleSuggestions } from '../src/apps';
 import { beszelCollector } from '../src/collectors/beszel';
 import { checksCollector } from '../src/collectors/checks';
-import type { Fetch } from '../src/collectors/http';
+import { type Fetch, requestFailure, sourceJson } from '../src/collectors/http';
 import { parseNginx } from '../src/collectors/nginx';
 import { Scheduler } from '../src/collectors/scheduler';
 import type { CollectorContext } from '../src/collectors/types';
@@ -194,4 +195,58 @@ test('scheduler waits for each run before retrying and reports a sanitized failu
   } finally {
     await scheduler.stop();
   }
+});
+
+/** Shaped like what Bun's fetch throws: a TypeError with a `code`, or a DOMException. */
+const fetchError = (code: string) =>
+  Object.assign(new TypeError(`${code}: http://192.0.2.1/api secret detail`), { code });
+
+test('request failures map to a short reason', () => {
+  expect(requestFailure(fetchError('ECONNREFUSED'))).toBe('refused');
+  expect(requestFailure(fetchError('ECONNRESET'))).toBe('reset');
+  expect(requestFailure(fetchError('ETIMEDOUT'))).toBe('timeout');
+  expect(requestFailure(new DOMException('The operation timed out.', 'TimeoutError'))).toBe('timeout');
+  expect(requestFailure(new DOMException('The operation was aborted.', 'AbortError'))).toBe('cancelled');
+  expect(requestFailure(fetchError('EHOSTUNREACH'))).toBe('unreachable');
+  expect(requestFailure(fetchError('ENETUNREACH'))).toBe('unreachable');
+  expect(requestFailure(fetchError('ENOTFOUND'))).toBe('dns');
+  expect(requestFailure(fetchError('EAI_AGAIN'))).toBe('dns');
+  expect(requestFailure(fetchError('UnexpectedRedirect'))).toBe('redirect');
+  expect(requestFailure(fetchError('EPROTO'))).toBe('tls');
+  expect(requestFailure(fetchError('DEPTH_ZERO_SELF_SIGNED_CERT'))).toBe('tls');
+  // Node's fetch wraps the socket error in `cause`.
+  expect(requestFailure(new TypeError('fetch failed', { cause: fetchError('ECONNREFUSED') }))).toBe('refused');
+  expect(requestFailure(new Error('something else'))).toBe('failed');
+  expect(requestFailure('not an error')).toBe('failed');
+});
+
+test('sourceJson names the source and the reason, never the url, body or client message', async () => {
+  const read = (fetcher: Fetch) =>
+    sourceJson(
+      'Example',
+      fetcher,
+      'http://192.0.2.1/api',
+      z.object({ ok: z.boolean() }),
+      new AbortController().signal,
+    ).then(
+      () => 'no error',
+      (e: unknown) => (e instanceof Error ? e.message : 'not an Error'),
+    );
+  const failing =
+    (error: unknown): Fetch =>
+    async () => {
+      throw error;
+    };
+  expect(await read(failing(fetchError('ECONNREFUSED')))).toBe('Example refused the connection');
+  expect(await read(failing(fetchError('ECONNRESET')))).toBe('Example closed the connection');
+  expect(await read(failing(new DOMException('The operation timed out.', 'TimeoutError')))).toBe('Example timed out');
+  expect(await read(failing(fetchError('EHOSTUNREACH')))).toBe('Example is unreachable');
+  expect(await read(failing(fetchError('ENOTFOUND')))).toBe('Example host name not found');
+  expect(await read(failing(fetchError('UnexpectedRedirect')))).toBe('Example answered with a redirect');
+  expect(await read(failing(fetchError('DEPTH_ZERO_SELF_SIGNED_CERT')))).toBe('Example TLS handshake failed');
+  expect(await read(failing(new Error('anything else')))).toBe('Example request failed');
+  expect(await read(async () => new Response('<html>Login</html>'))).toBe('Example returned unexpected data');
+  expect(await read(async () => Response.json({ ok: 'yes' }))).toBe('Example returned unexpected data');
+  expect(await read(async () => new Response('secret page body', { status: 403 }))).toBe('Example returned HTTP 403');
+  expect(await read(async () => Response.json({ ok: true }))).toBe('no error');
 });

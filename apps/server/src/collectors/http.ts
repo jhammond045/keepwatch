@@ -15,6 +15,83 @@ export const str = (value: unknown) => (typeof value === 'string' && value.lengt
 export const obj = (value: unknown) => record.safeParse(value).data ?? {};
 export const flag = (value: unknown) => value === true || value === 1 || value === '1';
 
+/** Why a request failed, without the URL, body or the HTTP client's own message. */
+export type RequestFailure =
+  | 'timeout'
+  | 'cancelled'
+  | 'connect'
+  | 'refused'
+  | 'reset'
+  | 'unreachable'
+  | 'dns'
+  | 'redirect'
+  | 'tls'
+  | 'unexpected'
+  | 'failed';
+
+const failures: Record<RequestFailure, string> = {
+  timeout: 'timed out',
+  cancelled: 'request was cancelled',
+  connect: 'could not connect',
+  refused: 'refused the connection',
+  reset: 'closed the connection',
+  unreachable: 'is unreachable',
+  dns: 'host name not found',
+  redirect: 'answered with a redirect',
+  tls: 'TLS handshake failed',
+  unexpected: 'returned unexpected data',
+  failed: 'request failed',
+};
+
+/**
+ * Error codes and names, as fetch reports them. Bun 1.3 reports a refused port, a DNS miss and a TLS port speaking
+ * plain HTTP all as `ConnectionRefused`; Bun 1.4 tells them apart (`ECONNREFUSED`, `ENOTFOUND`, `EPROTO`).
+ */
+const codes = new Map<string, RequestFailure>([
+  ['TimeoutError', 'timeout'],
+  ['ETIMEDOUT', 'timeout'],
+  ['UND_ERR_CONNECT_TIMEOUT', 'timeout'],
+  ['AbortError', 'cancelled'],
+  ['ConnectionRefused', 'connect'],
+  ['ECONNREFUSED', 'refused'],
+  ['ECONNRESET', 'reset'],
+  ['EPIPE', 'reset'],
+  ['UND_ERR_SOCKET', 'reset'],
+  ['EHOSTUNREACH', 'unreachable'],
+  ['ENETUNREACH', 'unreachable'],
+  ['EHOSTDOWN', 'unreachable'],
+  ['ENETDOWN', 'unreachable'],
+  ['ENOTFOUND', 'dns'],
+  ['EAI_AGAIN', 'dns'],
+  ['EAI_NONAME', 'dns'],
+  ['UnexpectedRedirect', 'redirect'],
+  ['EPROTO', 'tls'],
+]);
+
+/** Maps what fetch threw (Bun's `code`, a DOMException `name`, or Node's `cause.code`) to a failure. */
+export function requestFailure(error: unknown): RequestFailure {
+  const fields = (value: unknown) => {
+    const o = typeof value === 'object' && value !== null ? (value as { name?: unknown; code?: unknown }) : {};
+    return [o.code, o.name].filter((v): v is string => typeof v === 'string');
+  };
+  const cause = typeof error === 'object' && error !== null ? (error as { cause?: unknown }).cause : undefined;
+  for (const key of [...fields(error), ...fields(cause)]) {
+    const failure = codes.get(key);
+    if (failure) return failure;
+    if (/CERT|TLS|SSL/.test(key)) return 'tls';
+  }
+  return 'failed';
+}
+
+export class SourceRequestError extends CollectorError {
+  constructor(
+    source: string,
+    readonly reason: RequestFailure,
+  ) {
+    super(`${source} ${failures[reason]}`);
+  }
+}
+
 export class SourceHttpError extends CollectorError {
   constructor(
     source: string,
@@ -32,6 +109,7 @@ export async function sourceJson<T>(
   signal: AbortSignal,
   init: FetchOptions = {},
 ): Promise<T> {
+  let text: string;
   try {
     const response = await fetcher(url, {
       ...init,
@@ -42,13 +120,20 @@ export async function sourceJson<T>(
       await response.body?.cancel();
       throw new SourceHttpError(source, response.status);
     }
-    const result = schema.safeParse(await response.json());
-    if (result.success) return result.data;
+    text = await response.text();
   } catch (error) {
     if (error instanceof CollectorError) throw error;
-    throw new CollectorError(`${source} request failed`);
+    throw new SourceRequestError(source, requestFailure(error));
   }
-  throw new CollectorError(`${source} returned unexpected data`);
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new SourceRequestError(source, 'unexpected');
+  }
+  const result = schema.safeParse(json);
+  if (result.success) return result.data;
+  throw new SourceRequestError(source, 'unexpected');
 }
 
 export async function batch<T, U>(rows: T[], limit: number, fn: (row: T) => Promise<U>): Promise<U[]> {

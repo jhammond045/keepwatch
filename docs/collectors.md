@@ -3,6 +3,29 @@
 Collectors read your lab on a schedule. They are read-only. A failing collector shows its error on the Settings
 page, and its last good data stays visible, marked stale.
 
+HTTP collectors (Proxmox VE, Beszel, Synology DSM) say why a request failed, after the collector's name, for example
+`Synology refused the connection`:
+
+| Error | Usually means |
+| --- | --- |
+| `could not connect` | No connection: nothing listens on that port, the host name doesn't resolve, or the port doesn't speak TLS. Check the url and that the service is on. |
+| `refused the connection` | The host answers, but nothing listens on that port. Check the url and that the service is on. |
+| `closed the connection` | The service dropped the connection mid-request. |
+| `timed out` / `is unreachable` | Wrong address, or no route from Keepwatch to the host. |
+| `host name not found` | The host name in `url` doesn't resolve. |
+| `TLS handshake failed` | Certificate or protocol mismatch. Self-signed certificates need `insecure_tls` where supported. |
+| `answered with a redirect` | The page sends you elsewhere, often to a login. Redirects are never followed. |
+| `returned HTTP 403` | The service answered with an error status, often a permission problem. |
+| `returned unexpected data` | The page isn't the JSON Keepwatch expects: wrong url, or an API change. |
+| `request was cancelled` | Keepwatch stopped the request itself, for example while shutting down. A collector run stopped this way is not recorded on Settings. |
+| `request failed` | Anything else. |
+
+How precise the reason is depends on the Bun runtime. Bun 1.3 reports a closed port, a host name that doesn't resolve
+and an `https` url on a plain HTTP port all as `could not connect`. Bun 1.4 and later tell them apart: `refused the
+connection`, `host name not found` and `TLS handshake failed`.
+
+Errors never include the url, the response body or the HTTP client's own message.
+
 Give each collector its own account with the least access it needs. Keep every secret in a file with mode 0600 (or an
 environment variable) and reference it from the config. Host names below are examples.
 

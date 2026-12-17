@@ -23,6 +23,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- HTTP collectors (Proxmox VE, Beszel, Synology DSM) say why a request failed: could not connect, refused, timed
+  out, unreachable, host name not found, closed the connection, redirect, TLS handshake failed, cancelled or
+  unexpected data, instead of a bare "request failed". On Bun 1.3 a closed port, an unknown host name and TLS to a
+  plain HTTP port are all "could not connect"; newer Bun tells them apart.
 - Outside probe findings: one per open port, and quiet port forwards grouped into one finding.
 - The container image starts with no config (demo on loopback) without a tmpfs mount.
 - Login redirects stay under the web app's base path.
