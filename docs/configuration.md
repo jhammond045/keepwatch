@@ -9,6 +9,7 @@ Restart Keepwatch after you edit it.
 Value types used below:
 
 - **duration**: a number and a unit, `s`, `m`, `h` or `d`, from 1 s to 1 d. Examples: `30s`, `10m`, `1h`.
+- **retention**: a whole number and a unit, `h`, `d`, `w` or `y` (365 days). Examples: `48h`, `90d`, `6w`, `2y`.
 - **path**: a file or directory path. `~/` expands to your home directory. Relative paths resolve from the working
   directory of the process.
 - **secret ref**: a path to a file that holds the secret, or `env:NAME` to read an environment variable. Secret values
@@ -43,7 +44,7 @@ Value types used below:
 | Key | Type | Default | What |
 | --- | --- | --- | --- |
 | `lab.name` | text | `Home lab` | Shown in the UI. |
-| `lab.timezone` | IANA zone | `UTC` | Used for daily rollups and schedules, for example `Pacific/Auckland`. |
+| `lab.timezone` | IANA zone | `UTC` | Where a day starts for uptime check days (and their retention), schedules and quiet hours, for example `Pacific/Auckland`. Daily metric rollups always cover UTC days. |
 
 ## `collectors`
 
@@ -187,6 +188,71 @@ a healthy volume that is only full says how much is free.
 | `crit_free_gb` | number | off | Also critical when free space is under this many GB. At most `warn_free_gb`. |
 
 Sources that report only a percentage (some Beszel systems) use the percentage floors.
+
+## `history`
+
+How long Keepwatch keeps history in `data_dir`. Defaults match earlier releases. Old rows and log lines are removed
+once an hour (log lines also as new ones arrive), so the databases stop growing once each tier is full.
+
+This release moves `keepwatch.db` to schema 3 (min and max columns on the rollups, and a record of how far each tier
+has been pruned) on first start. Older releases refuse to open a newer database, so copy `keepwatch.db` somewhere safe
+before upgrading if you might roll back. Keepwatch also checks the columns it needs on start, and stops with a message
+naming the missing ones if the file came from a different build that used the same schema version.
+
+| Key | Type | Default | Range | What |
+| --- | --- | --- | --- | --- |
+| `history.raw` | retention | `48h` | 2h–30d | One-minute samples. The 24 h charts use them when they reach back 24 h, else hourly rollups. |
+| `history.hourly` | retention | `90d` | 7d–2y | Hourly rollups: average, lowest and highest sample. |
+| `history.daily` | retention | `2y` | 30d–10y | Daily rollups: average, lowest and highest sample, per UTC day. |
+| `history.checks` | retention | `90d` | 30d–10y | Uptime check results per day in `lab.timezone`. The monitor strip shows the last 90 days. |
+| `history.runs` | retention | `90d` | 1d–2y | Collector run results. |
+| `history.logs` | retention | `14d` | 1d–1y | Log lines from every collector and agent, in `logs.db`. |
+| `history.log_lines` | number | `50000` | 1 000–5 000 000 | Most log lines kept. The newest win. Each agent host also keeps at most 5 000. |
+
+`raw` must not be longer than `hourly`, and `hourly` not longer than `daily`.
+
+### Ranges
+
+Host charts and monitor latency offer 24 h, 7 d, 30 d, 90 d and 1 y (`GET /api/metrics?id=…&metric=…&range=7d`;
+`id=lab&metric=hostsUp` gives the lab's hosts up). Keepwatch reads each range from the finest tier whose data
+reaches back that far, and returns at most 400 points. A tier counts only from where it still holds every sample, so
+after raising `raw` or `hourly`, an imported or late sample older than that does not make it look longer than it is. Each point also carries the lowest and highest sample in it,
+so short spikes stay visible. The charts refresh at most once a minute as new samples arrive. With the defaults and a
+full history:
+
+| Range | Tier | Step | Points |
+| --- | --- | --- | --- |
+| 24 h | raw | 5 min | 288 |
+| 7 d | hourly | 1 h | 168 |
+| 30 d | hourly | 2 h | 360 |
+| 90 d | hourly | 6 h | 360 |
+| 1 y | daily | 1 day | 365 |
+
+A range longer than a tier keeps falls back to the next tier: with `raw: 12h`, the 24 h chart uses hourly points.
+The choice follows the data that is there, not only the setting. After raising `raw` from `48h` to `7d`, the 7 d chart
+keeps using hourly points until a week of minutes has built up. On a new install, ranges use the minutes collected so
+far.
+
+Hourly and daily rollups are rebuilt while the finer tier still holds every sample of the hour or day. Past that, a
+rollup is only added when it is missing: re-imported Proxmox history fills gaps but never replaces a finished day.
+Keepwatch remembers how far each tier has been pruned, so this holds after you raise `raw` or `hourly` too: hours and
+days pruned under the old setting keep their finished rollups.
+
+### Database size
+
+Each series is one metric of one host or check. A host records about 3 to 6 (CPU, memory, disk, and one per NAS disk
+or volume). Each uptime check records 2 (latency and up). Samples are stored at most once a minute, whatever the
+collector interval. Measured sizes, including the time index:
+
+| Tier | Per row | Per series per day kept | Per series with the default |
+| --- | --- | --- | --- |
+| raw | ~56 B | ~80 KB | 48 h: ~160 KB |
+| hourly | ~76 B | ~1.8 KB | 90 d: ~165 KB |
+| daily | ~78 B | ~80 B | 2 y: ~57 KB |
+
+So the defaults take about 380 KB per series, or 1.5 to 2.5 MB per host. Raw samples are the expensive tier: `raw: 7d`
+costs about 560 KB per series, `raw: 30d` about 2.4 MB. Hourly is cheap to keep long: `hourly: 1y` is about 670 KB
+per series. Log lines take roughly 200 to 400 bytes each, so 50 000 lines is about 10 to 20 MB.
 
 ## `actions`
 

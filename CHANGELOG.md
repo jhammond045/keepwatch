@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Pushover notification channel. Priority follows severity; emergency alerts for `crit` are opt-in.
+- Configurable history: a `history` block sets how long one-minute samples, hourly and daily rollups, check results,
+  collector runs and logs are kept. Rollups now keep each hour's and day's min and max, so spikes survive.
+  `GET /api/metrics` serves host metrics, monitor latency and lab hosts up over 24 h, 7 d, 30 d, 90 d or 1 y. The
+  database moves to schema 3 on first start, and older releases refuse to open it: back up `keepwatch.db` before
+  upgrading if you might roll back.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 
@@ -36,6 +41,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Login redirects stay under the web app's base path.
 - A Proxmox guest that Beszel also watches is judged on Beszel's disk figure, the one it shows.
 - A NAS volume that is only full says how much is free ("volume1 12 GB free") instead of "volume1 failing".
+- The lab's hosts-up history counts the same hosts as the overview, NAS, router and agent-only hosts included.
 
 ## 0.1.0 (2026-12-11)
 

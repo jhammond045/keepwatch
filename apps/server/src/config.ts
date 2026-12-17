@@ -19,6 +19,45 @@ const duration = z.string().transform((value, ctx) => {
   return seconds;
 });
 
+const retentionUnits: Record<string, number> = { h: 3600, d: 86400, w: 7 * 86400, y: 365 * 86400 };
+/** A retention window such as `48h`, `90d`, `6w` or `2y`, in whole hours, between `min` and `max` seconds. */
+const retention = (min: number, max: number) =>
+  z.string().transform((value, ctx) => {
+    const match = /^(\d+)\s*([hdwy])$/.exec(value);
+    const seconds = match ? Number(match[1]) * (retentionUnits[match[2] ?? ''] ?? 0) : 0;
+    if (!Number.isSafeInteger(seconds) || seconds < min || seconds > max) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Expected a retention such as 48h, 90d or 2y, within the allowed range',
+      });
+      return z.NEVER;
+    }
+    return seconds;
+  });
+const HOURS = 3600;
+const DAYS = 86400;
+/** How long each history tier is kept. Defaults match Keepwatch 0.1. */
+const historySchema = z
+  .object({
+    /** One-minute samples. 24 h charts use them when they reach back 24 h. */
+    raw: retention(2 * HOURS, 30 * DAYS).prefault('48h'),
+    /** Hourly rollups (average, min, max). */
+    hourly: retention(7 * DAYS, 2 * 365 * DAYS).prefault('90d'),
+    /** Daily rollups (average, min, max). */
+    daily: retention(30 * DAYS, 10 * 365 * DAYS).prefault('2y'),
+    /** Uptime check results per day. The monitor strip shows the last 90 days. */
+    checks: retention(30 * DAYS, 10 * 365 * DAYS).prefault('90d'),
+    /** Collector run results. */
+    runs: retention(DAYS, 2 * 365 * DAYS).prefault('90d'),
+    /** Log lines (all levels) in logs.db. */
+    logs: retention(1 * DAYS, 365 * DAYS).prefault('14d'),
+    /** Most log lines kept in logs.db, newest first. */
+    log_lines: z.number().int().min(1_000).max(5_000_000).default(50_000),
+  })
+  .refine(({ raw, hourly, daily }) => raw <= hourly && hourly <= daily, {
+    message: 'Expected raw <= hourly <= daily',
+  });
+
 export function expandHome(path: string) {
   return path === '~' || path.startsWith('~/') ? resolve(homedir(), path.slice(2)) : path;
 }
@@ -283,6 +322,8 @@ const configSchema = z
         plan_ttl: duration.prefault('30m'),
       })
       .prefault({}),
+    /** How long metrics, checks, collector runs and logs are kept. */
+    history: historySchema.prefault({}),
     apps: z.array(appInput).default([]),
     mcp: z
       .object({

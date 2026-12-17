@@ -59,6 +59,11 @@ const logsQuery = z.object({
   before: z.iso.datetime().optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
 });
+const metricsQuery = z.object({
+  id: z.string().min(1).max(200),
+  metric: z.enum(['cpu', 'memoryPct', 'diskPct', 'latencyMs', 'hostsUp']),
+  range: z.enum(['24h', '7d', '30d', '90d', '1y']).default('24h'),
+});
 const loginInput = z.object({ password: z.string().min(1).max(maxPasswordLength) });
 const webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url));
 const authority = /^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::\d+)?$/i;
@@ -259,6 +264,12 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     return c.json({ ok: true, set: body.data.set });
   });
   api.get('/api/monitors', (c) => c.json(watch.read().monitors));
+  api.get('/api/metrics', (c) => {
+    const query = metricsQuery.safeParse(c.req.query());
+    if (!query.success) return c.json(invalid, 400);
+    const { id, metric, range } = query.data;
+    return c.json(watch.metricsRange(id, metric, range) satisfies ApiRoutes['GET /api/metrics']);
+  });
   api.get('/api/backups', (c) => c.json(watch.read().backups));
   api.get('/api/security', (c) => c.json(watch.security()));
   api.post('/api/security/scan', (c) => {

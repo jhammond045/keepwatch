@@ -60,3 +60,21 @@ test('resolves file and env references on every use', async () => {
     await rm(dir, { recursive: true });
   }
 });
+
+test('history retention defaults to the 0.1 windows and checks its bounds and order', () => {
+  expect(parseConfig('').history).toEqual({
+    raw: 48 * 3600,
+    hourly: 90 * 86400,
+    daily: 730 * 86400,
+    checks: 90 * 86400,
+    runs: 90 * 86400,
+    logs: 14 * 86400,
+    log_lines: 50_000,
+  });
+  const custom = parseConfig('history: {raw: 7d, hourly: 1y, daily: 5y, logs: 30d, log_lines: 200000}').history;
+  expect(custom).toMatchObject({ raw: 7 * 86400, hourly: 365 * 86400, daily: 5 * 365 * 86400, logs: 30 * 86400 });
+  expect(() => parseConfig('history: {raw: 1h}')).toThrow('history.raw');
+  expect(() => parseConfig('history: {daily: 11y}')).toThrow('history.daily');
+  expect(() => parseConfig('history: {hourly: 90}')).toThrow('history.hourly');
+  expect(() => parseConfig('history: {raw: 30d, hourly: 7d}')).toThrow('history');
+});

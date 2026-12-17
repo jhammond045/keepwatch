@@ -53,6 +53,13 @@ export class LogStore {
         insert.run(line.id, ts, line.hostId, line.source, RANK[line.level], line.message.slice(0, 2000));
       }
       for (const hostId of agentHosts) trimHost.run(hostId, this.maxAgentLinesPerHost);
+      this.prune(now);
+    })();
+  }
+
+  /** Drops lines past the age and line limits. Runs on every add and in the hourly maintenance, so quiet logs age out. */
+  prune(now = Date.now()) {
+    this.db.transaction(() => {
       this.db.query('DELETE FROM logs WHERE ts < ?').run(now - this.maxAgeDays * 86_400_000);
       this.db
         .query('DELETE FROM logs WHERE id IN (SELECT id FROM logs ORDER BY ts DESC LIMIT -1 OFFSET ?)')

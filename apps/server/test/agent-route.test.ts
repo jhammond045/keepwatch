@@ -9,6 +9,7 @@ import { createAgentApi, createApi } from '../src/api';
 import { newCredential, writePrivate } from '../src/auth';
 import { parseConfig } from '../src/config';
 import { Keepwatch } from '../src/store/snapshot';
+import { MINUTE } from '../src/time';
 
 const dir = mkdtempSync(join(tmpdir(), 'kw-agent-route-'));
 const tokensFile = join(dir, 'agent-tokens.json');
@@ -118,6 +119,9 @@ test('bearer per host, size cap and rate limit, without a session; a valid repor
     });
     expect(watch.host('web-01')).toMatchObject({ kind: 'device', name: 'web-01.example.test', status: 'ok' });
     expect(watch.host('web-01')?.disks?.map(({ id }) => id)).toEqual(['sda', 'nvme0']);
+    // A host only the agent reports counts as up in the overview and in the recorded lab history alike.
+    expect(watch.read().overview.hosts).toEqual({ up: 1, total: 1 });
+    expect(watch.metrics('lab', 'hostsUp', MINUTE, 2).values).toContain(1);
     expect(
       watch
         .read()
