@@ -5,8 +5,8 @@
 #   sudo visudo -cf keepwatch && sudo install -m 0440 -o root -g root keepwatch /etc/sudoers.d/keepwatch
 #
 # In sudoers arguments, `,` `:` `=` and `\` must be escaped with `\`, except inside a regular expression (`^...$`),
-# where only `#` must be. Read-only checks of system units (`systemctl show`, `is-active`) and `pgrep` run as the
-# keepwatch user and need no line here.
+# where only `#` must be. Read-only checks of system units (`systemctl show`, `is-active`) run as the keepwatch user
+# and need no line here.
 
 # Restart a service: one line per unit in `units`.
 keepwatch ALL=(root) NOPASSWD: /usr/bin/systemctl restart -- nginx.service
@@ -19,10 +19,13 @@ keepwatch ALL=(root) NOPASSWD: \
   /usr/bin/systemctl --machine\=alice@ --user restart -- syncthing.service, \
   /usr/bin/systemctl --machine\=alice@ --user is-active -- syncthing.service
 
-# Shrink the journal: read its size, and vacuum to one of the fixed sizes.
+# Shrink the journal: read its size, and vacuum to one of the fixed sizes in a transient unit, so systemd can tell
+# when every process of it has exited. Checking that unit (`systemctl show`) needs no line here.
 keepwatch ALL=(root) NOPASSWD: /usr/bin/journalctl --disk-usage, \
-  /usr/bin/journalctl --vacuum-size\=100M, /usr/bin/journalctl --vacuum-size\=250M, \
-  /usr/bin/journalctl --vacuum-size\=500M, /usr/bin/journalctl --vacuum-size\=1G
+  /usr/bin/systemd-run --unit\=keepwatch-journal-vacuum.service --collect --wait --quiet --property\=RuntimeMaxSec\=240 --property\=TimeoutStopSec\=30 -- journalctl --vacuum-size\=100M, \
+  /usr/bin/systemd-run --unit\=keepwatch-journal-vacuum.service --collect --wait --quiet --property\=RuntimeMaxSec\=240 --property\=TimeoutStopSec\=30 -- journalctl --vacuum-size\=250M, \
+  /usr/bin/systemd-run --unit\=keepwatch-journal-vacuum.service --collect --wait --quiet --property\=RuntimeMaxSec\=240 --property\=TimeoutStopSec\=30 -- journalctl --vacuum-size\=500M, \
+  /usr/bin/systemd-run --unit\=keepwatch-journal-vacuum.service --collect --wait --quiet --property\=RuntimeMaxSec\=240 --property\=TimeoutStopSec\=30 -- journalctl --vacuum-size\=1G
 
 # Restart a container (`docker: true`): read one container's ID, name and state, and restart exactly one container by
 # its full 64-hex ID. These are sudoers regular expressions (`^...$`, matched against all the arguments at once), so

@@ -209,8 +209,6 @@ const PROBES: Word[][] = [
     ['systemctl', ...scope, 'show', '--property=ActiveState,SubState,Job', '--', UNIT],
   ]),
   ['journalctl', '--disk-usage'],
-  // `[=]` keeps the pattern from matching this pgrep's own command line.
-  ['pgrep', '-f', '--', 'journalctl --vacuum-size[=]'],
   ['docker', 'inspect', '--type', 'container', '--format', CONTAINER_FORMAT, '--', CONTAINER_REF],
 ];
 

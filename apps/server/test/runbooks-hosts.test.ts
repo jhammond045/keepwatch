@@ -13,7 +13,8 @@ import {
   logLine,
   restartUnit,
   unitState,
-  VACUUMING,
+  VACUUM_STATE,
+  vacuumCommand,
   vacuumJournal,
 } from '../src/actions/runbooks/hosts';
 import { isReadOnly } from '../src/actions/ssh-exec';
@@ -63,10 +64,15 @@ const reported: ServiceSummary[] = ['app', 'redis', 'stopped'].map((name) => ({
   source: 'agent',
 }));
 
-const lab = (services: ServiceSummary[] = reported) =>
-  fake([box('web1'), box('vps'), box('gone', { status: 'down' }), host(101)], services, {
+/** systemd's answer for the vacuum's unit once it is gone (`--collect`) or never ran. */
+const unitGone = { stdout: 'ActiveState=inactive\nSubState=dead\nJob=\n' };
+const lab = (services: ServiceSummary[] = reported) => {
+  const f = fake([box('web1'), box('vps'), box('gone', { status: 'down' }), host(101)], services, {
     targets: [web, vps, { ...web, hostId: 'gone', name: 'gone' }],
   });
+  f.replies.set(VACUUM_STATE.join(' '), unitGone);
+  return f;
+};
 
 async function refused(promise: Promise<unknown>, status: ActionError['status']) {
   const error = await promise.catch((e: unknown) => e);
@@ -176,15 +182,22 @@ describe('restart-unit', () => {
 describe('vacuum-journal', () => {
   const usage = (size: string) => ({ stdout: `Archived and active journals take up ${size} in the file system.` });
 
-  test('vacuums to a fixed size and reports the result', async () => {
+  const VACUUM = `sudo -n ${vacuumCommand('500M').join(' ')}`;
+
+  test('vacuums to a fixed size in a transient unit and reports the result', async () => {
     const f = lab();
     f.replies.set('sudo -n journalctl --disk-usage', (count) => usage(count === 1 ? '3.9G' : '498.1M'));
-    f.replies.set('sudo -n journalctl --vacuum-size=500M', { stderr: 'Vacuuming done, freed 3.4G' });
+    f.replies.set(VACUUM, { stderr: 'Vacuuming done, freed 3.4G' });
     const planned = await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' });
     expect(planned.plan.dryRun).toEqual([{ label: 'Journal uses 3.9G' }]);
     expect(planned.plan.steps.map((s) => s.command)).toEqual([
-      'sudo -n journalctl --vacuum-size=500M',
+      'sudo -n systemd-run --unit=keepwatch-journal-vacuum.service --collect --wait --quiet --property=RuntimeMaxSec=240 --property=TimeoutStopSec=30 -- journalctl --vacuum-size=500M',
       'sudo -n journalctl --disk-usage',
+    ]);
+    // Planning read the size and checked no earlier vacuum is still going, as the SSH user (no sudo).
+    expect(f.execs).toEqual([
+      'web1: sudo -n journalctl --disk-usage',
+      'web1: systemctl show --property=ActiveState,SubState,Job -- keepwatch-journal-vacuum.service',
     ]);
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: true });
     expect(f.logs).toContain('Vacuuming done, freed 3.4G');
@@ -192,15 +205,47 @@ describe('vacuum-journal', () => {
     expect(planned.plan.steps[0]?.irreversible).toBe(true);
   });
 
-  test('after an unknown end, settled once no vacuum is running', async () => {
+  test('refuses to plan while an earlier vacuum unit is still there', async () => {
+    const f = lab();
+    f.replies.set('sudo -n journalctl --disk-usage', usage('3.9G'));
+    f.replies.set(VACUUM_STATE.join(' '), { stdout: 'ActiveState=deactivating\nSubState=final-sigkill\nJob=\n' });
+    expect((await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' })).plan.blockers).toEqual([
+      'A vacuum is still running',
+    ]);
+    f.replies.set(VACUUM_STATE.join(' '), { exitCode: 1 });
+    expect((await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' })).plan.blockers).toEqual([
+      'Cannot reach the host',
+    ]);
+  });
+
+  test('after an unknown end, settled only when systemd says the vacuum unit stopped', async () => {
     const f = lab();
     f.replies.set('sudo -n journalctl --disk-usage', usage('3.9G'));
     const planned = await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' });
     const reconcile = planned.steps[0]?.reconcile;
-    f.replies.set(VACUUMING.join(' '), { exitCode: 0, stdout: '4242' });
-    expect(await reconcile?.(f.ctx)).toEqual({ settled: false, note: 'vacuum still running' });
-    f.replies.set(VACUUMING.join(' '), { exitCode: 1 });
+    const reply = (text: string) => f.replies.set(VACUUM_STATE.join(' '), { stdout: text });
+    // Still running, being stopped (a child stuck in I/O keeps it here), or a job queued: held.
+    for (const [text, note] of [
+      ['ActiveState=active\nSubState=running\nJob=\n', 'vacuum still active'],
+      ['ActiveState=deactivating\nSubState=stop-sigterm\nJob=\n', 'vacuum still deactivating'],
+      ['ActiveState=deactivating\nSubState=final-sigkill\nJob=\n', 'vacuum still deactivating'],
+      ['ActiveState=inactive\nSubState=dead\nJob=812\n', 'vacuum still inactive'],
+    ] as const) {
+      reply(text);
+      expect(await reconcile?.(f.ctx), text).toEqual({ settled: false, note });
+    }
+    // No answer, or one we can't read, is never evidence.
+    f.replies.set(VACUUM_STATE.join(' '), { exitCode: 255 });
+    expect(await reconcile?.(f.ctx)).toEqual({ settled: false, note: 'cannot check the host' });
+    reply('garbage');
+    expect(await reconcile?.(f.ctx)).toEqual({ settled: false, note: 'cannot check the host' });
+    // Gone (collected) or failed (stopped at RuntimeMaxSec): every process of it has exited.
+    reply('ActiveState=failed\nSubState=failed\nJob=\n');
     expect(await reconcile?.(f.ctx)).toEqual({ settled: true, note: 'journal uses 3.9G' });
+    f.replies.set(VACUUM_STATE.join(' '), unitGone);
+    expect(await reconcile?.(f.ctx)).toEqual({ settled: true, note: 'journal uses 3.9G' });
+    // Never a process listing: that can't see root's processes under hidepid.
+    expect(f.execs.some((line) => /pgrep|\bps\b/.test(line))).toBe(false);
   });
 
   test('only the fixed sizes', async () => {
@@ -256,7 +301,7 @@ describe('vacuum-journal', () => {
     expect(logLine('x'.repeat(500))).toHaveLength(200);
     const f = lab();
     f.replies.set('sudo -n journalctl --disk-usage', (count) => usage(count === 1 ? '3.9G' : '498.1M'));
-    f.replies.set('sudo -n journalctl --vacuum-size=500M', {
+    f.replies.set(VACUUM, {
       stdout: Array.from({ length: 50 }, (_, i) => `line ${i} ${'y'.repeat(300)}`).join('\n'),
     });
     const planned = await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' });
@@ -437,6 +482,7 @@ describe('read-only probes', () => {
         expect(planned.plan.blockers).toBeUndefined();
         await planned.steps[0]?.reconcile?.(record(f));
       }
+      f.replies.set(VACUUM_STATE.join(' '), unitGone);
       f.replies.set(`${target.sudo ? 'sudo -n ' : ''}journalctl --disk-usage`, {
         stdout: 'Archived and active journals take up 1G in the file system.',
       });

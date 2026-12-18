@@ -84,14 +84,14 @@ in `actions.ssh.hosts` ([configuration.md](configuration.md#actions)).
   command as it runs, including `sudo -n`, and marks each step that can't be undone.
 - **Planning only reads.** While planning or checking a host after an unknown result, the SSH executor runs only the
   exact read-only probes the runbooks use (`systemctl show` of two fixed property sets, `docker inspect` of one
-  container with a fixed format, `journalctl --disk-usage`, one fixed `pgrep`), matched argument for argument,
+  container with a fixed format, `journalctl --disk-usage`), matched argument for argument,
   optionally under `sudo -n`. Anything else is refused before it reaches `ssh`. Only the steps of an approved plan get
   the full executor.
 - **Unknown means locked.** Each command runs under `timeout` on the host, and output is capped. If a command times
   out or the connection drops, Keepwatch can't know what happened: `systemctl` and `docker` hand work to a daemon
   that carries on. It undoes nothing, waits until the remote `timeout` must have ended the command, then checks the
-  host read-only (`systemctl show -p ActiveState,SubState,Job`, `docker inspect`, `pgrep`). The host is free again
-  only when that shows it settled. Otherwise it stays locked, across restarts too, until you check it and press
+  host read-only (`systemctl show -p ActiveState,SubState,Job`, `docker inspect`). The host is free again only when
+  that positively shows it settled; a check that fails or can't be read never counts. Otherwise it stays locked, across restarts too, until you check it and press
   **Checked, release** on the run (offered once checking is over). A Keepwatch restart in the middle of a run on an
   SSH host, or while it was checking one, is treated the same way. A held run is never dropped from the run history.
 - **Clear results.** A run says whether the change was applied but its check failed, was only partly applied, or was
@@ -105,7 +105,7 @@ What can run on an SSH host:
 | Runbook | Runs | Rollback |
 | --- | --- | --- |
 | Restart a service | `systemctl restart -- <unit>` for a unit in `units` or `user_units`, then `systemctl is-active`. | None: a restart can't be undone. |
-| Shrink the journal | `journalctl --vacuum-size=<100M, 250M, 500M or 1G>`, then `journalctl --disk-usage`. | None: old logs are deleted. |
+| Shrink the journal | `journalctl --vacuum-size=<100M, 250M, 500M or 1G>` in a transient unit (`systemd-run --unit=keepwatch-journal-vacuum.service --collect --wait`, stopped by systemd after 4 minutes), then `journalctl --disk-usage`. After an unknown result the host is free again only once systemd reports that unit gone or stopped: systemd tracks all of its processes by cgroup, so this holds with `hidepid` on `/proc` and whatever became of `sudo` or `timeout`. | None: old logs are deleted. |
 | Restart a container | With `docker: true`: only a running container reported there by `keepwatch-agent` or the Docker or Beszel collector. The plan records its full ID; immediately before the restart, the run checks it is still that container and running, then `docker restart -- <id>` and `docker inspect`. A container found stopped is refused. The check and the restart are separate commands, so if something else stops the container in between, the restart starts it again. | None. |
 
 Set it up on each host:

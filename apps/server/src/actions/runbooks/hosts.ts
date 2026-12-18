@@ -290,8 +290,40 @@ export const restartUnit: RunbookImpl = {
 /** Fixed sizes, so a sudoers file can list each command exactly. */
 export const JOURNAL_SIZES = ['100M', '250M', '500M', '1G'] as const;
 const DISK_USAGE = ['journalctl', '--disk-usage'];
-/** A journalctl vacuum still running on the host. */
-export const VACUUMING = ['pgrep', '-f', '--', 'journalctl --vacuum-size[=]'];
+/** The transient unit the vacuum runs in. Fixed, so sudoers can name it and a second vacuum can't start beside it. */
+export const VACUUM_UNIT = 'keepwatch-journal-vacuum.service';
+/** The vacuum step's own deadline; systemd stops the unit well inside it (`RuntimeMaxSec` + `TimeoutStopSec`). */
+const VACUUM_MS = 5 * 60_000;
+const VACUUM_RUNTIME_SEC = 240;
+const VACUUM_STOP_SEC = 30;
+/** Read as the SSH user: unit state comes from systemd over D-Bus, not from /proc, so `hidepid` doesn't hide it. */
+export const VACUUM_STATE = ['systemctl', 'show', '--property=ActiveState,SubState,Job', '--', VACUUM_UNIT];
+
+/**
+ * `journalctl --vacuum-size` as a transient systemd unit. systemd tracks every process of the unit by its cgroup, so
+ * the unit is inactive only once every one of them has exited, whatever became of `sudo`, `timeout` or the SSH
+ * connection. `RuntimeMaxSec` makes systemd itself stop it (the whole cgroup) before the step's deadline; a process it
+ * can't kill (stuck in I/O) keeps the unit `deactivating`, and the host held. `--wait` returns the vacuum's exit code.
+ */
+export const vacuumCommand = (size: string) => [
+  'systemd-run',
+  `--unit=${VACUUM_UNIT}`,
+  '--collect',
+  '--wait',
+  '--quiet',
+  `--property=RuntimeMaxSec=${VACUUM_RUNTIME_SEC}`,
+  `--property=TimeoutStopSec=${VACUUM_STOP_SEC}`,
+  '--',
+  'journalctl',
+  `--vacuum-size=${size}`,
+];
+
+/**
+ * Positive evidence only: the vacuum's unit is gone or stopped (`inactive` or `failed`) with no job queued. Anything
+ * else, including a probe that fails or prints something odd, is not settled.
+ */
+export const vacuumSettled = (state: ReturnType<typeof unitState>) =>
+  Boolean(state && !state.job && (state.active === 'inactive' || state.active === 'failed'));
 
 const vacuumInfo: Runbook = {
   id: 'vacuum-journal',
@@ -338,23 +370,21 @@ export const vacuumJournal: RunbookImpl = {
     const usage = root(target, DISK_USAGE);
     const before = journalSize(await hostProbe(ctx, target, usage));
     if (!before) return blocked(vacuumInfo, hostId, { size }, 'Cannot read journal size');
-    /** journalctl does the work itself: settled once no vacuum runs (`[=]` stops the pattern matching this probe). */
+    // Another vacuum (one held earlier, or started by hand under this unit name) must be over first.
+    const previous = unitState(await hostProbe(ctx, target, VACUUM_STATE));
+    if (!previous) return blocked(vacuumInfo, hostId, { size }, 'Cannot reach the host');
+    if (!vacuumSettled(previous)) return blocked(vacuumInfo, hostId, { size }, 'A vacuum is still running');
+    /** Settled only when systemd says the vacuum's unit has stopped: see `vacuumCommand`. */
     const reconcile = async (run: ActionContext): Promise<Reconciled> => {
-      const out = await run.ssh.run(target, VACUUMING, 20_000).catch(() => undefined);
-      // pgrep: 1 means no such process.
-      if (out?.exitCode === 1)
-        return { settled: true, note: `journal uses ${journalSize(await hostProbe(run, target, usage)) ?? '?'}` };
-      return { settled: false, note: out?.exitCode === 0 ? 'vacuum still running' : 'cannot check the host' };
+      const state = unitState(await hostProbe(run, target, VACUUM_STATE));
+      if (!state) return { settled: false, note: 'cannot check the host' };
+      run.log(`ActiveState=${state.active} SubState=${state.sub} Job=${state.job}`);
+      if (!vacuumSettled(state)) return { settled: false, note: `vacuum still ${state.active}` };
+      return { settled: true, note: `journal uses ${journalSize(await hostProbe(run, target, usage)) ?? '?'}` };
     };
     let after: string | undefined;
     const steps: ExecStep[] = [
-      hostStep(
-        target,
-        `Keep newest ${size}`,
-        root(target, ['journalctl', `--vacuum-size=${size}`]),
-        5 * 60_000,
-        reconcile,
-      ),
+      hostStep(target, `Keep newest ${size}`, root(target, vacuumCommand(size)), VACUUM_MS, reconcile),
       hostCheck(target, 'Check journal size', usage, (out) => {
         after = out.exitCode === 0 ? journalSize(out.stdout) : undefined;
         if (!after) throw new Error('Cannot read journal size');
