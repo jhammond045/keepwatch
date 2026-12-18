@@ -10,7 +10,8 @@
  * - exit 255. ssh failed, but nothing local says reliably whether that was before or after the command started.
  *   Its stderr carries the remote command's stderr too, so matching text in it proves nothing.
  * - exit 124 or 137. The remote `timeout` stopped the process; whatever it asked a daemon to do may still run.
- * - the local ssh process had to be killed.
+ * - the local deadline passed. ssh runs in its own process group: the whole group is killed, and the step settles
+ *   at once as unknown, even if something outside the group still holds ssh's pipes open.
  *
  * The engine then keeps the host locked until the remote `timeout` must have ended the process, and after that until
  * the step's read-only probes prove the host settled, or the owner releases it. Only a failure to start ssh at all
@@ -131,38 +132,60 @@ export function createSshExec(options: SshExecOptions = {}): HostExec {
       /** The remote `timeout` has ended the command by then, whatever happened to our connection. */
       const settled = () => sleep(options.settleMs ?? seconds * 1000 + graceMs);
       return new Promise((resolve, reject) => {
-        const child = spawn(binary, args, { cwd: '/', env, stdio: ['ignore', 'pipe', 'pipe'] });
+        // Its own process group (detached), so the deadline stops ssh and anything it started: a ProxyCommand, say.
+        const child = spawn(binary, args, { cwd: '/', env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
         const out = collector();
         const err = collector();
         child.stdout.on('data', out.add);
         child.stderr.on('data', err.add);
-        let killed = false;
+        let done = false;
+        const finish = (settle: () => void) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          settle();
+        };
         const timer = setTimeout(
           () => {
-            killed = true;
-            child.kill('SIGKILL');
+            killGroup(child.pid);
+            // Settle now: a straggler outside the group can hold the pipes open, and `close` would never come.
+            finish(() => {
+              child.stdout.destroy();
+              child.stderr.destroy();
+              reject(new UnknownStateError(settled(), UNKNOWN));
+            });
           },
           seconds * 1000 + graceMs,
         );
         child.on('error', (error) => {
-          clearTimeout(timer);
           // ssh never started (missing binary): nothing ran.
-          reject(new Error(`SSH failed: ${error.message}`));
+          finish(() => reject(new Error(`SSH failed: ${error.message}`)));
         });
-        child.on('close', (code) => {
-          clearTimeout(timer);
-          // Killed here, lost connection (255) or stopped by the remote `timeout`: no proof of what happened.
-          if (killed || code === null || code === 255) return reject(new UnknownStateError(settled(), UNKNOWN));
-          if (TIMED_OUT.has(code)) {
-            return reject(new UnknownStateError(settled(), `Timed out after ${seconds} s: check the host`));
-          }
-          const stdout = out.done();
-          const stderr = err.done();
-          resolve({ exitCode: code, stdout: stdout.text, stderr: stderr.text, truncated: stdout.cut || stderr.cut });
-        });
+        child.on('close', (code) =>
+          finish(() => {
+            // Lost connection (255), a signal, or stopped by the remote `timeout`: no proof of what happened.
+            if (code === null || code === 255) return reject(new UnknownStateError(settled(), UNKNOWN));
+            if (TIMED_OUT.has(code)) {
+              return reject(new UnknownStateError(settled(), `Timed out after ${seconds} s: check the host`));
+            }
+            const stdout = out.done();
+            const stderr = err.done();
+            resolve({ exitCode: code, stdout: stdout.text, stderr: stderr.text, truncated: stdout.cut || stderr.cut });
+          }),
+        );
       });
     },
   };
+}
+
+/** SIGKILL a whole process group. Gone already (ESRCH) is fine. */
+function killGroup(pid: number | undefined) {
+  if (!pid) return;
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // Already exited.
+  }
 }
 
 /** One word of a probe's argv: fixed text, or the pattern an operand must match. */

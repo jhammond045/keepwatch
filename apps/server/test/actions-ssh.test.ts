@@ -176,6 +176,47 @@ test('exit 255 is always unknown, even when stderr looks like a failure before l
   expect(killed).toBeInstanceOf(UnknownStateError);
 });
 
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test('the deadline kills ssh and everything in its process group', async () => {
+  const pids = join(dir, 'group.pids');
+  // A ProxyCommand-like child in ssh's group, then ssh itself hangs.
+  const ssh = fakeSsh('group', `sleep 30 & echo $! > ${pids}; exec sleep 30`);
+  const error = await createSshExec({ ssh, graceMs: 50, settleMs: 1 })
+    .run(target, ['true'], 100)
+    .catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(UnknownStateError);
+  const child = Number(await Bun.file(pids).text());
+  for (let i = 0; i < 50 && alive(child); i++) await Bun.sleep(10);
+  expect(alive(child)).toBe(false);
+});
+
+test('the deadline settles the step even when a straggler outside the group keeps stderr open', async () => {
+  const pids = join(dir, 'straggler.pids');
+  // setsid: a new session, out of reach of the group kill, still holding ssh's stdout and stderr.
+  const ssh = fakeSsh('straggler', `setsid sleep 30 & echo $! > ${pids}; exec sleep 30`);
+  const started = Date.now();
+  const error = await createSshExec({ ssh, graceMs: 50, settleMs: 1 })
+    .run(target, ['true'], 100)
+    .catch((e: unknown) => e);
+  try {
+    expect(error).toBeInstanceOf(UnknownStateError);
+    expect((error as Error).message).toBe('State unknown: check the host');
+    // 1 s (the minimum remote timeout) plus grace: never waits for the straggler.
+    expect(Date.now() - started).toBeLessThan(5000);
+  } finally {
+    const pid = Number(await Bun.file(pids).text());
+    if (pid > 1) process.kill(pid, 'SIGKILL');
+  }
+});
+
 test('a remote timeout (124, or 137 after -k) is unknown: a daemon may still be doing the work', async () => {
   for (const code of [124, 137]) {
     const ssh = fakeSsh(`timeout${code}`, `exit ${code}`);
