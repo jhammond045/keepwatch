@@ -304,6 +304,37 @@ test('mutes follow a host from its Proxmox id to its Beszel id and back', () => 
   expect(muteFor(finding('beszel:other:down', 'beszel:other'), [hostMute, findingMute], aliases)).toBeUndefined();
 });
 
+test('alias ids swap only the host segment, not the same text elsewhere in the id', () => {
+  // A short host id that also occurs later in its findings' ids, and inside another host's id.
+  const aliases = new Map([
+    ['pve', new Set(['px'])],
+    ['px', new Set(['pve'])],
+  ]);
+  const own = finding('pve:drift:pve-backup', 'pve');
+  // Another finding on the alias host: a plain substring swap would rename `own` to this id.
+  const other: Mute = { id: 'finding:px:drift:px-backup', findingId: 'px:drift:px-backup' };
+  expect(muteFor(own, [other], aliases)).toBeUndefined();
+  // The same finding under the alias still matches.
+  const same: Mute = { id: 'finding:px:drift:pve-backup', findingId: 'px:drift:pve-backup' };
+  expect(muteFor(own, [same], aliases)?.id).toBe(same.id);
+
+  // `pve` is a prefix of the guest id `pve:qemu:101`, but the guest's findings are not the node's.
+  const guest = finding('pve:qemu:101:disk:disk', 'pve:qemu:101');
+  const nodeAlias: Mute = { id: 'finding:px:qemu:101:disk:disk', findingId: 'px:qemu:101:disk:disk' };
+  expect(muteFor(guest, [nodeAlias], aliases)).toBeUndefined();
+
+  // Encoded host segments: only the one after `security:` is swapped.
+  const security = finding('security:pve:pve-kernel', 'pve');
+  const wrong: Mute = { id: 'finding:security:px:px-kernel', findingId: 'security:px:px-kernel' };
+  const right: Mute = { id: 'finding:security:px:pve-kernel', findingId: 'security:px:pve-kernel' };
+  expect(muteFor(security, [wrong], aliases)).toBeUndefined();
+  expect(muteFor(security, [right], aliases)?.id).toBe(right.id);
+
+  // A host id that is only a prefix of the first segment is not the host segment.
+  const longer = finding('pveold:restarted', 'pve');
+  expect(muteFor(longer, [{ id: 'finding:pxold:restarted', findingId: 'pxold:restarted' }], aliases)).toBeUndefined();
+});
+
 test('a muted Proxmox guest stays muted when only Beszel still reports it', async () => {
   const watch = new Keepwatch(parseConfig('mode: live\ncollectors: {checks: {enabled: false}}'), { memory: true });
   const record = (id: string, part: Collection) => {

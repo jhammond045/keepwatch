@@ -70,13 +70,28 @@ export function hostMuteFor(hostId: string, mutes: Mute[], aliases?: HostAliases
   return mutes.find((m) => m.hostId !== undefined && ids.includes(m.hostId));
 }
 
+/**
+ * Where a finding id names its host: `<host>:…` (rules, drift), `security:<encoded host>:…` and
+ * `agent:<encoded host>:…`. The host is only ever swapped at that spot, so a host id that also occurs later in the id
+ * (`pve` in `pve:drift:pve-backup`) is left alone and the alias id can't name another finding.
+ */
+const HOST_SEGMENTS: readonly { prefix: string; form: (hostId: string) => string }[] = [
+  { prefix: '', form: (hostId) => hostId },
+  { prefix: 'security:', form: encodeURIComponent },
+  { prefix: 'agent:', form: encodeURIComponent },
+];
+
 /** The finding's id, and the same finding as it reads under its host's other ids. */
 function findingIds({ id, hostId }: FindingRef, aliases?: HostAliases) {
-  if (!hostId) return [id];
-  const encoded = encodeURIComponent(hostId);
-  return hostIds(hostId, aliases).map((alias) =>
-    id.replaceAll(hostId, alias).replaceAll(encoded, encodeURIComponent(alias)),
-  );
+  const others = hostId ? hostIds(hostId, aliases).slice(1) : [];
+  if (!hostId || !others.length) return [id];
+  for (const { prefix, form } of HOST_SEGMENTS) {
+    const head = `${prefix}${form(hostId)}`;
+    if (id !== head && !id.startsWith(`${head}:`)) continue;
+    const rest = id.slice(head.length);
+    return [id, ...others.map((alias) => `${prefix}${form(alias)}${rest}`)];
+  }
+  return [id];
 }
 
 export type FindingRef = Pick<Finding, 'id' | 'hostId'>;
