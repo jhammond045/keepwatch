@@ -1,0 +1,20 @@
+# /etc/sudoers.d/keepwatch-docker: restarting containers on an SSH host with `docker: true`, next to keepwatch.
+#
+# Needs upstream sudo (sudo.ws) 1.9.10 or later, for its regular expressions: Debian 12 or 13, Ubuntu 24.04, or
+# Ubuntu 26.04 after `sudo update-alternatives --set sudo /usr/bin/sudo.ws` (26.04 defaults to sudo-rs). Check with
+# `sudo -V`. sudo-rs and sudo before 1.9.10 (Ubuntu 22.04 has 1.9.9) reject this file: keep `docker: false` there.
+# There is no wildcard form for them: a `*` matches any number of words, so it would allow restarting many
+# containers at once.
+#
+# Check `command -v docker`, then install:
+#
+#   sudo visudo -cf keepwatch-docker && sudo install -m 0440 -o root -g root keepwatch-docker /etc/sudoers.d/
+#
+# Read one container's ID, name and state, and restart exactly one container by its full 64-hex ID. These are
+# sudoers regular expressions (`^...$`, matched against all the arguments at once; only `#` needs escaping in them).
+# Keepwatch only sends a running container reported there by keepwatch-agent or the Docker or Beszel collector, but
+# sudo can't check that: these lines allow inspecting or restarting any one container on the host, running or
+# stopped, and nothing else. No `docker` group membership (which would be root).
+keepwatch ALL=(root) NOPASSWD: \
+  /usr/bin/docker ^inspect --type container --format [{][{]\.Id[}][}] [{][{]\.Name[}][}] [{][{]\.State\.Status[}][}] [{][{]\.State\.StartedAt[}][}] -- [a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$, \
+  /usr/bin/docker ^restart -- [0-9a-f]{64}$

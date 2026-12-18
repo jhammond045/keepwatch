@@ -91,7 +91,7 @@ test('config refuses destinations, units and keys that could smuggle options or 
 });
 
 test('ssh argv: strict options, quoted argv, remote timeout', () => {
-  const args = sshArgs(target, ['systemctl', 'is-active', '--', 'x; rm -rf / $(id)'], 30);
+  const args = sshArgs(target, ['systemctl', '--no-pager', 'is-active', '--', 'x; rm -rf / $(id)'], 30);
   expect(args.slice(0, -2)).toEqual([
     '-T',
     '-o',
@@ -141,7 +141,7 @@ test('ssh argv: strict options, quoted argv, remote timeout', () => {
     '--',
   ]);
   expect(args.at(-2)).toBe('keepwatch@web1.example.test');
-  expect(args.at(-1)).toEndWith(` LC_ALL=C timeout -k 10 30s systemctl is-active -- 'x; rm -rf / $(id)'`);
+  expect(args.at(-1)).toEndWith(` LC_ALL=C timeout -k 10 30s systemctl --no-pager is-active -- 'x; rm -rf / $(id)'`);
   expect(sshArgs({ ...target, ssh: 'h' }, ["it's"], 1).at(-1)).toEndWith(`'it'\\''s'`);
   expect(() => sshArgs({ ...target, ssh: 'h' }, ['echo', 'a\nb'], 1)).toThrow('Invalid command');
   expect(() => sshArgs({ ...target, ssh: 'h' }, [], 1)).toThrow('Invalid command');
@@ -153,18 +153,18 @@ test('ssh argv: strict options, quoted argv, remote timeout', () => {
 });
 
 test('the plan preview and the executor quote argv with one function', () => {
-  const argv = ['systemctl', 'restart', '--', "it's $(id) `x` a b", 'a\\b', '', '-x=1,2'];
+  const argv = ['systemctl', '--no-pager', 'restart', '--', "it's $(id) `x` a b", 'a\\b', '', '-x=1,2'];
   const line = sshArgs({ ...target, ssh: 'h' }, argv, 7).at(-1) ?? '';
   // What the owner approves (the preview) is exactly what the executor sends after its fixed prefix.
   expect(line).toEndWith(` LC_ALL=C ${show(['timeout', '-k', '10', '7s', ...argv])}`);
-  expect(show(argv)).toBe(`systemctl restart -- 'it'\\''s $(id) \`x\` a b' 'a\\b' '' -x=1,2`);
+  expect(show(argv)).toBe(`systemctl --no-pager restart -- 'it'\\''s $(id) \`x\` a b' 'a\\b' '' -x=1,2`);
 });
 
 test('runs through ssh and returns exit code and output', async () => {
   const ssh = fakeSsh('echo', 'for a; do dest=$prev; prev=$a; done; echo "dest=$dest"; echo warn >&2; exit 3');
   const out = await createSshExec({ ssh, resolve: resolved }).run(
     target,
-    ['systemctl', 'is-active', '--', 'nginx.service'],
+    ['systemctl', '--no-pager', 'is-active', '--', 'nginx.service'],
     5000,
   );
   expect(out).toEqual({ exitCode: 3, stdout: 'dest=keepwatch@web1.example.test', stderr: 'warn', truncated: false });
@@ -265,13 +265,14 @@ test('the read-only executor runs the exact probes and refuses everything else',
   const format = '{{.Id}} {{.Name}} {{.State.Status}} {{.State.StartedAt}}';
   const id = 'a'.repeat(64);
   const reads = [
-    ['systemctl', 'show', '--property=LoadState', '--value', '--', 'nginx.service'],
-    ['systemctl', 'show', '--property=ActiveState,SubState,Job', '--', 'nginx.service'],
-    ['systemctl', '--user', 'show', '--property=LoadState', '--value', '--', 'syncthing.service'],
+    ['systemctl', '--no-pager', 'show', '--property=LoadState', '--value', '--', 'nginx.service'],
+    ['systemctl', '--no-pager', 'show', '--property=ActiveState,SubState,Job', '--', 'nginx.service'],
+    ['systemctl', '--no-pager', '--user', 'show', '--property=LoadState', '--value', '--', 'syncthing.service'],
     [
       'sudo',
       '-n',
       'systemctl',
+      '--no-pager',
       '--machine=alice@',
       '--user',
       'show',
@@ -282,23 +283,43 @@ test('the read-only executor runs the exact probes and refuses everything else',
     ],
     ['sudo', '-n', 'docker', 'inspect', '--type', 'container', '--format', format, '--', 'app'],
     ['docker', 'inspect', '--type', 'container', '--format', format, '--', id],
-    ['sudo', '-n', 'journalctl', '--disk-usage'],
-    ['systemctl', 'show', '--property=ActiveState,SubState,Job', '--', 'keepwatch-journal-vacuum.service'],
+    ['sudo', '-n', 'journalctl', '--no-pager', '--disk-usage'],
+    [
+      'systemctl',
+      '--no-pager',
+      'show',
+      '--property=ActiveState,SubState,Job',
+      '--',
+      'keepwatch-journal-vacuum.service',
+    ],
   ];
   const writes = [
-    ['sudo', '-n', 'systemctl', 'restart', '--', 'nginx.service'],
-    ['systemctl', '--user', 'restart', '--', 'syncthing.service'],
+    ['sudo', '-n', 'systemctl', '--no-pager', 'restart', '--', 'nginx.service'],
+    ['systemctl', '--no-pager', '--user', 'restart', '--', 'syncthing.service'],
     // Options that take the next word as their value: the real verb hides behind them.
-    ['systemctl', '--property', 'show', 'restart', '--', 'example.service'],
-    ['systemctl', '-p', 'show', 'restart', '--', 'example.service'],
-    ['systemctl', '--machine', 'show', 'restart', '--', 'example.service'],
-    ['systemctl', '-H', 'show', 'stop', '--', 'example.service'],
-    ['systemctl', '--user', '--property', 'show', 'restart', 'example.service'],
-    ['systemctl', 'show', '--property=LoadState', '--value', '--', 'nginx.service', 'restart'],
-    ['systemctl', 'show', '--property=LoadState', '--value', 'nginx.service'],
-    ['systemctl', 'show', '--property=LoadState', '--value', '--', '-nginx.service'],
-    ['systemctl', '--machine=root@host', '--user', 'show', '--property=LoadState', '--value', '--', 's.service'],
-    ['systemctl', 'is-active', '--', 'nginx.service'],
+    ['systemctl', '--no-pager', '--property', 'show', 'restart', '--', 'example.service'],
+    ['systemctl', '--no-pager', '-p', 'show', 'restart', '--', 'example.service'],
+    ['systemctl', '--no-pager', '--machine', 'show', 'restart', '--', 'example.service'],
+    ['systemctl', '--no-pager', '-H', 'show', 'stop', '--', 'example.service'],
+    ['systemctl', '--no-pager', '--user', '--property', 'show', 'restart', 'example.service'],
+    ['systemctl', '--no-pager', 'show', '--property=LoadState', '--value', '--', 'nginx.service', 'restart'],
+    ['systemctl', '--no-pager', 'show', '--property=LoadState', '--value', 'nginx.service'],
+    ['systemctl', '--no-pager', 'show', '--property=LoadState', '--value', '--', '-nginx.service'],
+    [
+      'systemctl',
+      '--no-pager',
+      '--machine=root@host',
+      '--user',
+      'show',
+      '--property=LoadState',
+      '--value',
+      '--',
+      's.service',
+    ],
+    ['systemctl', '--no-pager', 'is-active', '--', 'nginx.service'],
+    // Without --no-pager: not the exact probe.
+    ['systemctl', 'show', '--property=LoadState', '--value', '--', 'nginx.service'],
+    ['sudo', '-n', 'journalctl', '--disk-usage'],
     ['docker', '--config', 'inspect', 'restart', 'app'],
     ['docker', '-H', 'inspect', 'restart', 'app'],
     ['docker', '-c', 'ps', 'restart', 'app'],
@@ -312,7 +333,7 @@ test('the read-only executor runs the exact probes and refuses everything else',
     ['docker', '-H', 'tcp://x', 'ps'],
     ['journalctl', '-D', '--disk-usage', '--vacuum-size=1M'],
     ['journalctl', '--directory', '--disk-usage', '--rotate'],
-    ['journalctl', '--disk-usage', '--rotate'],
+    ['journalctl', '--no-pager', '--disk-usage', '--rotate'],
     ['sudo', '-n', 'journalctl', '--vacuum-size=500M'],
     [
       'sudo',
@@ -331,10 +352,10 @@ test('the read-only executor runs the exact probes and refuses everything else',
     ['pgrep', '--signal', '-f', '--', 'journalctl --vacuum-size[=]'],
     ['pkill', '-f', '--', 'journalctl --vacuum-size[=]'],
     ['pgrep', '-f', '--', 'sshd'],
-    ['sudo', 'systemctl', 'show', '--property=LoadState', '--value', '--', 'nginx.service'],
-    ['sudo', '-n', '-u', 'alice', 'journalctl', '--disk-usage'],
-    ['sudo', '-n', 'sudo', '-n', 'journalctl', '--disk-usage'],
-    ['sh', '-c', 'systemctl show'],
+    ['sudo', 'systemctl', '--no-pager', 'show', '--property=LoadState', '--value', '--', 'nginx.service'],
+    ['sudo', '-n', '-u', 'alice', 'journalctl', '--no-pager', '--disk-usage'],
+    ['sudo', '-n', 'sudo', '-n', 'journalctl', '--no-pager', '--disk-usage'],
+    ['sh', '-c', 'systemctl --no-pager show'],
   ];
   for (const argv of reads) expect(isReadOnly(argv), argv.join(' ')).toBe(true);
   for (const argv of writes) expect(isReadOnly(argv), argv.join(' ')).toBe(false);
@@ -346,11 +367,11 @@ test('the read-only executor runs the exact probes and refuses everything else',
       return { exitCode: 0, stdout: '', stderr: '' };
     },
   });
-  await probe.run(target, ['journalctl', '--disk-usage'], 1000);
-  await expect(probe.run(target, ['sudo', '-n', 'systemctl', 'restart', '--', 'nginx.service'], 1000)).rejects.toThrow(
-    'Planning cannot change anything',
-  );
-  expect(ran).toEqual(['journalctl --disk-usage']);
+  await probe.run(target, ['journalctl', '--no-pager', '--disk-usage'], 1000);
+  await expect(
+    probe.run(target, ['sudo', '-n', 'systemctl', '--no-pager', 'restart', '--', 'nginx.service'], 1000),
+  ).rejects.toThrow('Planning cannot change anything');
+  expect(ran).toEqual(['journalctl --no-pager --disk-usage']);
 });
 
 test('the engine hands runbooks only configured SSH hosts, and planning only a read-only executor', async () => {
@@ -396,10 +417,18 @@ test('the engine hands runbooks only configured SSH hosts, and planning only a r
             seen.push(ssh, ctx.sshTarget('other'));
             if (ssh) {
               // A plan may probe, but a write fails before it reaches ssh.
-              const show = ['systemctl', 'show', '--property=LoadState', '--value', '--', 'nginx.service'];
+              const show = [
+                'systemctl',
+                '--no-pager',
+                'show',
+                '--property=LoadState',
+                '--value',
+                '--',
+                'nginx.service',
+              ];
               seen.push((await ctx.ssh.run(ssh, show, 1000)).stdout);
               const write = await ctx.ssh
-                .run(ssh, ['sudo', '-n', 'systemctl', 'restart', '--', 'nginx.service'], 1000)
+                .run(ssh, ['sudo', '-n', 'systemctl', '--no-pager', 'restart', '--', 'nginx.service'], 1000)
                 .catch((e: Error) => e.message);
               seen.push(write);
             }
@@ -415,7 +444,7 @@ test('the engine hands runbooks only configured SSH hosts, and planning only a r
   expect(engine.view().runbooks[0]?.targets).toEqual(['web1']);
   await engine.plan({ runbookId: 'run-command', hostId: 'web1', params: {} });
   expect(seen).toEqual([{ ...target, name: 'Web one' }, undefined, 'active', 'Planning cannot change anything']);
-  expect(sent).toEqual(['systemctl show --property=LoadState --value -- nginx.service']);
+  expect(sent).toEqual(['systemctl --no-pager show --property=LoadState --value -- nginx.service']);
   await engine.close();
 });
 

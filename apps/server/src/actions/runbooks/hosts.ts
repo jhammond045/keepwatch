@@ -23,6 +23,12 @@ import {
 } from '../types';
 import { blocked, invalid, onlyParams, planned, show } from './disk';
 
+/**
+ * `systemctl` and `journalctl` always with `--no-pager`, so a pager (a shell escape under sudo) never comes into
+ * play, whatever the environment or terminal. The sudoers sample lists the same words.
+ */
+const SYSTEMCTL = ['systemctl', '--no-pager'];
+
 /** How long to wait before checking a restarted unit. Tests shorten it. */
 export const hostWaits = { unitMs: 3_000 };
 
@@ -183,9 +189,9 @@ const unitLabel = (value: string) => (value.startsWith('user/') ? `${value.slice
 function unitScope(target: SshTarget, user: boolean) {
   const self = (argv: string[]) => argv;
   const sudo = (argv: string[]) => root(target, argv);
-  if (!user) return { systemctl: ['systemctl'], read: self, write: sudo };
-  if (!target.unitUser) return { systemctl: ['systemctl', '--user'], read: self, write: self };
-  return { systemctl: ['systemctl', `--machine=${target.unitUser}@`, '--user'], read: sudo, write: sudo };
+  if (!user) return { systemctl: SYSTEMCTL, read: self, write: sudo };
+  if (!target.unitUser) return { systemctl: [...SYSTEMCTL, '--user'], read: self, write: self };
+  return { systemctl: [...SYSTEMCTL, `--machine=${target.unitUser}@`, '--user'], read: sudo, write: sudo };
 }
 
 const choices = (target: SshTarget) => [...target.units, ...target.userUnits.map((unit) => `user/${unit}`)];
@@ -293,7 +299,7 @@ export const restartUnit: RunbookImpl = {
 
 /** Fixed sizes, so a sudoers file can list each command exactly. */
 export const JOURNAL_SIZES = ['100M', '250M', '500M', '1G'] as const;
-const DISK_USAGE = ['journalctl', '--disk-usage'];
+const DISK_USAGE = ['journalctl', '--no-pager', '--disk-usage'];
 /** The transient unit the vacuum runs in. Fixed, so sudoers can name it and a second vacuum can't start beside it. */
 export const VACUUM_UNIT = 'keepwatch-journal-vacuum.service';
 /** The vacuum step's own deadline; systemd stops the unit well inside it (`RuntimeMaxSec` + `TimeoutStopSec`). */
@@ -301,7 +307,7 @@ const VACUUM_MS = 5 * 60_000;
 const VACUUM_RUNTIME_SEC = 240;
 const VACUUM_STOP_SEC = 30;
 /** Read as the SSH user: unit state comes from systemd over D-Bus, not from /proc, so `hidepid` doesn't hide it. */
-export const VACUUM_STATE = ['systemctl', 'show', '--property=ActiveState,SubState,Job', '--', VACUUM_UNIT];
+export const VACUUM_STATE = [...SYSTEMCTL, 'show', '--property=ActiveState,SubState,Job', '--', VACUUM_UNIT];
 
 /**
  * `journalctl --vacuum-size` as a transient systemd unit. systemd tracks every process of the unit by its cgroup, so
@@ -319,6 +325,7 @@ export const vacuumCommand = (size: string) => [
   `--property=TimeoutStopSec=${VACUUM_STOP_SEC}`,
   '--',
   'journalctl',
+  '--no-pager',
   `--vacuum-size=${size}`,
 ];
 

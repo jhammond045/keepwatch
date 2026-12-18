@@ -218,7 +218,7 @@ test('a plan shows and binds where it connects; a changed host means plan again'
     const again = await e.plan(input, 'owner');
     expect((await e.run(again.id)).status).toBe('running');
     await e.idle();
-    expect(ran).toContain('sudo -n systemctl restart -- nginx.service');
+    expect(ran).toContain('sudo -n systemctl --no-pager restart -- nginx.service');
   } finally {
     await e.close();
   }

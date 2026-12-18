@@ -23,7 +23,7 @@ import { Assistant } from '../src/assistant';
 import { parseConfig } from '../src/config';
 import { createMcp, type McpLab } from '../src/mcp';
 import { Keepwatch } from '../src/store/snapshot';
-import { DEST, fake, host, resolved, runSteps, SSH_FILES } from './runbooks-disk.fakes';
+import { fake, host, resolved, runSteps, SSH_FILES } from './runbooks-disk.fakes';
 
 const saved = { waits: { ...waits }, hostWaits: { ...hostWaits } };
 beforeAll(() => {
@@ -106,54 +106,59 @@ describe('restart-unit', () => {
 
   test('restarts a system unit with sudo and checks it is active', async () => {
     const f = lab();
-    f.replies.set('systemctl show --property=LoadState --value -- nginx.service', { stdout: 'loaded\n' });
-    f.replies.set('sudo -n systemctl restart -- nginx.service', {});
-    f.replies.set('systemctl is-active -- nginx.service', { stdout: 'active\n' });
+    f.replies.set('systemctl --no-pager show --property=LoadState --value -- nginx.service', { stdout: 'loaded\n' });
+    f.replies.set('sudo -n systemctl --no-pager restart -- nginx.service', {});
+    f.replies.set('systemctl --no-pager is-active -- nginx.service', { stdout: 'active\n' });
     const planned = await restartUnit.plan(f.ctx, 'web1', { unit: 'nginx.service' });
     expect(planned.plan.blockers).toBeUndefined();
     expect(planned.plan.steps).toEqual([
       {
         label: 'Restart nginx.service',
         where: 'host',
-        command: 'sudo -n systemctl restart -- nginx.service',
+        command: 'sudo -n systemctl --no-pager restart -- nginx.service',
         irreversible: true,
       },
-      { label: 'Check it is active', where: 'host', command: 'systemctl is-active -- nginx.service' },
+      { label: 'Check it is active', where: 'host', command: 'systemctl --no-pager is-active -- nginx.service' },
     ]);
     // Planning only probed.
-    expect(f.execs).toEqual(['web1: systemctl show --property=LoadState --value -- nginx.service']);
+    expect(f.execs).toEqual(['web1: systemctl --no-pager show --property=LoadState --value -- nginx.service']);
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: true });
-    expect(f.execs).toContain('web1: sudo -n systemctl restart -- nginx.service');
+    expect(f.execs).toContain('web1: sudo -n systemctl --no-pager restart -- nginx.service');
     expect(await planned.result?.(f.ctx)).toBe('Restarted nginx.service');
   });
 
   test('user units run as the SSH user, without sudo', async () => {
     const f = lab();
-    f.replies.set('systemctl --user show --property=LoadState --value -- syncthing.service', { stdout: 'loaded' });
+    f.replies.set('systemctl --no-pager --user show --property=LoadState --value -- syncthing.service', {
+      stdout: 'loaded',
+    });
     const planned = await restartUnit.plan(f.ctx, 'web1', { unit: 'user/syncthing.service' });
     expect(planned.plan.steps.map((s) => s.command)).toEqual([
-      'systemctl --user restart -- syncthing.service',
-      'systemctl --user is-active -- syncthing.service',
+      'systemctl --no-pager --user restart -- syncthing.service',
+      'systemctl --no-pager --user is-active -- syncthing.service',
     ]);
   });
 
   test("another user's units go through sudo and --machine", async () => {
     const f = fake([box('web1')], [], { targets: [{ ...web, unitUser: 'alice' }] });
-    f.replies.set('sudo -n systemctl --machine=alice@ --user show --property=LoadState --value -- syncthing.service', {
-      stdout: 'loaded',
-    });
+    f.replies.set(
+      'sudo -n systemctl --no-pager --machine=alice@ --user show --property=LoadState --value -- syncthing.service',
+      {
+        stdout: 'loaded',
+      },
+    );
     const planned = await restartUnit.plan(f.ctx, 'web1', { unit: 'user/syncthing.service' });
     expect(planned.plan.steps.map((s) => s.command)).toEqual([
-      'sudo -n systemctl --machine=alice@ --user restart -- syncthing.service',
-      'sudo -n systemctl --machine=alice@ --user is-active -- syncthing.service',
+      'sudo -n systemctl --no-pager --machine=alice@ --user restart -- syncthing.service',
+      'sudo -n systemctl --no-pager --machine=alice@ --user is-active -- syncthing.service',
     ]);
   });
 
   test('fails when the unit does not come back', async () => {
     const f = lab();
-    f.replies.set('systemctl show --property=LoadState --value -- nginx.service', { stdout: 'loaded' });
-    f.replies.set('sudo -n systemctl restart -- nginx.service', {});
-    f.replies.set('systemctl is-active -- nginx.service', { exitCode: 3, stdout: 'failed\n' });
+    f.replies.set('systemctl --no-pager show --property=LoadState --value -- nginx.service', { stdout: 'loaded' });
+    f.replies.set('sudo -n systemctl --no-pager restart -- nginx.service', {});
+    f.replies.set('systemctl --no-pager is-active -- nginx.service', { exitCode: 3, stdout: 'failed\n' });
     const planned = await restartUnit.plan(f.ctx, 'web1', { unit: 'nginx.service' });
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: false, error: 'nginx.service is failed' });
   });
@@ -166,7 +171,7 @@ describe('restart-unit', () => {
     expect((await restartUnit.plan(f.ctx, 'web1', { unit: 'user/nginx.service' })).plan.blockers).toEqual([
       'Service not allowed on this host',
     ]);
-    f.replies.set('systemctl show --property=LoadState --value -- nginx.service', { stdout: 'not-found' });
+    f.replies.set('systemctl --no-pager show --property=LoadState --value -- nginx.service', { stdout: 'not-found' });
     expect((await restartUnit.plan(f.ctx, 'web1', { unit: 'nginx.service' })).plan.blockers).toEqual([
       'Service not found',
     ]);
@@ -187,18 +192,18 @@ describe('vacuum-journal', () => {
 
   test('vacuums to a fixed size in a transient unit and reports the result', async () => {
     const f = lab();
-    f.replies.set('sudo -n journalctl --disk-usage', (count) => usage(count === 1 ? '3.9G' : '498.1M'));
+    f.replies.set('sudo -n journalctl --no-pager --disk-usage', (count) => usage(count === 1 ? '3.9G' : '498.1M'));
     f.replies.set(VACUUM, { stderr: 'Vacuuming done, freed 3.4G' });
     const planned = await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' });
     expect(planned.plan.dryRun).toEqual([{ label: 'Journal uses 3.9G' }]);
     expect(planned.plan.steps.map((s) => s.command)).toEqual([
-      'sudo -n systemd-run --unit=keepwatch-journal-vacuum.service --collect --wait --quiet --property=RuntimeMaxSec=240 --property=TimeoutStopSec=30 -- journalctl --vacuum-size=500M',
-      'sudo -n journalctl --disk-usage',
+      'sudo -n systemd-run --unit=keepwatch-journal-vacuum.service --collect --wait --quiet --property=RuntimeMaxSec=240 --property=TimeoutStopSec=30 -- journalctl --no-pager --vacuum-size=500M',
+      'sudo -n journalctl --no-pager --disk-usage',
     ]);
     // Planning read the size and checked no earlier vacuum is still going, as the SSH user (no sudo).
     expect(f.execs).toEqual([
-      'web1: sudo -n journalctl --disk-usage',
-      'web1: systemctl show --property=ActiveState,SubState,Job -- keepwatch-journal-vacuum.service',
+      'web1: sudo -n journalctl --no-pager --disk-usage',
+      'web1: systemctl --no-pager show --property=ActiveState,SubState,Job -- keepwatch-journal-vacuum.service',
     ]);
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: true });
     expect(f.logs).toContain('Vacuuming done, freed 3.4G');
@@ -208,7 +213,7 @@ describe('vacuum-journal', () => {
 
   test('refuses to plan while an earlier vacuum unit is still there', async () => {
     const f = lab();
-    f.replies.set('sudo -n journalctl --disk-usage', usage('3.9G'));
+    f.replies.set('sudo -n journalctl --no-pager --disk-usage', usage('3.9G'));
     f.replies.set(VACUUM_STATE.join(' '), { stdout: 'ActiveState=deactivating\nSubState=final-sigkill\nJob=\n' });
     expect((await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' })).plan.blockers).toEqual([
       'A vacuum is still running',
@@ -221,7 +226,7 @@ describe('vacuum-journal', () => {
 
   test('after an unknown end, settled only when systemd says the vacuum unit stopped', async () => {
     const f = lab();
-    f.replies.set('sudo -n journalctl --disk-usage', usage('3.9G'));
+    f.replies.set('sudo -n journalctl --no-pager --disk-usage', usage('3.9G'));
     const planned = await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' });
     const reconcile = planned.steps[0]?.reconcile;
     const reply = (text: string) => f.replies.set(VACUUM_STATE.join(' '), { stdout: text });
@@ -291,7 +296,7 @@ describe('vacuum-journal', () => {
     expect(journalSize(`${'x'.repeat(5000)}\n${line('3.9G')}`)).toBeUndefined();
     // A plan whose probe printed something odd is blocked; the text appears nowhere.
     const f = lab();
-    f.replies.set('sudo -n journalctl --disk-usage', usage('SECRET-TOKEN-abc'));
+    f.replies.set('sudo -n journalctl --no-pager --disk-usage', usage('SECRET-TOKEN-abc'));
     const planned = await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' });
     expect(planned.plan.blockers).toEqual(['Cannot read journal size']);
     expect(JSON.stringify(planned.plan)).not.toContain('SECRET');
@@ -301,7 +306,7 @@ describe('vacuum-journal', () => {
     expect(logLine(`a\u0000b\u001b[31mc\u00e9`)).toBe('a?b?[31mc?');
     expect(logLine('x'.repeat(500))).toHaveLength(200);
     const f = lab();
-    f.replies.set('sudo -n journalctl --disk-usage', (count) => usage(count === 1 ? '3.9G' : '498.1M'));
+    f.replies.set('sudo -n journalctl --no-pager --disk-usage', (count) => usage(count === 1 ? '3.9G' : '498.1M'));
     f.replies.set(VACUUM, {
       stdout: Array.from({ length: 50 }, (_, i) => `line ${i} ${'y'.repeat(300)}`).join('\n'),
     });
@@ -338,9 +343,12 @@ describe('unit state from systemctl show', () => {
 
   test('an odd is-active answer is reported as unknown, not echoed', async () => {
     const f = lab();
-    f.replies.set('systemctl show --property=LoadState --value -- nginx.service', { stdout: 'loaded\n' });
-    f.replies.set('sudo -n systemctl restart -- nginx.service', {});
-    f.replies.set('systemctl is-active -- nginx.service', { exitCode: 3, stdout: 'SECRET=hunter2 and more\n' });
+    f.replies.set('systemctl --no-pager show --property=LoadState --value -- nginx.service', { stdout: 'loaded\n' });
+    f.replies.set('sudo -n systemctl --no-pager restart -- nginx.service', {});
+    f.replies.set('systemctl --no-pager is-active -- nginx.service', {
+      exitCode: 3,
+      stdout: 'SECRET=hunter2 and more\n',
+    });
     const planned = await restartUnit.plan(f.ctx, 'web1', { unit: 'nginx.service' });
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: false, error: 'nginx.service is unknown' });
     expect(f.logs.join('\n')).not.toContain('hunter2');
@@ -477,7 +485,7 @@ describe('read-only probes', () => {
         for (const prefix of ['', 'sudo -n ']) {
           for (const scope of ['', '--user ', '--machine=alice@ --user ']) {
             const name = unit.replace('user/', '');
-            f.replies.set(`${prefix}systemctl ${scope}show --property=LoadState --value -- ${name}`, ok);
+            f.replies.set(`${prefix}systemctl --no-pager ${scope}show --property=LoadState --value -- ${name}`, ok);
           }
         }
         const planned = await restartUnit.plan(record(f), 'web1', { unit });
@@ -485,7 +493,7 @@ describe('read-only probes', () => {
         await planned.steps[0]?.reconcile?.(record(f));
       }
       f.replies.set(VACUUM_STATE.join(' '), unitGone);
-      f.replies.set(`${target.sudo ? 'sudo -n ' : ''}journalctl --disk-usage`, {
+      f.replies.set(`${target.sudo ? 'sudo -n ' : ''}journalctl --no-pager --disk-usage`, {
         stdout: 'Archived and active journals take up 1G in the file system.',
       });
       const vacuum = await vacuumJournal.plan(record(f), 'web1', { size: '500M' });
@@ -498,6 +506,11 @@ describe('read-only probes', () => {
     }
     expect(sent.length).toBeGreaterThan(20);
     for (const argv of sent) expect(isReadOnly(argv), argv.join(' ')).toBe(true);
+    // Every systemctl and journalctl, probe or step, never pages: --no-pager right after the binary.
+    for (const argv of sent) {
+      const at = argv.findIndex((word) => word === 'systemctl' || word === 'journalctl');
+      if (at >= 0) expect(argv[at + 1], argv.join(' ')).toBe('--no-pager');
+    }
   });
 });
 
@@ -563,12 +576,12 @@ actions:
         hostId: 'web1',
         params: { unit: 'nginx.service' },
       });
-      expect(plan.steps[0].command).toBe('sudo -n systemctl restart -- nginx.service');
+      expect(plan.steps[0].command).toBe('sudo -n systemctl --no-pager restart -- nginx.service');
       const requested = await call('actions.request', { planId: plan.id });
       expect(requested.run.status).toBe('awaiting-approval');
       // Nothing but the read-only probe has run.
       expect(ran).toEqual([
-        'keepwatch@web1.example.test: systemctl show --property=LoadState --value -- nginx.service',
+        'keepwatch@web1.example.test: systemctl --no-pager show --property=LoadState --value -- nginx.service',
       ]);
       const [approval] = engine.approvals();
       expect(approval?.status).toBe('pending');
@@ -576,8 +589,8 @@ actions:
       await engine.idle();
       expect(engine.get(requested.run.id)?.status).toBe('done');
       expect(ran.slice(1)).toEqual([
-        'keepwatch@web1.example.test: sudo -n systemctl restart -- nginx.service',
-        'keepwatch@web1.example.test: systemctl is-active -- nginx.service',
+        'keepwatch@web1.example.test: sudo -n systemctl --no-pager restart -- nginx.service',
+        'keepwatch@web1.example.test: systemctl --no-pager is-active -- nginx.service',
       ]);
     } finally {
       await client.close();
@@ -590,7 +603,7 @@ actions:
 });
 
 describe('unknown outcomes and what a run reports', () => {
-  const STATE = 'systemctl show --property=ActiveState,SubState,Job -- nginx.service';
+  const STATE = 'systemctl --no-pager show --property=ActiveState,SubState,Job -- nginx.service';
   type Reply = { exitCode?: number; stdout?: string };
   type Script = (command: string) => Reply | Error | Promise<Reply>;
 
@@ -651,7 +664,7 @@ actions:
       expect(done?.held).toBeUndefined();
       expect(done?.result).toBe('State unknown, now nginx.service is active');
       // Never undone, never checked as if it had finished: only the read-only probe ran after it.
-      expect(ran.slice(1)).toEqual(['sudo -n systemctl restart -- nginx.service', STATE]);
+      expect(ran.slice(1)).toEqual(['sudo -n systemctl --no-pager restart -- nginx.service', STATE]);
       expect((await start()).status).toBe('running');
       await engine.idle();
     } finally {

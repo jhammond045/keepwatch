@@ -25,7 +25,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Actions on plain Linux hosts over SSH (`actions.ssh.hosts`): restart an allowlisted service, shrink the journal
   and restart a running container the agent reports. Plans and approvals work as for Proxmox guests, including from
   MCP. A timeout or lost connection leaves the host locked until read-only checks show it settled, or you release
-  it. A sample sudoers file allows only the exact commands. Each plan is bound to the address, port, user and host
+  it. Sample sudoers files allow only the exact commands: one for services and the journal (upstream sudo or
+  sudo-rs), one for containers (upstream sudo 1.9.10 or later). Each plan is bound to the address, port, user and host
   key it resolved to, and runs only with the key in `actions.ssh.identity_file` and the known_hosts file in
   `actions.ssh.known_hosts_file`. Planning on SSH hosts needs an owner password (from MCP too), and read-only checks
   are capped per host and overall.

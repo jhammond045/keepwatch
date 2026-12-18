@@ -98,7 +98,10 @@ test('with an owner password configured, the same plan probes the host', async (
   try {
     const plan = await engine.plan(restart('web1'));
     expect(plan.blockers).toBeUndefined();
-    expect(ran).toEqual(['web1: resolve', 'web1: systemctl show --property=LoadState --value -- nginx.service']);
+    expect(ran).toEqual([
+      'web1: resolve',
+      'web1: systemctl --no-pager show --property=LoadState --value -- nginx.service',
+    ]);
   } finally {
     await engine.close();
   }
@@ -147,7 +150,7 @@ test('the probe cap: one at a time per host, a few overall, a short queue, then 
   const gates: (() => void)[] = [];
   const { exec, peak } = counting(() => new Promise<void>((resolve) => gates.push(resolve)));
   const limited = limitProbes(exec, { total: 2, perHost: 1, queue: 2 });
-  const run = (hostId: string) => limited.run(target(hostId), ['journalctl', '--disk-usage'], 1000);
+  const run = (hostId: string) => limited.run(target(hostId), ['journalctl', '--no-pager', '--disk-usage'], 1000);
   const a1 = run('a');
   const b1 = run('b');
   // Two in flight (the total); two more wait (the queue); the fifth is refused at once.

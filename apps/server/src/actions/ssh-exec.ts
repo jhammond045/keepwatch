@@ -251,10 +251,10 @@ export const CONTAINER_FORMAT = '{{.Id}} {{.Name}} {{.State.Status}} {{.State.St
  */
 const PROBES: Word[][] = [
   ...SCOPES.flatMap((scope) => [
-    ['systemctl', ...scope, 'show', '--property=LoadState', '--value', '--', UNIT],
-    ['systemctl', ...scope, 'show', '--property=ActiveState,SubState,Job', '--', UNIT],
+    ['systemctl', '--no-pager', ...scope, 'show', '--property=LoadState', '--value', '--', UNIT],
+    ['systemctl', '--no-pager', ...scope, 'show', '--property=ActiveState,SubState,Job', '--', UNIT],
   ]),
-  ['journalctl', '--disk-usage'],
+  ['journalctl', '--no-pager', '--disk-usage'],
   ['docker', 'inspect', '--type', 'container', '--format', CONTAINER_FORMAT, '--', CONTAINER_REF],
 ];
 
