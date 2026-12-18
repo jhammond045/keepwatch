@@ -7,7 +7,7 @@
  *   token_file: /etc/keepwatch/agent.token # or KEEPWATCH_AGENT_TOKEN (as root: root's, mode 0600)
  *   interval: 60s
  *   tools:                                 # macOS only, optional: absolute paths (as root, root-owned)
- *     smartctl: /opt/homebrew/sbin/smartctl
+ *     smartctl: /opt/homebrew/bin/smartctl
  */
 import { existsSync, readFileSync } from 'node:fs';
 import {

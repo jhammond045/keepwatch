@@ -19,7 +19,8 @@ export const trustedDirs = ['/usr/bin', '/usr/sbin', '/bin', '/sbin'];
  */
 export const darwinToolDirs: Record<string, string[]> = {
   socketfilterfw: ['/usr/libexec/ApplicationFirewall'],
-  smartctl: ['/opt/homebrew/sbin', '/usr/local/sbin'],
+  // Homebrew's formula installs it to `bin` (`--sbindir=#{bin}`); `sbin` is kept for older or hand-made installs.
+  smartctl: ['/opt/homebrew/bin', '/usr/local/bin', '/opt/homebrew/sbin', '/usr/local/sbin'],
   docker: ['/usr/local/bin'],
 };
 const env = { PATH: trustedDirs.join(':'), LANG: 'C', LC_ALL: 'C' };

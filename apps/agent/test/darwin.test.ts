@@ -234,12 +234,41 @@ test('smartctl, docker and socketfilterfw come from their own directories, on ma
   );
   expect(resolveTool('smartctl', (f) => f === '/opt/homebrew/sbin/smartctl', 'linux')).toBeUndefined();
   expect(resolveTool('docker', (f) => f === '/usr/local/bin/docker', 'darwin')).toBe('/usr/local/bin/docker');
-  // Homebrew's bin directory is never searched, nor another tool's directory.
+  // Homebrew's directories are only searched for smartctl, and a tool's directories only for that tool.
   expect(resolveTool('lsof', (f) => f.startsWith('/usr/local/') || f.startsWith('/opt/'), 'darwin')).toBeUndefined();
   expect(resolveTool('socketfilterfw', all, 'darwin')).toBe('/usr/bin/socketfilterfw');
   expect(resolveTool('socketfilterfw', (f) => f === '/usr/libexec/ApplicationFirewall/socketfilterfw', 'darwin')).toBe(
     '/usr/libexec/ApplicationFirewall/socketfilterfw',
   );
+});
+
+test('smartctl: Homebrew installs it to bin, which is searched before sbin, with the same root check', () => {
+  // The smartmontools formula configures with `--sbindir=#{bin}`: /opt/homebrew/bin, or /usr/local/bin on Intel.
+  const only = (path: string) => (f: string) => f === path;
+  expect(resolveTool('smartctl', only('/opt/homebrew/bin/smartctl'), 'darwin')).toBe('/opt/homebrew/bin/smartctl');
+  expect(resolveTool('smartctl', only('/usr/local/bin/smartctl'), 'darwin')).toBe('/usr/local/bin/smartctl');
+  const both = (f: string) => f === '/opt/homebrew/bin/smartctl' || f === '/opt/homebrew/sbin/smartctl';
+  expect(resolveTool('smartctl', both, 'darwin')).toBe('/opt/homebrew/bin/smartctl');
+
+  // As root, bin gets the same check as everything else Homebrew holds: a Homebrew-owned prefix is refused...
+  const tree: Record<string, Entry> = {
+    ...macTree(),
+    '/opt/homebrew/bin': dir(501),
+    '/opt/homebrew/bin/smartctl': link('../Cellar/smartmontools/7.5/bin/smartctl', 501),
+    '/opt/homebrew/Cellar': dir(501),
+    '/opt/homebrew/Cellar/smartmontools': dir(501),
+    '/opt/homebrew/Cellar/smartmontools/7.5': dir(501),
+    '/opt/homebrew/Cellar/smartmontools/7.5/bin': dir(501),
+    '/opt/homebrew/Cellar/smartmontools/7.5/bin/smartctl': file(501),
+  };
+  const fs = fakeFs(tree);
+  const trust = { root: true, controlled: (path: string) => rootControlledPath(path, fs) };
+  const exists = (f: string) => f in tree;
+  expect(resolveTool('smartctl', exists, 'darwin', trust)).toEqual({ reason: 'not root-owned' });
+  // ...and one root owns end to end is used, by its real path.
+  for (const [path, entry] of Object.entries(tree))
+    if (path.startsWith('/opt/homebrew')) tree[path] = { ...entry, uid: 0 };
+  expect(resolveTool('smartctl', exists, 'darwin', trust)).toBe('/opt/homebrew/Cellar/smartmontools/7.5/bin/smartctl');
 });
 
 test('mounts: one per APFS container, but every partition of a plain disk', () => {

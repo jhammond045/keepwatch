@@ -52,8 +52,9 @@ On macOS, `df` gets `/` and external disks only. The system volumes share the st
 APFS container (its size minus what is still free). From the unified log it keeps the time, type, subsystem (or the
 process file name, never its path) and message, masked like journal lines. macOS logs hundreds of errors a minute, so
 it reads at most the last two minutes. Three tools come from extra directories, on macOS only and each for itself:
-`socketfilterfw` from `/usr/libexec/ApplicationFirewall`, `smartctl` from `/opt/homebrew/sbin` or `/usr/local/sbin`, and
-`docker` from `/usr/local/bin`. Homebrew and `/usr/local` often belong to a user, and whoever can write there could
+`socketfilterfw` from `/usr/libexec/ApplicationFirewall`, `smartctl` from Homebrew's `/opt/homebrew/bin` or
+`/usr/local/bin` (where its formula installs it), then `/opt/homebrew/sbin` or `/usr/local/sbin`, and `docker` from
+`/usr/local/bin`. Homebrew and `/usr/local` often belong to a user, and whoever can write there could
 make root run anything. So as root the agent resolves such a tool's path itself, one name at a time, and only uses it
 when root owns the file, every directory on the way and every symlink it follows, none of the files or directories
 is writable by group or others, and none of them has an ACL entry that allows anything (`ls -le` shows them; `deny`
