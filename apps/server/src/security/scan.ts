@@ -1,7 +1,7 @@
 import type { ScanTarget, SecurityScan } from '@keepwatch/shared';
 import { z } from 'zod';
 import { runningApps } from './apps';
-import { archLike, archPackages, archReboot, archUpdates } from './arch';
+import { archLike, archPackages, archReboot, archUpdates, RootLogin } from './arch';
 import type { ScanHost } from './config';
 import { parseImages, parsePackages, parseUpdates, template } from './parse';
 import type { Run } from './runner';
@@ -210,11 +210,13 @@ export async function scanHost(config: ScanHost, run: Run, now: Date, previous?:
   try {
     if (archTarget) await pacmanUpdates(run, scan, archTarget);
     else await updates(run, scan, now.getTime());
-  } catch {
+  } catch (e) {
     scan.warnings.push(
-      archTarget
-        ? 'Pacman updates unavailable. Install pacman-contrib for checkupdates and check mirror access.'
-        : 'APT updates unavailable. Check package sources or use the system package manager.',
+      e instanceof RootLogin
+        ? 'Pacman updates are not checked over a root login. Use an unprivileged login.'
+        : archTarget
+          ? 'Pacman updates unavailable. Install pacman-contrib for checkupdates and check mirror access.'
+          : 'APT updates unavailable. Check package sources or use the system package manager.',
     );
   }
 

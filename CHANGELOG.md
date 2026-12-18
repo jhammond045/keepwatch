@@ -22,7 +22,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 - Security scans on Arch Linux and Arch-based hosts: host packages are checked against the Arch Security Team
-  tracker with `arch-audit`, updates come from `checkupdates`, and a replaced running kernel shows as a pending
+  tracker with `arch-audit`, updates come from `checkupdates` with a private per-run database (root logins are
+  refused for this check), and a replaced running kernel shows as a pending
   reboot. Apps and Docker images still use Trivy.
 
 - Orchard interface with a lab briefing, app shortcuts, host comparisons, NAS drive bays, network traces,

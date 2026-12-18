@@ -91,8 +91,11 @@ sudo pacman -S --needed arch-audit pacman-contrib
   CVE IDs, with a link to the AVG group. Counts include each CVE once; the AVG is counted only when it lists none. A fixed version appears only once the fix has reached the stable repositories. Fixes still in
   `[testing]` show as not yet fixed. The tracker covers official repository packages only. AUR and other custom
   repository packages are not checked. The host needs access to `security.archlinux.org`.
-- **Updates** come from `checkupdates`, which syncs a private copy of the sync databases in a temporary directory
-  and never touches the system database. A candidate is marked as a security update only when its version
+- **Updates** come from `checkupdates`, which syncs a private copy of the sync databases and never touches the
+  system database. Keepwatch gives it a fresh directory from `mktemp -d` (mode 0700, owned by the login) instead of
+  the shared default in `/tmp`, removes it after every run, including when the deadline is hit, and then reads
+  the copy itself with `pacman -Qu`. "No updates" counts only when that query succeeds without warnings. Packages in
+  `IgnorePkg` are left out. This check refuses a root login, so use an unprivileged SSH login. A candidate is marked as a security update only when its version
   reaches an advisory's fixed version and the installed version is still below it, compared with pacman's
   `vercmp` rules. When `arch-audit` fails, updates
   are still listed but not classified, and Coverage says so.

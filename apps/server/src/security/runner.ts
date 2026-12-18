@@ -39,7 +39,9 @@ export function runner(host: ScanHost, signal: AbortSignal): Run {
   const home = homedir();
   return async (argv) => {
     signal.throwIfAborted();
-    const seconds = argv[0] === 'nc' ? 3600 : argv[0]?.endsWith('trivy') ? 900 : (slow[argv[0] ?? ''] ?? 30);
+    // A fixed `sh -c` script is named by its `$0`.
+    const tool = (argv[0] === 'sh' ? argv[3] : argv[0]) ?? '';
+    const seconds = tool === 'nc' ? 3600 : tool.endsWith('trivy') ? 900 : (slow[tool] ?? 30);
     const [file, ...args] = command(host.ssh, argv, seconds);
     if (!file) throw new Error('Missing command');
     try {

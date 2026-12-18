@@ -1,8 +1,18 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SecurityScan } from '@keepwatch/shared';
-import { archLike, auditLimits, parseArchAudit, parseCheckupdates, parseInstalled, vercmp } from '../src/security/arch';
+import {
+  archLike,
+  auditLimits,
+  checkupdatesScript,
+  parseArchAudit,
+  parseCheckupdates,
+  parseInstalled,
+  vercmp,
+} from '../src/security/arch';
 import { scanFindings } from '../src/security/findings';
 import type { Run } from '../src/security/runner';
 import { scanHost } from '../src/security/scan';
@@ -35,7 +45,7 @@ const ok = (stdout = '') => ({ code: 0, stdout });
 function fake(calls: string[][] = [], overrides: Record<string, { code: number; stdout: string }> = {}): Run {
   return async (args) => {
     calls.push(args);
-    const [tool] = args;
+    const tool = args[0] === 'sh' ? args[3] : args[0];
     if (tool && overrides[tool]) return overrides[tool];
     if (tool === 'uname') return ok('6.18.2-arch1-1\n');
     if (tool === 'readlink') return { code: 1, stdout: '' };
@@ -307,7 +317,8 @@ test('an Arch host uses arch-audit and checkupdates read-only and needs no Trivy
   expect(calls.some(([tool]) => tool === 'trivy' || tool === 'apt')).toBe(false);
   expect(calls).toContainEqual(['test', '-d', '/usr/lib/modules/6.18.2-arch1-1']);
   expect(calls).toContainEqual(['pacman', '-Q']);
-  // Nothing that syncs or changes the system database.
+  // Nothing that syncs or changes the system database. The update script syncs only its private copy.
+  expect(calls).toContainEqual(['sh', '-c', checkupdatesScript, 'checkupdates']);
   expect(calls.flat().join(' ')).not.toMatch(/-S|-U|-R|--sync|--upgrade|--download|--refresh|install/);
   const findings = scanFindings(scan, 'a');
   const advisories = findings.find((f) => f.id.endsWith('advisories'));
@@ -429,4 +440,98 @@ test('a host rebuilt with another package manager drops the old updates and host
   const kept = await scanHost(host, failing, later, first);
   expect(kept.updates).toEqual(first.updates);
   expect(kept.targets[0]?.risks).toEqual(first.targets[0]?.risks ?? []);
+});
+
+test('a root login is refused for updates and says why', async () => {
+  const first = await scanHost(host, fake(), now);
+  const later = new Date(now.getTime() + 86400_000);
+  const scan = await scanHost(host, fake([], { checkupdates: { code: 3, stdout: '' } }), later, first);
+  expect(scan.updates).toEqual(first.updates);
+  expect(scan.warnings).toEqual(['Pacman updates are not checked over a root login. Use an unprivileged login.']);
+});
+
+test('only a silent, successful query means no updates', async () => {
+  const first = await scanHost(host, fake(), now);
+  const later = new Date(now.getTime() + 86400_000);
+  // 2 with output, or the script's own failure codes, keep the last updates.
+  for (const result of [{ code: 2, stdout: pending }, ...[4, 5, 6, 7, 124].map((code) => ({ code, stdout: '' }))]) {
+    const scan = await scanHost(host, fake([], { checkupdates: result }), later, first);
+    expect(scan.updates).toEqual(first.updates);
+    expect(scan.updatesAt).toBe(first.attemptedAt);
+    expect(scan.warnings.join(' ')).toContain('Pacman updates unavailable');
+  }
+});
+
+test('ignored packages are skipped like checkupdates does', () => {
+  const rows = parseCheckupdates('linux 6.18.1-1 -> 6.18.2-1 [ignored]\ngit 2.52.0-1 -> 2.52.1-1\n', []);
+  expect(rows.map((u) => u.name)).toEqual(['git']);
+  expect(() => parseCheckupdates('git 2.52.0-1 -> 2.52.1-1 [other]', [])).toThrow('Invalid checkupdates row');
+});
+
+/**
+ * The real update script under `sh`, with fake `checkupdates`, `pacman` and `id` first on PATH and its own TMPDIR.
+ * Each fake records what it saw, so the test can check the private directory and that it is gone afterwards.
+ */
+function script(fakes: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-checkupdates-'));
+  const bin = join(dir, 'bin');
+  const temp = join(dir, 'tmp');
+  mkdirSync(bin);
+  mkdirSync(temp);
+  for (const [tool, body] of Object.entries(fakes)) {
+    writeFileSync(join(bin, tool), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(bin, tool), 0o755);
+  }
+  const result = spawnSync('sh', ['-c', checkupdatesScript, 'checkupdates'], {
+    encoding: 'utf8',
+    env: { PATH: `${bin}:/usr/bin:/bin`, TMPDIR: temp, LOG: join(dir, 'log') },
+  });
+  let log = '';
+  try {
+    log = readFileSync(join(dir, 'log'), 'utf8');
+  } catch {}
+  const left = readdirSync(temp);
+  rmSync(dir, { recursive: true, force: true });
+  return { code: result.status, stdout: result.stdout, log, left };
+}
+
+// Records the database directory, its mode and owner, and whether the caller's uid owns it.
+const sync = `d="$CHECKUPDATES_DB"; m=$(stat -c '%a %u' "$d" 2>/dev/null || stat -f '%Lp %u' "$d"); echo "sync $d $m $(id -u)" >> "$LOG"`;
+
+test('the update script syncs into a private directory, queries it itself and always removes it', () => {
+  const rows = 'git 2.52.0-1 -> 2.52.1-1\nlinux 6.18.1-1 -> 6.18.2-1 [ignored]\n';
+  const ok = script({
+    checkupdates: `${sync}\necho 'stale row'\nexit 2`,
+    pacman: `echo "pacman $*" >> "$LOG"\nprintf '${rows}'`,
+  });
+  expect(ok.code).toBe(0);
+  // Only pacman's rows: checkupdates' own output is discarded.
+  expect(ok.stdout).toBe(rows);
+  const [syncLine = '', pacmanLine = ''] = ok.log.trim().split('\n');
+  const [, db = '', mode, owner, uid] = syncLine.split(' ');
+  expect(mode).toBe('700');
+  expect(owner).toBe(uid);
+  expect(db.split('/').slice(-2, -1)[0]).toBe('tmp');
+  expect(pacmanLine).toBe(`pacman -Qu --dbpath ${db} --color never`);
+  expect(ok.left).toEqual([]);
+
+  // A silent exit 1 from pacman is no updates.
+  expect(script({ checkupdates: sync, pacman: 'exit 1' })).toMatchObject({ code: 2, stdout: '', left: [] });
+  // A query that complains is not, even though upstream would report "no updates" here.
+  const broken = script({
+    checkupdates: `${sync}\nexit 2`,
+    pacman: `echo "warning: database file for 'core' does not exist" >&2\nexit 1`,
+  });
+  expect(broken).toMatchObject({ code: 6, stdout: '', left: [] });
+  // A failed sync never queries.
+  const offline = script({ checkupdates: `${sync}\nexit 1`, pacman: 'echo "pacman $*" >> "$LOG"' });
+  expect(offline).toMatchObject({ code: 5, left: [] });
+  expect(offline.log).not.toContain('pacman');
+  // Other pacman failures are failures too.
+  expect(script({ checkupdates: sync, pacman: 'exit 3' })).toMatchObject({ code: 7, left: [] });
+});
+
+test('the update script refuses root before it creates or syncs anything', () => {
+  const root = script({ id: 'echo 0', checkupdates: sync, pacman: 'echo "pacman $*" >> "$LOG"' });
+  expect(root).toMatchObject({ code: 3, stdout: '', log: '', left: [] });
 });

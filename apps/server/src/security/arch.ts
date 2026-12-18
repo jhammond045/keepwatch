@@ -179,7 +179,7 @@ export function parseArchAudit(output: string, installed: Map<string, string>) {
 }
 
 /**
- * `checkupdates` syncs a private copy of the sync databases. The system database is never refreshed. A candidate is
+ * `pacman -Qu` rows against a private copy of the sync databases. The system database is never refreshed. A candidate is
  * a security update only when it reaches an advisory's fixed version and the version it replaces is below it. Without current advisories, pass none: every
  * update is then a plain update.
  */
@@ -190,6 +190,8 @@ export function parseCheckupdates(output: string, risks: PackageRisk[]) {
   for (const line of output.trim().split('\n')) {
     if (!line) continue;
     const [pkg = '', installed = '', arrow, candidate = '', ...rest] = line.split(' ');
+    // IgnorePkg entries, which `pacman -Syu` would skip. checkupdates drops them the same way.
+    if (rest.length === 1 && rest[0] === '[ignored]') continue;
     if (rest.length || arrow !== '->' || !name.test(pkg) || !version.test(installed) || !version.test(candidate))
       throw new Error('Invalid checkupdates row');
     // checkupdates runs after arch-audit: if the package was upgraded in between, its installed version may already
@@ -222,10 +224,38 @@ export async function archPackages(run: Run) {
   return { packages: installed.size, ...parseArchAudit(audit.stdout, installed) };
 }
 
+/** Exit codes of the update script below that are not pacman's or a deadline's. */
+const updateExit = { none: 2, root: 3 } as const;
+
+/**
+ * A fixed script, nothing interpolated. Upstream `checkupdates` defaults to a predictable database path in /tmp that
+ * another local user could prepare, so the sync goes into a fresh private directory from `mktemp -d` (0700, owned by
+ * the login) and the traps remove it on every exit, including the deadline's SIGTERM. `checkupdates` only syncs:
+ * it knows the sandbox flags of the installed pacman. Its exit 2 also covers a query that failed, so `pacman -Qu`
+ * reads the private copy again. It exits 1 both for no updates and for errors: only a silent 1 means none.
+ * Root is refused: the sync must never run with the rights to write the live package database.
+ */
+export const checkupdatesScript = [
+  `[ "$(id -u)" != 0 ] || exit ${updateExit.root}`,
+  'd=$(mktemp -d) || exit 4',
+  `trap 'rm -rf -- "$d"' EXIT`,
+  `trap 'exit 124' HUP INT TERM`,
+  'CHECKUPDATES_DB="$d" checkupdates --nocolor >/dev/null 2>&1',
+  'case $? in 0 | 2) ;; *) exit 5 ;; esac',
+  'pacman -Qu --dbpath "$d" --color never 2>"$d/stderr"',
+  's=$?',
+  '[ ! -s "$d/stderr" ] || exit 6',
+  `case $s in 0) exit 0 ;; 1) exit ${updateExit.none} ;; *) exit 7 ;; esac`,
+].join('\n');
+
+/** The login is root. Pacman updates are then not checked at all. */
+export class RootLogin extends Error {}
+
 export async function archUpdates(run: Run, risks: PackageRisk[]) {
-  const result = await run(['checkupdates', '--nocolor']);
-  // 0 lists updates, 2 means none. Anything else is an error, including a failed mirror sync.
-  if (result.code === 2 && !result.stdout.trim()) return [];
+  // `$0` names the script, so the runner gives it the time a sync needs.
+  const result = await run(['sh', '-c', checkupdatesScript, 'checkupdates']);
+  if (result.code === updateExit.root) throw new RootLogin('Root login');
+  if (result.code === updateExit.none && !result.stdout) return [];
   if (result.code !== 0 || Buffer.byteLength(result.stdout) > limit) throw new Error('checkupdates failed');
   return parseCheckupdates(result.stdout, risks);
 }
