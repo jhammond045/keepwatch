@@ -18,6 +18,7 @@
  */
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
+import { quoteArgv } from './argv';
 import { tail } from './guest-exec';
 import { sleep } from './proxmox-writer';
 import { type SshHostConfig, UNIT, USER } from './ssh-config';
@@ -33,8 +34,6 @@ const PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 /** `timeout`'s exit codes when it stopped the command: TERM (124), or KILL after `-k` (137). */
 const TIMED_OUT = new Set([124, 137]);
 const UNKNOWN = 'State unknown: check the host';
-
-const quote = (arg: string) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`);
 
 export interface SshExecOptions {
   /** The ssh binary. Tests point it at a fake. */
@@ -64,7 +63,7 @@ export function sshArgs(destination: string, argv: string[], seconds: number) {
   }
   // `-` or an option would make ssh read the destination as a flag; config only allows SSH_DESTINATION anyway.
   if (destination.startsWith('-')) throw new Error('Invalid destination');
-  const command = ['timeout', '-k', '10', `${seconds}s`, ...argv].map(quote).join(' ');
+  const command = quoteArgv(['timeout', '-k', '10', `${seconds}s`, ...argv]);
   return [
     '-T',
     '-o',

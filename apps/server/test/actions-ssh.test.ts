@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ActionEngine } from '../src/actions/engine';
+import { show } from '../src/actions/runbooks/disk';
 import { createSshExec, isReadOnly, readOnlyExec, sshArgs } from '../src/actions/ssh-exec';
 import { type SshTarget, UnknownStateError } from '../src/actions/types';
 import { parseConfig } from '../src/config';
@@ -120,6 +121,14 @@ test('ssh argv: strict options, quoted argv, remote timeout', () => {
   expect(() => sshArgs('h', ['echo', 'a\nb'], 1)).toThrow('Invalid command');
   expect(() => sshArgs('h', [], 1)).toThrow('Invalid command');
   expect(() => sshArgs('-oProxyCommand=sh', ['true'], 1)).toThrow('Invalid destination');
+});
+
+test('the plan preview and the executor quote argv with one function', () => {
+  const argv = ['systemctl', 'restart', '--', "it's $(id) `x` a b", 'a\\b', '', '-x=1,2'];
+  const line = sshArgs('h', argv, 7).at(-1) ?? '';
+  // What the owner approves (the preview) is exactly what the executor sends after its fixed prefix.
+  expect(line).toEndWith(` LC_ALL=C ${show(['timeout', '-k', '10', '7s', ...argv])}`);
+  expect(show(argv)).toBe(`systemctl restart -- 'it'\\''s $(id) \`x\` a b' 'a\\b' '' -x=1,2`);
 });
 
 test('runs through ssh and returns exit code and output', async () => {
