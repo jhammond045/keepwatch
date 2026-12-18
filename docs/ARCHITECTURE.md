@@ -47,7 +47,9 @@ Needs you until you approve or deny them.
 Steps reach the lab through a few narrow executors: the Proxmox writer (no generic request method), the QEMU guest
 agent, and, for plain Linux hosts listed in `actions.ssh.hosts`, the system `ssh` client. Each takes a fixed argv,
 never a shell string built from input, and runs it under a timeout on the far side. Planning gets versions that
-refuse changes: the SSH one runs only the exact read-only probes the runbooks use, argument for argument. When a
+refuse changes: the SSH one runs only the exact read-only probes the runbooks use, argument for argument, capped per
+host and overall, and only once an owner password is set. An SSH plan is bound to the address, port, user and host
+key it resolved to; every command checks that binding before it connects. When a
 step's outcome is unknown (a timeout or a lost connection), nothing is undone and the host stays locked until the
 step's read-only probes show it settled, or the owner releases it. A held run is never pruned from the run history,
 and it is saved, with its status, in one write, so a restart can't lose the lock.
