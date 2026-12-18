@@ -75,10 +75,16 @@ in `actions.ssh.hosts` ([configuration.md](configuration.md#actions)).
 
 - **Only listed hosts.** Nothing else can become an SSH target. A host is only reachable for the units it lists.
   List each machine once, under one host id: locks are per host id.
-- **Your ssh client, your keys.** Keepwatch runs `/usr/bin/ssh` with `BatchMode=yes`, `StrictHostKeyChecking=yes`,
+- **Your ssh client, one pinned key.** Keepwatch runs `/usr/bin/ssh` with `BatchMode=yes`, `StrictHostKeyChecking=yes`,
   a connect timeout, no password or keyboard-interactive login, no agent, X11 or port forwarding, and no shared
-  connections (`ControlMaster=no`, `ControlPath=none`). Add the host key to `known_hosts` yourself first. Keepwatch
-  never stores a key or password.
+  connections (`ControlMaster=no`, `ControlPath=none`). It offers only `actions.ssh.identity_file`
+  (`IdentitiesOnly=yes`) and reads only `actions.ssh.known_hosts_file` (`UpdateHostKeys=no`, no global file). Add the
+  host key there yourself first. Keepwatch never stores a key or password.
+- **A plan is bound to one machine.** Planning resolves the host with `ssh -G` (address, port, user) and reads its
+  host key fingerprints from the known_hosts file; the plan shows them. Running or approving a plan, and every
+  command, checks they are unchanged, and each command connects to exactly that address, port and user. An alias
+  repointed to another machine after the plan, even one whose key you trust, makes the plan fail before anything
+  runs: plan again.
 - **Exact commands.** Each step is a fixed argv. Every argument is quoted, so nothing from a plan is read as shell
   syntax, and every parameter is checked against a strict pattern and the host's config first. The plan shows the
   command as it runs, including `sudo -n`, and marks each step that can't be undone.

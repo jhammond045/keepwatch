@@ -94,6 +94,9 @@ function fakeCtx(fail: string[] = []) {
       },
     },
     ssh: {
+      resolve: async () => {
+        throw new Error('these runbooks never use SSH');
+      },
       run: async () => {
         throw new Error('these runbooks never use SSH');
       },

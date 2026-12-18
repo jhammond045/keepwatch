@@ -109,6 +109,8 @@ auth: {password_hash_file: ${join(dir, 'password.hash')}}
 actions:
   enabled: true
   ssh:
+    identity_file: /srv/kw/id_ed25519
+    known_hosts_file: /srv/kw/known_hosts
     hosts:
       - { host_id: web1, ssh: keepwatch@web1.example.test, units: [nginx.service], docker: true }
 collectors: {checks: {enabled: false}}`),

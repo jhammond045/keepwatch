@@ -8,6 +8,7 @@ import { ActionEngine, ActionError } from '../src/actions/engine';
 import { ActionStore } from '../src/actions/store';
 import { type Reconciled, type RunbookImpl, UnknownStateError } from '../src/actions/types';
 import { parseConfig } from '../src/config';
+import { resolved } from './runbooks-disk.fakes';
 
 const root = mkdtempSync(join(tmpdir(), 'kw-held-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -19,6 +20,8 @@ mode: live
 actions:
   enabled: true
   ssh:
+    identity_file: /srv/kw/id_ed25519
+    known_hosts_file: /srv/kw/known_hosts
     hosts:
       - { host_id: web1, ssh: keepwatch@web1.example.test, units: [nginx.service] }
 `);
@@ -70,7 +73,13 @@ function engine(dataDir: string, reconcile = notSettled, config = sshConfig, now
       services: () => [],
       changed: () => {},
     },
-    { runbooks: [unknownRunbook(reconcile)], reconcileTries: 1, reconcileMs: 1, now },
+    {
+      runbooks: [unknownRunbook(reconcile)],
+      ssh: { resolve: resolved, run: () => Promise.reject(new Error('steps here are fakes')) },
+      reconcileTries: 1,
+      reconcileMs: 1,
+      now,
+    },
   );
 }
 

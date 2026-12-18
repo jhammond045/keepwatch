@@ -28,6 +28,7 @@ import { createGuestExec } from './guest-exec';
 import { createProxmoxWriter, refusingWriter, rollbackTo, sleep } from './proxmox-writer';
 import { redact } from './redact';
 import { runbooks as allRunbooks } from './runbooks';
+import { describeDestination, NO_HOST_KEY, sameDestination } from './ssh-destination';
 import { createSshExec, readOnlyExec, sshTarget } from './ssh-exec';
 import { ActionStore } from './store';
 import {
@@ -104,6 +105,8 @@ interface Planned {
   createdBy: 'owner' | 'assistant';
   /** Every host the run touches (the plan's host first). All are locked while it runs. */
   hosts: string[];
+  /** An SSH plan's host, bound to where it resolved when planned: run and approve check it still resolves there. */
+  bound?: SshTarget;
 }
 
 interface Active {
@@ -262,6 +265,7 @@ export class ActionEngine {
     this.prunePlans();
     const expiresAt = new Date(this.now().getTime() + this.config.actions.plan_ttl * 1000).toISOString();
     const planned = this.demo ? this.demoPlanned(input) : await this.livePlan(input);
+    const bound = planned.bound?.bound;
     const plan: ActionPlan = {
       ...planned.plan,
       id: randomUUID(),
@@ -275,6 +279,8 @@ export class ActionEngine {
         ...(command ? { command } : {}),
         ...(irreversible ? { irreversible } : {}),
       })),
+      // Where SSH steps will connect, so the owner approves the machine too.
+      ...(bound ? { dryRun: [{ label: describeDestination(bound) }, ...(planned.plan.dryRun ?? [])] } : {}),
       expiresAt,
     };
     this.plans.set(plan.id, { ...planned, plan, createdBy, hosts: [...new Set([input.hostId, ...planned.hosts])] });
@@ -286,8 +292,11 @@ export class ActionEngine {
     if (!impl) throw new ActionError('Unknown runbook', 404);
     const unavailable = impl.describe(this.describeContext()).unavailable;
     if (unavailable) throw new ActionError(unavailable, 409);
+    // An SSH host: bind the plan to where its alias resolves now (address, port, user and known host keys). Every
+    // step and probe gets that bound target, and checks it again before connecting.
+    const bound = await this.bindSsh(input.hostId);
     // Planning is read-only: the writer refuses every change and SSH runs read-only probes only.
-    const ctx = this.probeContext(() => {});
+    const ctx = this.probeContext(() => {}, bound);
     try {
       const result = await impl.plan(ctx, input.hostId, input.params);
       return {
@@ -295,10 +304,37 @@ export class ActionEngine {
         steps: result.steps,
         result: result.result,
         hosts: result.hosts ?? [],
+        bound,
       };
     } catch (error) {
       if (error instanceof ActionError) throw error;
       throw new ActionError(message(error), 400);
+    }
+  }
+
+  /** The SSH target for `hostId`, bound to where it resolves now. Undefined for hosts that aren't SSH hosts. */
+  private async bindSsh(hostId: string): Promise<SshTarget | undefined> {
+    const target = this.sshTarget(hostId);
+    if (!target) return;
+    try {
+      return { ...target, bound: await this.ssh.resolve(target) };
+    } catch (error) {
+      // Only our own short messages: a spawn error could carry paths.
+      const known = message(error) === NO_HOST_KEY;
+      throw new ActionError(known ? NO_HOST_KEY : 'Cannot resolve the SSH host', 409);
+    }
+  }
+
+  /**
+   * Before an SSH plan runs or is approved: it must still resolve where it was planned. Else the plan is dropped and
+   * the owner plans again. Each command checks again before it connects, too.
+   */
+  private async mustResolveAsPlanned(planned: Planned) {
+    const target = planned.bound;
+    if (!target?.bound) return;
+    const now = await this.ssh.resolve(target).catch(() => undefined);
+    if (!now || !sameDestination(now, target.bound)) {
+      throw new ActionError('SSH host changed since the plan: plan again', 409);
     }
   }
 
@@ -340,6 +376,14 @@ export class ActionEngine {
       throw new ActionError('The assistant made this plan: approve its request instead', 403);
     }
     if (plan.blockers?.length) throw new ActionError(plan.blockers[0] ?? 'Plan is blocked', 409);
+    try {
+      await this.mustResolveAsPlanned(planned);
+    } catch (error) {
+      this.plans.delete(planId);
+      throw error;
+    }
+    // Checked again after the await: the plan may have been run (or expired) meanwhile. A plan runs once.
+    if (this.plans.get(planId) !== planned) throw new ActionError('Plan not found', 404);
     // The owner's own click, or a schedule the owner approved in advance, starts now; anything else waits.
     const startNow = requestedBy === 'owner' || (requestedBy === 'schedule' && this.preApproved(plan));
     if (startNow) this.mustBeFree(planned.hosts);
@@ -390,6 +434,11 @@ export class ActionEngine {
     if (decision === 'approve' && approval.kind === 'action') {
       if (!planned || !run) throw new ActionError('Plan expired: ask again', 409);
       this.mustBeEnabled();
+      await this.mustResolveAsPlanned(planned);
+      // Checked again after the await: decided meanwhile, or no longer pending.
+      if (this.waiting.get(approvalId) !== planned || this.store.approval(approvalId)?.status !== 'pending') {
+        throw new ActionError('Approval already decided', 409);
+      }
       this.mustBeFree(planned.hosts);
     }
     const decided: Approval = {
@@ -857,14 +906,19 @@ export class ActionEngine {
     };
   }
 
-  /** Planning and reconciliation: every executor refuses changes; SSH runs read-only probes only. */
-  private probeContext(log: (line: string) => void): ActionContext {
-    return this.context(
+  /**
+   * Planning and reconciliation: every executor refuses changes; SSH runs read-only probes only. While planning, the
+   * plan's SSH host is the bound one.
+   */
+  private probeContext(log: (line: string) => void, bound?: SshTarget): ActionContext {
+    const ctx = this.context(
       new AbortController().signal,
       log,
       refusingWriter('Planning cannot change anything'),
       readOnlyExec(this.ssh),
     );
+    if (!bound) return ctx;
+    return { ...ctx, sshTarget: (hostId) => (hostId === bound.hostId ? bound : this.sshTarget(hostId)) };
   }
 
   private describeContext(): DescribeContext {
@@ -879,7 +933,7 @@ export class ActionEngine {
   /** Only hosts listed in `actions.ssh.hosts` can be reached over SSH. */
   private sshTarget(hostId: string): SshTarget | undefined {
     const host = this.config.actions.ssh.hosts.find((h) => h.host_id === hostId);
-    return host && sshTarget(host, this.hostName(hostId));
+    return host && sshTarget(this.config.actions.ssh, host, this.hostName(hostId));
   }
 
   /** `pve:qemu:<vmid>` / `pve:lxc:<vmid>` with parent `pve:node:<name>` → a Proxmox guest. */

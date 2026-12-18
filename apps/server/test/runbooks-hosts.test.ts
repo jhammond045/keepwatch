@@ -23,7 +23,7 @@ import { Assistant } from '../src/assistant';
 import { parseConfig } from '../src/config';
 import { createMcp, type McpLab } from '../src/mcp';
 import { Keepwatch } from '../src/store/snapshot';
-import { fake, host, runSteps } from './runbooks-disk.fakes';
+import { DEST, fake, host, resolved, runSteps, SSH_FILES } from './runbooks-disk.fakes';
 
 const saved = { waits: { ...waits }, hostWaits: { ...hostWaits } };
 beforeAll(() => {
@@ -51,6 +51,7 @@ const web: SshTarget = {
   units: ['nginx.service'],
   userUnits: ['syncthing.service'],
   docker: true,
+  ...SSH_FILES,
 };
 const vps: SshTarget = { ...web, hostId: 'vps', name: 'vps', sudo: false, units: [], userUnits: [], docker: false };
 
@@ -461,6 +462,7 @@ describe('read-only probes', () => {
     const record = (f: ReturnType<typeof lab>) => ({
       ...f.ctx,
       ssh: {
+        resolve: resolved,
         run: (target: SshTarget, argv: string[], ms: number) => {
           sent.push(argv);
           return f.ctx.ssh.run(target, argv, ms);
@@ -506,11 +508,14 @@ mode: live
 actions:
   enabled: true
   ssh:
+    identity_file: /srv/kw/id_ed25519
+    known_hosts_file: /srv/kw/known_hosts
     hosts:
       - { host_id: web1, ssh: keepwatch@web1.example.test, units: [nginx.service] }
 `);
     const ran: string[] = [];
     const ssh: HostExec = {
+      resolve: resolved,
       run: async (target, argv) => {
         const command = argv.join(' ');
         ran.push(`${target.ssh}: ${command}`);
@@ -593,6 +598,7 @@ describe('unknown outcomes and what a run reports', () => {
   function sshEngine(script: Script, dataDir?: string) {
     const ran: string[] = [];
     const ssh: HostExec = {
+      resolve: resolved,
       run: async (_target, argv) => {
         const command = argv.join(' ');
         ran.push(command);
@@ -609,6 +615,8 @@ mode: live
 actions:
   enabled: true
   ssh:
+    identity_file: /srv/kw/id_ed25519
+    known_hosts_file: /srv/kw/known_hosts
     hosts:
       - { host_id: web1, ssh: keepwatch@web1.example.test, units: [nginx.service] }
 `),

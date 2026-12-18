@@ -25,7 +25,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Actions on plain Linux hosts over SSH (`actions.ssh.hosts`): restart an allowlisted service, shrink the journal
   and restart a running container the agent reports. Plans and approvals work as for Proxmox guests, including from
   MCP. A timeout or lost connection leaves the host locked until read-only checks show it settled, or you release
-  it. A sample sudoers file allows only the exact commands.
+  it. A sample sudoers file allows only the exact commands. Each plan is bound to the address, port, user and host
+  key it resolved to, and runs only with the key in `actions.ssh.identity_file` and the known_hosts file in
+  `actions.ssh.known_hosts_file`.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 - Security scans on Arch Linux and Arch-based hosts: host packages are checked against the Arch Security Team

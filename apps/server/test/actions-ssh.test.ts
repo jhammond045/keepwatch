@@ -7,6 +7,7 @@ import { show } from '../src/actions/runbooks/disk';
 import { createSshExec, isReadOnly, readOnlyExec, sshArgs } from '../src/actions/ssh-exec';
 import { type SshTarget, UnknownStateError } from '../src/actions/types';
 import { parseConfig } from '../src/config';
+import { DEST, resolved, SSH_FILES } from './runbooks-disk.fakes';
 
 const dir = mkdtempSync(join(tmpdir(), 'kw-ssh-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -27,6 +28,8 @@ const target: SshTarget = {
   units: ['nginx.service'],
   userUnits: [],
   docker: false,
+  ...SSH_FILES,
+  bound: DEST,
 };
 
 const config = (hosts: string) =>
@@ -35,6 +38,8 @@ mode: live
 actions:
   enabled: true
   ssh:
+    identity_file: /srv/kw/id_ed25519
+    known_hosts_file: /srv/kw/known_hosts
     hosts:
 ${hosts}
 `);
@@ -86,7 +91,7 @@ test('config refuses destinations, units and keys that could smuggle options or 
 });
 
 test('ssh argv: strict options, quoted argv, remote timeout', () => {
-  const args = sshArgs('keepwatch@web1.example.test', ['systemctl', 'is-active', '--', 'x; rm -rf / $(id)'], 30);
+  const args = sshArgs(target, ['systemctl', 'is-active', '--', 'x; rm -rf / $(id)'], 30);
   expect(args.slice(0, -2)).toEqual([
     '-T',
     '-o',
@@ -113,19 +118,43 @@ test('ssh argv: strict options, quoted argv, remote timeout', () => {
     'ControlPath=none',
     '-o',
     'ControlPersist=no',
+    // Only the configured key, only the configured known_hosts, never written to.
+    '-o',
+    'IdentitiesOnly=yes',
+    '-o',
+    'IdentityFile=/srv/kw/id_ed25519',
+    '-o',
+    'UserKnownHostsFile=/srv/kw/known_hosts',
+    '-o',
+    'GlobalKnownHostsFile=/dev/null',
+    '-o',
+    'UpdateHostKeys=no',
+    '-o',
+    'CheckHostIP=no',
+    // Where the plan resolved to, explicitly: a repointed alias can't redirect the command.
+    '-o',
+    'HostName=192.0.2.10',
+    '-o',
+    'Port=22',
+    '-o',
+    'User=keepwatch',
     '--',
   ]);
   expect(args.at(-2)).toBe('keepwatch@web1.example.test');
   expect(args.at(-1)).toEndWith(` LC_ALL=C timeout -k 10 30s systemctl is-active -- 'x; rm -rf / $(id)'`);
-  expect(sshArgs('h', ["it's"], 1).at(-1)).toEndWith(`'it'\\''s'`);
-  expect(() => sshArgs('h', ['echo', 'a\nb'], 1)).toThrow('Invalid command');
-  expect(() => sshArgs('h', [], 1)).toThrow('Invalid command');
-  expect(() => sshArgs('-oProxyCommand=sh', ['true'], 1)).toThrow('Invalid destination');
+  expect(sshArgs({ ...target, ssh: 'h' }, ["it's"], 1).at(-1)).toEndWith(`'it'\\''s'`);
+  expect(() => sshArgs({ ...target, ssh: 'h' }, ['echo', 'a\nb'], 1)).toThrow('Invalid command');
+  expect(() => sshArgs({ ...target, ssh: 'h' }, [], 1)).toThrow('Invalid command');
+  expect(() => sshArgs({ ...target, ssh: '-oProxyCommand=sh' }, ['true'], 1)).toThrow('Invalid destination');
+  // Never without a plan's binding.
+  expect(() => sshArgs({ ...target, bound: undefined }, ['true'], 1)).toThrow('SSH host not resolved');
+  for (const identityFile of ['relative/key', '/srv/a b', '/srv/%d/key', '/srv/k=v', "/srv/it's"])
+    expect(() => sshArgs({ ...target, identityFile }, ['true'], 1), identityFile).toThrow('Invalid SSH file path');
 });
 
 test('the plan preview and the executor quote argv with one function', () => {
   const argv = ['systemctl', 'restart', '--', "it's $(id) `x` a b", 'a\\b', '', '-x=1,2'];
-  const line = sshArgs('h', argv, 7).at(-1) ?? '';
+  const line = sshArgs({ ...target, ssh: 'h' }, argv, 7).at(-1) ?? '';
   // What the owner approves (the preview) is exactly what the executor sends after its fixed prefix.
   expect(line).toEndWith(` LC_ALL=C ${show(['timeout', '-k', '10', '7s', ...argv])}`);
   expect(show(argv)).toBe(`systemctl restart -- 'it'\\''s $(id) \`x\` a b' 'a\\b' '' -x=1,2`);
@@ -133,20 +162,24 @@ test('the plan preview and the executor quote argv with one function', () => {
 
 test('runs through ssh and returns exit code and output', async () => {
   const ssh = fakeSsh('echo', 'for a; do dest=$prev; prev=$a; done; echo "dest=$dest"; echo warn >&2; exit 3');
-  const out = await createSshExec({ ssh }).run(target, ['systemctl', 'is-active', '--', 'nginx.service'], 5000);
+  const out = await createSshExec({ ssh, resolve: resolved }).run(
+    target,
+    ['systemctl', 'is-active', '--', 'nginx.service'],
+    5000,
+  );
   expect(out).toEqual({ exitCode: 3, stdout: 'dest=keepwatch@web1.example.test', stderr: 'warn', truncated: false });
 });
 
 test('keeps only the tail of long output', async () => {
   const ssh = fakeSsh('long', 'head -c 2500000 /dev/zero | tr "\\0" "a"; echo; echo end');
-  const out = await createSshExec({ ssh }).run(target, ['true'], 5000);
+  const out = await createSshExec({ ssh, resolve: resolved }).run(target, ['true'], 5000);
   expect(out.truncated).toBe(true);
   expect(out.stdout.length).toBeLessThanOrEqual(1024 * 1024);
   expect(out.stdout).toEndWith('end');
 });
 
 test('only a failure to start ssh at all proves nothing ran', async () => {
-  const error = await createSshExec({ ssh: join(dir, 'missing') })
+  const error = await createSshExec({ ssh: join(dir, 'missing'), resolve: resolved })
     .run(target, ['true'], 5000)
     .catch((e: unknown) => e);
   expect(error).toBeInstanceOf(Error);
@@ -157,20 +190,20 @@ test('only a failure to start ssh at all proves nothing ran', async () => {
 test('exit 255 is always unknown, even when stderr looks like a failure before login', async () => {
   // The remote command's stderr arrives on the same stream as ssh's own, so this text proves nothing.
   const looksEarly = fakeSsh('refused', 'echo "ssh: connect to host web1 port 22: Connection refused" >&2; exit 255');
-  const early = await createSshExec({ ssh: looksEarly, settleMs: 1 })
+  const early = await createSshExec({ ssh: looksEarly, resolve: resolved, settleMs: 1 })
     .run(target, ['true'], 5000)
     .catch((e: unknown) => e);
   expect(early).toBeInstanceOf(UnknownStateError);
   expect((early as Error).message).toBe('State unknown: check the host');
 
   const lost = fakeSsh('lost', 'echo started; exit 255');
-  const error = await createSshExec({ ssh: lost, graceMs: 10 })
+  const error = await createSshExec({ ssh: lost, resolve: resolved, graceMs: 10 })
     .run(target, ['true'], 1000)
     .catch((e: unknown) => e);
   expect(error).toBeInstanceOf(UnknownStateError);
 
   const hang = fakeSsh('hang', 'exec sleep 5');
-  const killed = await createSshExec({ ssh: hang, graceMs: 50 })
+  const killed = await createSshExec({ ssh: hang, resolve: resolved, graceMs: 50 })
     .run(target, ['true'], 100)
     .catch((e: unknown) => e);
   expect(killed).toBeInstanceOf(UnknownStateError);
@@ -189,7 +222,7 @@ test('the deadline kills ssh and everything in its process group', async () => {
   const pids = join(dir, 'group.pids');
   // A ProxyCommand-like child in ssh's group, then ssh itself hangs.
   const ssh = fakeSsh('group', `sleep 30 & echo $! > ${pids}; exec sleep 30`);
-  const error = await createSshExec({ ssh, graceMs: 50, settleMs: 1 })
+  const error = await createSshExec({ ssh, resolve: resolved, graceMs: 50, settleMs: 1 })
     .run(target, ['true'], 100)
     .catch((e: unknown) => e);
   expect(error).toBeInstanceOf(UnknownStateError);
@@ -203,7 +236,7 @@ test('the deadline settles the step even when a straggler outside the group keep
   // setsid: a new session, out of reach of the group kill, still holding ssh's stdout and stderr.
   const ssh = fakeSsh('straggler', `setsid sleep 30 & echo $! > ${pids}; exec sleep 30`);
   const started = Date.now();
-  const error = await createSshExec({ ssh, graceMs: 50, settleMs: 1 })
+  const error = await createSshExec({ ssh, resolve: resolved, graceMs: 50, settleMs: 1 })
     .run(target, ['true'], 100)
     .catch((e: unknown) => e);
   try {
@@ -220,7 +253,7 @@ test('the deadline settles the step even when a straggler outside the group keep
 test('a remote timeout (124, or 137 after -k) is unknown: a daemon may still be doing the work', async () => {
   for (const code of [124, 137]) {
     const ssh = fakeSsh(`timeout${code}`, `exit ${code}`);
-    const error = await createSshExec({ ssh, settleMs: 1 })
+    const error = await createSshExec({ ssh, resolve: resolved, settleMs: 1 })
       .run(target, ['sleep', '9'], 2000)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(UnknownStateError);
@@ -307,6 +340,7 @@ test('the read-only executor runs the exact probes and refuses everything else',
   for (const argv of writes) expect(isReadOnly(argv), argv.join(' ')).toBe(false);
   const ran: string[] = [];
   const probe = readOnlyExec({
+    resolve: resolved,
     run: async (_t, argv) => {
       ran.push(argv.join(' '));
       return { exitCode: 0, stdout: '', stderr: '' };
@@ -337,6 +371,7 @@ test('the engine hands runbooks only configured SSH hosts, and planning only a r
     },
     {
       ssh: {
+        resolve: resolved,
         run: async (_t, argv) => {
           sent.push(argv.join(' '));
           return { exitCode: 0, stdout: 'active', stderr: '' };
@@ -404,7 +439,7 @@ esac`,
       services: () => [],
       changed: () => {},
     },
-    { ssh: createSshExec({ ssh, settleMs: 1 }), reconcileTries: 1, reconcileMs: 1 },
+    { ssh: createSshExec({ ssh, resolve: resolved, settleMs: 1 }), reconcileTries: 1, reconcileMs: 1 },
   );
   try {
     const input = { runbookId: 'restart-unit', hostId: 'web1', params: { unit: 'nginx.service' } } as const;

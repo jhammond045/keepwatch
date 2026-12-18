@@ -272,11 +272,18 @@ per series. Log lines take roughly 200 to 400 bytes each, so 50 000 lines is abo
 | --- | --- | --- | --- |
 | `actions.enabled` | bool | `false` | Allow Keepwatch to change the lab. Every run still needs your approval. |
 | `actions.plan_ttl` | duration | `30m` | How long a plan stays valid for approval. |
+| `actions.ssh.identity_file` | path | required with hosts | The private key Keepwatch logs in with. Only this key is offered (`IdentitiesOnly=yes`), whatever `~/.ssh/config` or an ssh-agent holds. Absolute or `~/`. |
+| `actions.ssh.known_hosts_file` | path | `~/.ssh/known_hosts` | The only known_hosts file ssh reads (the system-wide one is off), and never writes. |
 | `actions.ssh.hosts` | list | `[]` | Plain Linux hosts (no Proxmox) that actions may reach over SSH. Up to 64, below. |
 
-SSH hosts. Keepwatch uses the system `ssh` client with your own `~/.ssh/config`, keys and `known_hosts`. It never
-holds a password. Only a host listed here can be a target, and only for what it lists. See
-[security.md](security.md#ssh-hosts) for a least-privilege setup.
+SSH hosts. Keepwatch uses the system `ssh` client, so an alias from `~/.ssh/config` works, but the key and the
+known_hosts file are the ones set above. It never holds a password or reads the key itself. Only a host listed here
+can be a target, and only for what it lists. See [security.md](security.md#ssh-hosts) for a least-privilege setup.
+
+Each plan binds to where the host resolves when it is made (`ssh -G`: address, port and user) and to the host key
+fingerprints the known_hosts file holds for it. The plan shows them. Running or approving it checks that nothing
+changed, and every command checks again and connects to exactly that address, port and user. If the alias now points
+elsewhere or the host key changed, the plan is refused: make a new one.
 
 List each machine once, under one canonical `host_id`: Keepwatch runs one action per host id at a time, so two ids
 for one machine could run two actions on it at once. A repeated `host_id` or `ssh` value is refused, but an alias
@@ -291,6 +298,8 @@ and `user@host` for the same machine can't be told apart.
 | `user_units` | list | `[]` | `systemctl --user` units it may restart. |
 | `unit_user` | string | the SSH user | Whose user units those are. Another user needs `sudo: true` (`systemctl --machine=<user>@ --user`). |
 | `docker` | bool | `false` | May restart running Docker containers reported on this host by `keepwatch-agent` or the Docker or Beszel collector. |
+| `identity_file` | path | `actions.ssh.identity_file` | This host's own key. |
+| `known_hosts_file` | path | `actions.ssh.known_hosts_file` | This host's own known_hosts file. |
 
 ## `notify`
 

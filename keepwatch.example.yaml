@@ -125,8 +125,11 @@ collectors:
 # actions:
 #   enabled: false
 #   plan_ttl: 30m
-#   # Plain Linux hosts without Proxmox, reached with your own ssh config and keys (docs/security.md#ssh-hosts).
+#   # Plain Linux hosts without Proxmox, reached through your ssh config (docs/security.md#ssh-hosts). Only this
+#   # key is offered and only this known_hosts file is read; each plan binds to the address and host key it found.
 #   ssh:
+#     identity_file: ~/.ssh/keepwatch          # required once a host is listed (or per host)
+#     known_hosts_file: ~/.ssh/known_hosts      # the default
 #     hosts:
 #       - host_id: web1                    # the Keepwatch host id (e.g. the agent host)
 #         ssh: keepwatch@web1.example.test # or an ~/.ssh/config alias

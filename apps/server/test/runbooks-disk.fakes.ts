@@ -1,6 +1,13 @@
 /** Fakes for runbook tests: invented hosts, a recording ProxmoxWriter and a scripted GuestExec. Never real devices. */
 import type { HostDetail, ServiceSummary } from '@keepwatch/shared';
-import type { ActionContext, ExecStep, GuestTarget, ProxmoxWriter, SshTarget } from '../src/actions/types';
+import type {
+  ActionContext,
+  ExecStep,
+  GuestTarget,
+  ProxmoxWriter,
+  SshDestination,
+  SshTarget,
+} from '../src/actions/types';
 
 export type Reply = { exitCode?: number; stdout?: string; stderr?: string; truncated?: boolean };
 
@@ -35,6 +42,16 @@ export interface Fake {
   failTasks: Set<string>;
   abort: AbortController;
 }
+
+/** Where test SSH hosts resolve (TEST-NET-1, never contacted), and the key files config pins for them. */
+export const DEST: SshDestination = {
+  hostname: '192.0.2.10',
+  port: 22,
+  user: 'keepwatch',
+  keys: [`SHA256:${'A'.repeat(43)}`],
+};
+export const resolved = async (): Promise<SshDestination> => DEST;
+export const SSH_FILES = { identityFile: '/srv/kw/id_ed25519', knownHostsFile: '/srv/kw/known_hosts' };
 
 export function fake(
   hosts: HostDetail[],
@@ -91,6 +108,7 @@ export function fake(
       },
     },
     ssh: {
+      resolve: resolved,
       run: async (t, argv) => {
         const key = argv.join(' ');
         execs.push(`${t.hostId}: ${key}`);

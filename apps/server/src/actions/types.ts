@@ -101,10 +101,26 @@ export interface SshTarget {
   /** Whose user units: undefined for the SSH user's own, else reached as root with `--machine=<user>@`. */
   unitUser?: string;
   docker: boolean;
+  /** Absolute paths: the only key ssh offers (`IdentitiesOnly=yes`), and the only known_hosts file it reads. */
+  identityFile: string;
+  knownHostsFile: string;
+  /** Where the plan resolved `ssh` to. Every command checks it still resolves there, and connects only there. */
+  bound?: SshDestination;
+}
+
+/** An SSH destination as `ssh -G` resolves it, and the host key fingerprints known_hosts holds for it. */
+export interface SshDestination {
+  hostname: string;
+  port: number;
+  user: string;
+  /** `SHA256:…` fingerprints, sorted. Never empty: a host without a known key is refused. */
+  keys: string[];
 }
 
 /** Runs argv on a plain Linux host over SSH (actions/ssh-exec.ts). Never a shell string. */
 export interface HostExec {
+  /** Where `target.ssh` resolves now (local only: ssh's config and known_hosts, no connection). */
+  resolve(target: SshTarget): Promise<SshDestination>;
   /** `truncated`: the output was longer than the cap, so it is only the tail. */
   run(
     target: SshTarget,
