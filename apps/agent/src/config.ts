@@ -13,7 +13,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import {
   currentPlatform,
   darwinToolDirs,
+  type OpenFs,
   type Platform,
+  readRootFile,
   rootControlledPath,
   rootSecretPath,
   type ToolPaths,
@@ -27,7 +29,8 @@ export interface AgentConfig {
 }
 
 type Env = Record<string, string | undefined>;
-type Read = (file: string) => string | undefined;
+/** Reads a file; undefined when it doesn't exist. `secret` is set for the token file. */
+type Read = (file: string, secret?: boolean) => string | undefined;
 
 const readText: Read = (file) => {
   try {
@@ -60,9 +63,15 @@ export interface ConfigTrust {
   /** As `controlled`, for the token file, which must also be unreadable by group and others. Swappable for tests. */
   secret?: (file: string) => string | undefined;
   exists?: (file: string) => boolean;
+  /** How the root reader opens and checks a file (see `readRootFile`). Swappable for tests. */
+  files?: OpenFs;
 }
 
 const isRoot = () => process.getuid?.() === 0;
+
+/** The reader to use when none is given: as root, one that checks the descriptor it reads (see `readRootFile`). */
+const defaultRead = (trust: ConfigTrust): Read =>
+  trust.root ? (file, secret) => readRootFile(file, secret, trust.files) : readText;
 
 /**
  * The config file to read, or undefined for none. As root it must be absolute, owned by root and writable by no one
@@ -80,7 +89,7 @@ export function configFile(env: Env, trust: ConfigTrust = { root: isRoot() }): s
   throw new Error(`As root, ${file} and every directory above it must be owned by root and writable only by root.`);
 }
 
-function readYaml(env: Env, read: Read, trust?: ConfigTrust) {
+function readYaml(env: Env, read: Read, trust: ConfigTrust) {
   const file = configFile(env, trust);
   const source = file ? read(file) : undefined;
   const parsed: unknown = source ? Bun.YAML.parse(source) : {};
@@ -94,12 +103,12 @@ function readYaml(env: Env, read: Read, trust?: ConfigTrust) {
  */
 export function loadTools(
   env: Env = process.env,
-  read: Read = readText,
-  trust?: ConfigTrust,
+  read?: Read,
+  trust: ConfigTrust = { root: isRoot() },
   platform: Platform = currentPlatform(),
 ): ToolPaths {
   if (platform !== 'darwin') return {};
-  const tools = readYaml(env, read, trust).tools;
+  const tools = readYaml(env, read ?? defaultRead(trust), trust).tools;
   if (tools === undefined || tools === null) return {};
   if (typeof tools !== 'object' || Array.isArray(tools)) throw new Error('tools: use a map of tool name to path.');
   const names = Object.keys(darwinToolDirs);
@@ -129,12 +138,9 @@ export function tokenFile(file: string, trust: ConfigTrust = { root: isRoot() })
   );
 }
 
-export function loadConfig(
-  env: Env = process.env,
-  read: Read = readText,
-  trust: ConfigTrust = { root: isRoot() },
-): AgentConfig {
-  const yaml = readYaml(env, read, trust);
+export function loadConfig(env: Env = process.env, read?: Read, trust: ConfigTrust = { root: isRoot() }): AgentConfig {
+  const reader = read ?? defaultRead(trust);
+  const yaml = readYaml(env, reader, trust);
 
   const url = text(env.KEEPWATCH_URL) ?? text(yaml.url);
   const parsedUrl = url ? URL.parse(url) : null;
@@ -149,7 +155,7 @@ export function loadConfig(
   const file = text(yaml.token_file);
   const fromFile = () => {
     const real = file ? tokenFile(file, trust) : undefined;
-    return real ? text(read(real)) : undefined;
+    return real ? text(reader(real, true)) : undefined;
   };
   const token = text(env.KEEPWATCH_AGENT_TOKEN) ?? (file ? fromFile() : text(yaml.token));
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token))

@@ -57,8 +57,10 @@ it reads at most the last two minutes. Three tools come from extra directories, 
 `/usr/local/bin`. Homebrew and `/usr/local` often belong to a user, and whoever can write there could
 make root run anything. So as root the agent resolves such a tool's path itself, one name at a time, and only uses it
 when root owns the file, every directory on the way and every symlink it follows, none of the files or directories
-is writable by group or others, and none of them has an ACL entry that allows anything (`ls -le` shows them; `deny`
-entries are fine). It then runs the real path it checked, never the name again. Otherwise that source is skipped with
+is writable by group or others, none of them has an ACL entry that allows anything (`ls -le` shows them; `deny`
+entries are fine), and none is on a volume mounted with ownership ignored ("Ignore ownership on this volume",
+`noowners` in `mount`), where every file looks like root's. It reads the volume flags from `/sbin/mount`; if that
+fails, nothing outside the system directories passes. It then runs the real path it checked, never the name again. Otherwise that source is skipped with
 `not root-owned`. Run as a user, it uses them as found. To use a tool from somewhere else, set its
 absolute path in the config. As root, that path must pass the same check:
 
@@ -127,7 +129,9 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
    by root and not writable by group or others, and so must every directory above it and any symlink on the way
    (`/etc` on macOS is one; there, none may have an ACL that allows anything either). Otherwise the agent stops with
    an error rather than read it: the config picks the tools root runs. `token_file` must pass the same check, be an
-   absolute path and be readable only by root (mode 0600), or the agent stops rather than read or send it.
+   absolute path and be readable only by root (mode 0600), or the agent stops rather than read or send it. On macOS
+   neither may be on a volume that ignores ownership. Each file is then read through one open descriptor, without
+   following a symlink, and that descriptor must still show a regular file with the same owner and mode.
 
    ```sh
    sudo install -d -m 0755 -o root /etc/keepwatch

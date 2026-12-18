@@ -2,7 +2,7 @@
  * Runs read-only commands with a deadline, an output cap and a minimal environment (no inherited env reaches them).
  * Tools come only from fixed system directories, never from `PATH`, so a writable directory on `PATH` can't swap one.
  */
-import { existsSync, lstatSync, readlinkSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync } from 'node:fs';
 
 export type RunResult = { ok: true; code: number; stdout: string } | { ok: false; reason: string };
 /** Why a tool isn't used, when it is there but not trusted. */
@@ -61,6 +61,11 @@ export interface PathFs {
   readlink(path: string): string;
   /** macOS only: what `ls -lde` prints for the path (with its ACL entries), or undefined when it fails. */
   acl?(path: string): string | undefined;
+  /**
+   * macOS only: true when the path is on a volume mounted with ownership ignored (`noowners`, MNT_IGNORE_OWNERSHIP),
+   * or when that can't be told. There, stat shows the caller (root) as the owner of every file.
+   */
+  ownershipIgnored?(path: string): boolean;
 }
 
 /** `ls -lde path`: one line for the path, then one per ACL entry. A bounded, synchronous run of a SIP-guarded tool. */
@@ -80,11 +85,71 @@ function listAcl(path: string): string | undefined {
   }
 }
 
-/** The real file system. On macOS, also each path's ACL: Linux has no `ls -e`, and its ACLs aren't checked. */
+/** `mount`: one line per mounted volume, with its flags. Bounded and synchronous, like `listAcl`. */
+function listMounts(): string | undefined {
+  try {
+    const result = Bun.spawnSync(['/sbin/mount'], {
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'ignore',
+      env,
+      timeout: 2000,
+      maxBuffer: 1024 * 1024,
+    });
+    return result.success ? result.stdout.toString('utf8') : undefined;
+  } catch {
+    return;
+  }
+}
+
+/** The data volume's own path for what macOS firmlinks into the root (`/Users`, `/Volumes`, `/private`, ...). */
+const dataVolume = '/System/Volumes/Data';
+
+/**
+ * Where volumes mounted with ownership ignored are mounted, from macOS `mount` output. A line reads
+ * `<device> on <mount point> (<type>, <flag>, ...)`, and `noowners` is MNT_IGNORE_OWNERSHIP. Either name may hold
+ * ` on `, so every way to split the line counts, and each point is listed as seen from `/` and from the data volume.
+ * That can only list too many. A line that doesn't parse is skipped: it is a piece of a name with a newline in it,
+ * and `rootControlled` refuses any path with a newline, so no mount point it could reach is hidden that way.
+ */
+export function noOwnersMounts(listing: string): string[] {
+  const points = new Set<string>();
+  for (const line of listing.split('\n')) {
+    const match = / \(([^()]*)\)$/.exec(line);
+    if (!match?.[1]?.split(', ').includes('noowners')) continue;
+    const names = line.slice(0, match.index);
+    for (let at = names.indexOf(' on '); at >= 0; at = names.indexOf(' on ', at + 1)) {
+      const point = names.slice(at + 4);
+      if (!point.startsWith('/')) continue;
+      points.add(point);
+      if (point === dataVolume || point.startsWith(`${dataVolume}/`)) points.add(point.slice(dataVolume.length) || '/');
+      else points.add(point === '/' ? dataVolume : `${dataVolume}${point}`);
+    }
+  }
+  return [...points];
+}
+
+/** True when `path` is a mount point in `points` or under one. */
+export const underMount = (path: string, points: string[]) =>
+  points.some((point) => point === '/' || path === point || path.startsWith(`${point}/`));
+
+/** `ownershipIgnored` from one `mount` listing, read on first use. No listing: every path counts as on such a volume. */
+export function ownershipCheck(list: () => string | undefined = listMounts): (path: string) => boolean {
+  let points: string[] | null | undefined;
+  return (path) => {
+    if (points === undefined) {
+      const listing = list();
+      points = listing === undefined ? null : noOwnersMounts(listing);
+    }
+    return points === null || underMount(path, points);
+  };
+}
+
+/** The real file system. On macOS, also each path's ACL and volume flags: Linux has neither `ls -e` nor `noowners`. */
 export const pathFs = (platform: Platform): PathFs => ({
   lstat: lstatSync,
   readlink: (path) => readlinkSync(path, 'utf8'),
-  ...(platform === 'darwin' ? { acl: listAcl } : {}),
+  ...(platform === 'darwin' ? { acl: listAcl, ownershipIgnored: ownershipCheck() } : {}),
 });
 
 /**
@@ -107,12 +172,13 @@ type Stat = ReturnType<PathFs['lstat']>;
  * The real path and lstat of `file` when only root can change what is there, else undefined. It resolves the path
  * itself, one name at a time from `/`: every directory it passes through, the final file, and every symlink on the
  * way (and so the directory holding each one) must be owned by root, and none but a symlink may be writable by group
- * or others. On macOS none of them may have an ACL entry that allows anything (see `aclAllowsNothing`). Every name
- * but the last must be a directory or a link to one, so `file/` or `file/..` is refused, as the kernel would.
+ * or others. On macOS none of them may have an ACL entry that allows anything (see `aclAllowsNothing`), nor be on a
+ * volume that ignores ownership, where every file looks like root's. Every name but the last must be a directory or
+ * a link to one, so `file/` or `file/..` is refused, as the kernel would. A name with a newline is refused.
  */
 function rootControlled(file: string, fs: PathFs): { path: string; stat: Stat } | undefined {
-  const safe = (path: string, stat: Stat) =>
-    stat.uid === 0 && !(stat.mode & 0o022) && (!fs.acl || aclAllowsNothing(fs.acl(path) ?? ''));
+  const trusted = (path: string) => (!fs.acl || aclAllowsNothing(fs.acl(path) ?? '')) && !fs.ownershipIgnored?.(path);
+  const safe = (path: string, stat: Stat) => stat.uid === 0 && !(stat.mode & 0o022) && trusted(path);
   if (!file.startsWith('/')) return;
   try {
     let last = fs.lstat('/');
@@ -124,6 +190,7 @@ function rootControlled(file: string, fs: PathFs): { path: string; stat: Stat } 
       // Anything after a name (even `/`, `.` or `..`) needs that name to be a directory.
       if (!last.isDirectory()) return;
       if (name === '' || name === '.') continue;
+      if (name.includes('\n')) return;
       if (name === '..') {
         real.pop(); // A directory already checked, as is its parent.
         continue;
@@ -131,9 +198,9 @@ function rootControlled(file: string, fs: PathFs): { path: string; stat: Stat } 
       const path = `/${[...real, name].join('/')}`;
       const stat = fs.lstat(path);
       if (stat.isSymbolicLink()) {
-        // Its directory is already checked, so only root can replace it. A symlink's own mode means nothing, but on
-        // macOS an ACL on it could let someone delete it.
-        if (stat.uid !== 0 || (fs.acl && !aclAllowsNothing(fs.acl(path) ?? '')) || ++hops > maxHops) return;
+        // Its directory is already checked, so only root can replace it. A symlink's own mode means nothing.
+        // macOS: an ACL on it could let someone delete it, and on a volume that ignores ownership anyone can.
+        if (stat.uid !== 0 || !trusted(path) || ++hops > maxHops) return;
         const target = fs.readlink(path);
         if (target.startsWith('/')) real = [];
         pending.unshift(...target.split('/'));
@@ -163,6 +230,46 @@ export function rootControlledPath(file: string, fs: PathFs = pathFs(currentPlat
 export function rootSecretPath(file: string, fs: PathFs = pathFs(currentPlatform())): string | undefined {
   const found = rootControlled(file, fs);
   return found && !(found.stat.mode & 0o044) ? found.path : undefined;
+}
+
+/** What `readRootFile` needs from the file system. Swappable for tests. */
+export interface OpenFs {
+  /** Opens for reading, never following a symlink at the last name, never blocking (a FIFO). */
+  open(path: string): number;
+  fstat(fd: number): { uid: number; mode: number; isFile(): boolean };
+  read(fd: number): string;
+  close(fd: number): void;
+}
+
+export const openFs: OpenFs = {
+  open: (path) => openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK),
+  fstat: fstatSync,
+  read: (fd) => readFileSync(fd, 'utf8'),
+  close: closeSync,
+};
+
+/**
+ * Reads a config (or, with `secret`, a token) file that `rootControlledPath` or `rootSecretPath` returned, as root.
+ * It checks what it opened, not the path again: the descriptor must be a regular file owned by root and writable by
+ * no one else (with `secret`, readable by no one else), and what is read comes from that same descriptor. Undefined
+ * when the file is gone; any other failure throws.
+ */
+export function readRootFile(file: string, secret = false, fs: OpenFs = openFs): string | undefined {
+  let fd: number;
+  try {
+    fd = fs.open(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw new Error(`Cannot read ${file}`);
+  }
+  try {
+    const stat = fs.fstat(fd);
+    if (!stat.isFile() || stat.uid !== 0 || stat.mode & (secret ? 0o066 : 0o022))
+      throw new Error(`As root, ${file} must be a file only root can change${secret ? ' or read' : ''}.`);
+    return fs.read(fd);
+  } finally {
+    fs.close(fd);
+  }
 }
 
 /**

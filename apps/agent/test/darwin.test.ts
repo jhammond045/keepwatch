@@ -15,6 +15,8 @@ import { cpuTimesFromOs, darwinMetrics, parseDarwinMounts, parseDf, parseSysctl,
 import {
   aclAllowsNothing,
   commandRunner,
+  noOwnersMounts,
+  ownershipCheck,
   type PathFs,
   pathFs,
   resolveTool,
@@ -321,9 +323,15 @@ const link = (target: string, uid = 0): Entry => ({ uid, mode: 0o120755, link: t
 
 /**
  * An invented file system. `readlink` reads each link's target at the time it is called. With `acls`, it is a Mac's:
- * `acl` gives that listing, or a plain `ls -lde` line for a path without one (null: `ls` fails).
+ * `acl` gives that listing, or a plain `ls -lde` line for a path without one (null: `ls` fails). With `mounts`, it
+ * is a Mac's too: the volume flags come from that `mount` listing (null: `mount` fails), through the real parser.
  */
-function fakeFs(tree: Record<string, Entry>, readlinks: string[] = [], acls?: Record<string, string | null>): PathFs {
+function fakeFs(
+  tree: Record<string, Entry>,
+  readlinks: string[] = [],
+  acls?: Record<string, string | null>,
+  mounts?: string | null,
+): PathFs {
   const type = (path: string) => (tree[path]?.mode ?? 0) & 0o170000;
   return {
     lstat(path) {
@@ -350,6 +358,7 @@ function fakeFs(tree: Record<string, Entry>, readlinks: string[] = [], acls?: Re
         return listing ?? `drwxr-xr-x  2 root  wheel  64 Dec 17 11:19 ${path}\n`;
       },
     }),
+    ...(mounts !== undefined && { ownershipIgnored: ownershipCheck(() => mounts ?? undefined) }),
   };
 }
 
@@ -543,4 +552,109 @@ test('on macOS, an ACL that allows anything anywhere on the path is refused, wha
   // Linux has no `ls -e`: there the ACL isn't asked for.
   expect(pathFs('linux').acl).toBeUndefined();
   expect(pathFs('darwin').acl).toBeFunction();
+});
+
+/** `mount` on a Mac with an external disk set to "Ignore ownership on this volume", and a FAT card (names changed). */
+const mountOut = [
+  '/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)',
+  'devfs on /dev (devfs, local, nobrowse)',
+  '/dev/disk3s6 on /System/Volumes/VM (apfs, local, noexec, journaled, noatime, nobrowse)',
+  '/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)',
+  'map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)',
+  '/dev/disk5s1 on /Volumes/Ext Tools (apfs, local, nodev, nosuid, journaled, noowners)',
+  '/dev/disk6s1 on /Volumes/CAMERA (msdos, local, nodev, nosuid, noowners, mounted by demo)',
+  '/dev/disk7s1 on /Volumes/Back on Track (hfs, local, nodev, nosuid, journaled, noowners, mounted by demo)',
+  '/dev/disk8s1 on /System/Volumes/Data/Users/Shared/mnt (apfs, local, journaled, noowners)',
+  '/dev/disk9s1 on /Volumes/Owned (Disk) (apfs, local, nodev, nosuid, journaled)',
+  '',
+].join('\n');
+
+test('noowners volumes: every place each is mounted, from `/` and from the data volume', () => {
+  const points = noOwnersMounts(mountOut);
+  for (const point of [
+    '/Volumes/Ext Tools',
+    '/System/Volumes/Data/Volumes/Ext Tools',
+    '/Volumes/CAMERA',
+    '/Volumes/Back on Track',
+    '/Users/Shared/mnt',
+    '/System/Volumes/Data/Users/Shared/mnt',
+  ])
+    expect(points).toContain(point);
+  // " on " in a name: every split counts, so the real mount point is never missed (`Track` isn't a path).
+  expect(points).toContain('/Volumes/Back on Track');
+  expect(points).not.toContain('Track');
+  // Volumes that keep ownership, including one whose name holds parentheses.
+  for (const point of ['/', '/System/Volumes/Data', '/Volumes/Owned (Disk)', '/Volumes/Owned', '/dev'])
+    expect(points).not.toContain(point);
+  // A name with a newline splits its line: the piece that ends in the flags still lists the mount point.
+  expect(
+    noOwnersMounts('//demo@nas/a\nb on /Volumes/share (smbfs, nodev, nosuid, noowners, mounted by demo)\n'),
+  ).toEqual(['/Volumes/share', '/System/Volumes/Data/Volumes/share']);
+});
+
+test('as root on macOS, a path on a volume that ignores ownership is refused, though stat says root owns it', () => {
+  // On such a volume stat shows the caller (here root) as every file's owner, so the tree looks all root's.
+  const tree: Record<string, Entry> = {
+    ...macTree(),
+    '/Applications': dir(),
+    '/Volumes': dir(),
+    '/Volumes/Ext Tools': dir(),
+    '/Volumes/Ext Tools/agent.yaml': file(0, 0o644),
+    '/Volumes/Ext Tools/agent.token': file(0, 0o600),
+    '/Volumes/Ext Tools/smartctl': file(),
+    '/Volumes/Ext Toolset': dir(),
+    '/Volumes/Ext Toolset/smartctl': file(),
+    '/System': dir(),
+    '/System/Volumes': dir(),
+    '/System/Volumes/Data': dir(),
+    // A firmlink: lstat shows a plain directory, not a link, so only the mount table says what volume it is on.
+    '/System/Volumes/Data/Volumes': dir(),
+    '/System/Volumes/Data/Volumes/Ext Tools': dir(),
+    '/System/Volumes/Data/Volumes/Ext Tools/smartctl': file(),
+    '/Users/Shared': dir(),
+    '/Users/Shared/mnt': dir(),
+    '/Users/Shared/mnt/smartctl': file(),
+    '/Library/Keepwatch/to-volume': link('/Volumes/Ext Tools/smartctl'),
+    '/Library/Keepwatch/new\nline': file(),
+  };
+  const check = (path: string, mounts: string | null = mountOut) =>
+    rootControlledPath(path, fakeFs(tree, [], {}, mounts));
+  expect(check('/Library/Keepwatch/real-tool')).toBe('/Library/Keepwatch/real-tool');
+  expect(check('/Volumes/Ext Toolset/smartctl')).toBe('/Volumes/Ext Toolset/smartctl'); // a different volume
+  expect(check('/Volumes/Ext Tools/smartctl')).toBeUndefined();
+  expect(check('/Volumes/Ext Tools/agent.yaml')).toBeUndefined();
+  expect(rootSecretPath('/Volumes/Ext Tools/agent.token', fakeFs(tree, [], {}, mountOut))).toBeUndefined();
+  // A link that leads onto the volume, the volume reached through the data volume, a mount under a firmlink.
+  expect(check('/Library/Keepwatch/to-volume')).toBeUndefined();
+  expect(check('/System/Volumes/Data/Volumes/Ext Tools/smartctl')).toBeUndefined();
+  expect(check('/Users/Shared/mnt/smartctl')).toBeUndefined();
+  // Without that volume mounted the same files pass, so it's the flag that refuses them.
+  const plain = mountOut.replaceAll(', noowners', '');
+  expect(check('/Volumes/Ext Tools/smartctl', plain)).toBe('/Volumes/Ext Tools/smartctl');
+  expect(check('/Library/Keepwatch/to-volume', plain)).toBe('/Volumes/Ext Tools/smartctl');
+  expect(check('/System/Volumes/Data/Volumes/Ext Tools/smartctl', plain)).toBe(
+    '/System/Volumes/Data/Volumes/Ext Tools/smartctl',
+  );
+  // `mount` failed: nothing can be told apart, so nothing is trusted.
+  expect(check('/Library/Keepwatch/real-tool', null)).toBeUndefined();
+  // A name with a newline (it could hide a mount point from the parser) is refused everywhere.
+  expect(check('/Library/Keepwatch/new\nline', plain)).toBeUndefined();
+  expect(rootControlledPath('/Library/Keepwatch/new\nline', fakeFs(tree))).toBeUndefined();
+});
+
+test('the mount table is read once per check, and only when a check needs it', () => {
+  let reads = 0;
+  const ignored = ownershipCheck(() => {
+    reads++;
+    return mountOut;
+  });
+  expect(reads).toBe(0);
+  expect(ignored('/Library/Keepwatch')).toBe(false);
+  expect(ignored('/Volumes/CAMERA/DCIM')).toBe(true);
+  expect(ignored('/Volumes/CAMERA')).toBe(true);
+  expect(ignored('/Volumes/CAMERAS')).toBe(false);
+  expect(reads).toBe(1);
+  // Linux has no such flag: there it isn't asked for.
+  expect(pathFs('linux').ownershipIgnored).toBeUndefined();
+  expect(pathFs('darwin').ownershipIgnored).toBeFunction();
 });

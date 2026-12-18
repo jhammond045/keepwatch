@@ -52,7 +52,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - keepwatch-agent disk usage follows `rules.disk` too, on agent-only hosts and where the agent fills in a guest's disk.
 - The lab's hosts-up history counts the same hosts as the overview, NAS, router and agent-only hosts included.
 - `keepwatch-agent` binaries no longer read `.env` or `bunfig.toml` from the directory they start in. As root, the
-  agent reads its config and `token_file` only from files root controls, and the token file must be mode 0600.
+  agent reads its config and `token_file` only from files root controls, and the token file must be mode 0600. It
+  checks the open file it reads, not just the path, and on macOS refuses files and tools on a volume that ignores
+  ownership.
 
 ## 0.1.0 (2026-12-11)
 
