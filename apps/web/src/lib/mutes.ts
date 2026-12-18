@@ -1,4 +1,5 @@
 import type { Mute } from '@keepwatch/shared';
+import { ApiError } from '../api/client';
 
 const DAY_MS = 86_400_000;
 
@@ -22,6 +23,14 @@ export function muteLabel(mute: Pick<Mute, 'until' | 'note'>, subject = 'Muted')
     ? ` until ${new Date(mute.until).toLocaleString(undefined, { day: 'numeric', month: 'short' })}`
     : '';
   return [`${subject}${until}`, mute.note].filter(Boolean).join(' · ');
+}
+
+/**
+ * The toast for a mute or unmute that failed: the server's reason when it gave one ("Set an owner password before
+ * muting", "Set in keepwatch.yaml"), else a general line.
+ */
+export function muteErrorText(error: unknown): string {
+  return (error instanceof ApiError && error.detail) || 'Could not change mute';
 }
 
 /** setTimeout's longest delay (~24.8 days). */

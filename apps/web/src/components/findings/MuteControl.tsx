@@ -2,7 +2,7 @@ import type { Mute, MuteInput } from '@keepwatch/shared';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMute, useUnmute } from '../../api/queries';
 import { useAppContext } from '../../context/AppContext';
-import { MUTE_DAYS, type MuteDays, muteDaysLabel, muteLabel, muteUntil } from '../../lib/mutes';
+import { MUTE_DAYS, type MuteDays, muteDaysLabel, muteErrorText, muteLabel, muteUntil } from '../../lib/mutes';
 import { Icon } from '../Icon';
 
 type Target = Pick<MuteInput, 'hostId' | 'findingId'>;
@@ -25,7 +25,7 @@ export function MuteControl({ target, mute, onDone }: { target: Target; mute?: M
   const opener = useRef<HTMLButtonElement>(null);
   /** Set on cancel, so focus goes back to "Mute" once the form is gone. */
   const restoreFocus = useRef(false);
-  const fail = () => showToast('alert', 'Could not change mute');
+  const fail = (error: unknown) => showToast('alert', muteErrorText(error));
 
   useEffect(() => {
     if (open) select.current?.focus();

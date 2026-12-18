@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test';
-import { MUTE_DAYS, muteDaysLabel, muteLabel, muteRefreshDelay, muteUntil, scheduleMuteRefresh } from './mutes';
+import { ApiError } from '../api/client';
+import {
+  MUTE_DAYS,
+  muteDaysLabel,
+  muteErrorText,
+  muteLabel,
+  muteRefreshDelay,
+  muteUntil,
+  scheduleMuteRefresh,
+} from './mutes';
 
 test('offers short mute lengths and turns them into end times', () => {
   const now = Date.parse('2026-12-17T12:00:00Z');
@@ -46,4 +55,11 @@ test('a mute further off than setTimeout allows still refreshes when it ends', (
   expect(refreshed).toBe(1);
   expect(now).toBeGreaterThanOrEqual(Date.parse('2027-02-15T12:00:00Z'));
   expect(waiting).toHaveLength(0);
+});
+
+test("a failed mute says the server's reason when it gave one", () => {
+  const refused = new ApiError(403, '/api/mutes', true, 'Set an owner password before muting');
+  expect(muteErrorText(refused)).toBe('Set an owner password before muting');
+  expect(muteErrorText(new ApiError(502, '/api/mutes'))).toBe('Could not change mute');
+  expect(muteErrorText(new Error('offline'))).toBe('Could not change mute');
 });
