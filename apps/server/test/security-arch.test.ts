@@ -11,6 +11,7 @@ import {
   parseArchAudit,
   parseCheckupdates,
   parseInstalled,
+  updateLimit,
   vercmp,
 } from '../src/security/arch';
 import { scanFindings } from '../src/security/findings';
@@ -543,4 +544,17 @@ test('the update script syncs into a private directory, queries it itself and al
 test('the update script refuses root before it creates or syncs anything', () => {
   const root = script({ id: 'echo 0', checkupdates: sync, pacman: 'echo "pacman $*" >> "$LOG"' });
   expect(root).toMatchObject({ code: 3, stdout: '', log: '', left: [] });
+});
+
+test('update rows are unique per package and bounded in number', () => {
+  expect(() => parseCheckupdates('git 2.52.0-1 -> 2.52.1-1\ngit 2.52.0-1 -> 2.52.1-1\n', [])).toThrow('Duplicate');
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => `pkg${i} 1.0-1 -> 1.1-1`).join('\n');
+  expect(parseCheckupdates(rows(updateLimit), [])).toHaveLength(updateLimit);
+  expect(() => parseCheckupdates(rows(updateLimit + 1), [])).toThrow('Too many updates');
+  // Several fixed advisories for one package are all considered.
+  const risks = [
+    { name: 'openssl', installed: '4.1.1-1', fixed: '4.1.2-1', severity: 'HIGH' as const, advisories: [] },
+    { name: 'openssl', installed: '4.1.1-1', fixed: '4.1.5-1', severity: 'LOW' as const, advisories: [] },
+  ];
+  expect(parseCheckupdates('openssl 4.1.3-1 -> 4.1.5-1', risks)[0]?.security).toBe(true);
 });

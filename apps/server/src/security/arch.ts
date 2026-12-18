@@ -179,6 +179,9 @@ export function parseArchAudit(output: string, installed: Map<string, string>) {
   return { risks: list, truncated };
 }
 
+/** More unique updates than this rejects the answer, so 8 MiB of rows cannot become a huge stored list. */
+export const updateLimit = 10_000;
+
 /**
  * `pacman -Qu` rows against a private copy of the sync databases. The system database is never refreshed. A candidate is
  * a security update only when it reaches an advisory's fixed version and the version it replaces is below it. Without current advisories, pass none: every
@@ -186,7 +189,13 @@ export function parseArchAudit(output: string, installed: Map<string, string>) {
  */
 export function parseCheckupdates(output: string, risks: PackageRisk[]) {
   const fixes = new Map<string, string[]>();
-  for (const risk of risks) if (risk.fixed) fixes.set(risk.name, [...(fixes.get(risk.name) ?? []), risk.fixed]);
+  for (const risk of risks) {
+    if (!risk.fixed) continue;
+    const list = fixes.get(risk.name);
+    if (list) list.push(risk.fixed);
+    else fixes.set(risk.name, [risk.fixed]);
+  }
+  const seen = new Set<string>();
   const updates: PackageUpdate[] = [];
   for (const line of output.trim().split('\n')) {
     if (!line) continue;
@@ -195,6 +204,10 @@ export function parseCheckupdates(output: string, risks: PackageRisk[]) {
     if (rest.length === 1 && rest[0] === '[ignored]') continue;
     if (rest.length || arrow !== '->' || !name.test(pkg) || !version.test(installed) || !version.test(candidate))
       throw new Error('Invalid checkupdates row');
+    // pacman lists each installed package once. More rows than a system has packages is not a real answer.
+    if (seen.has(pkg)) throw new Error('Duplicate checkupdates row');
+    if (seen.size >= updateLimit) throw new Error('Too many updates');
+    seen.add(pkg);
     // checkupdates runs after arch-audit: if the package was upgraded in between, its installed version may already
     // have the fix, and the update is then a plain one.
     const security = (fixes.get(pkg) ?? []).some(
