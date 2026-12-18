@@ -15,7 +15,7 @@ import {
   vercmp,
 } from '../src/security/arch';
 import { scanFindings } from '../src/security/findings';
-import type { Run } from '../src/security/runner';
+import { execute, type Run } from '../src/security/runner';
 import { scanHost } from '../src/security/scan';
 
 // Recorded on an Arch-based host: arch-audit 0.2.0 `--json` (subset) and checkupdates (package names scrubbed).
@@ -565,4 +565,72 @@ test('update rows are unique per package and bounded in number', () => {
     { name: 'openssl', installed: '4.1.1-1', fixed: '4.1.5-1', severity: 'LOW' as const, advisories: [] },
   ];
   expect(parseCheckupdates('openssl 4.1.3-1 -> 4.1.5-1', risks)[0]?.security).toBe(true);
+});
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+const never = new AbortController().signal;
+const env = { PATH: '/usr/bin:/bin' };
+
+test('a local command runs in its own group, and the deadline or a cancel ends its children too', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-runner-'));
+  try {
+    // The shell starts a child and waits: killing only the shell would leave the sleep behind.
+    const background = (file: string) => ['-c', `sleep 30 & echo $! > ${file}; wait`];
+    const late = await execute('sh', background(join(dir, 'a')), env, 300, never);
+    expect(late).toEqual({ code: -1, stdout: '' });
+    await settle();
+    expect(alive(Number(readFileSync(join(dir, 'a'), 'utf8')))).toBe(false);
+
+    const cancel = new AbortController();
+    setTimeout(() => cancel.abort(), 300);
+    expect(await execute('sh', background(join(dir, 'b')), env, 60_000, cancel.signal)).toEqual({
+      code: -1,
+      stdout: '',
+    });
+    await settle();
+    expect(alive(Number(readFileSync(join(dir, 'b'), 'utf8')))).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a local command keeps its exit code and stdout, and too much output is a failure', async () => {
+  expect(await execute('sh', ['-c', 'echo rows; exit 2'], env, 5000, never)).toEqual({ code: 2, stdout: 'rows\n' });
+  expect(await execute('sh', ['-c', 'head -c 17000000 /dev/zero'], env, 5000, never)).toEqual({ code: -1, stdout: '' });
+  expect((await execute('/nonexistent/tool', [], env, 5000, never)).code).toBe(-1);
+});
+
+test('the update script still removes its private directory when the local deadline hits', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-deadline-'));
+  try {
+    const bin = join(dir, 'bin');
+    const temp = join(dir, 'tmp');
+    mkdirSync(bin);
+    mkdirSync(temp);
+    // A sync that hangs, as on a stalled mirror.
+    writeFileSync(join(bin, 'checkupdates'), '#!/bin/sh\nsleep 30\n');
+    chmodSync(join(bin, 'checkupdates'), 0o755);
+    const run = execute(
+      'sh',
+      ['-c', checkupdatesScript, 'checkupdates'],
+      { PATH: `${bin}:/usr/bin:/bin`, TMPDIR: temp },
+      500,
+      never,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(readdirSync(temp)).toHaveLength(1);
+    expect(await run).toEqual({ code: -1, stdout: '' });
+    await settle();
+    expect(readdirSync(temp)).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
