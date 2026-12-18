@@ -139,6 +139,11 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
    sudo install -m 0600 -o root agent.token /etc/keepwatch/agent.token
    ```
 
+   As root the agent trusts its environment, which it can't check: env wins over the file, and `KEEPWATCH_URL`
+   decides where every report, and the bearer token with it, is sent. So whatever starts it must own that
+   environment: the systemd unit or launchd plist (root-owned, as below), with any drop-in or `EnvironmentFile`
+   writable only by root. Don't start the root agent from a shell profile, script or wrapper a user can change.
+
 ### Upgrading a root install from 0.1.0
 
 Before this release the agent read `./keepwatch-agent.yaml` from its working directory, as root too. Now, as root,
