@@ -55,6 +55,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   agent reads its config and `token_file` only from files root controls, and the token file must be mode 0600. It
   checks the open file it reads, not just the path, and on macOS refuses files and tools on a volume that ignores
   ownership.
+- **Upgrading a Linux root install of `keepwatch-agent`:** as root it no longer reads `./keepwatch-agent.yaml`, so a
+  unit that relied on `WorkingDirectory=` (such as `/opt/keepwatch`) restarts into "Set KEEPWATCH_URL". Before you
+  restart it, move the config to `/etc/keepwatch/agent.yaml` (or set `KEEPWATCH_AGENT_CONFIG` in the unit to its
+  absolute path), make sure root owns it and the directories above it and only root can write them, and make
+  `token_file` an absolute path to a file owned by `root:root` with mode 0600. The agent README has the commands.
 
 ## 0.1.0 (2026-12-11)
 

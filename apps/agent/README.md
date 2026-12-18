@@ -139,6 +139,32 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
    sudo install -m 0600 -o root agent.token /etc/keepwatch/agent.token
    ```
 
+### Upgrading a root install from 0.1.0
+
+Before this release the agent read `./keepwatch-agent.yaml` from its working directory, as root too. Now, as root,
+it never does: a unit with `WorkingDirectory=/opt/keepwatch` and the config in `/opt/keepwatch/keepwatch-agent.yaml`
+restarts into "Set KEEPWATCH_URL", and a `token_file` that is relative, or readable by others, stops it too. Before
+you restart it on the new binary:
+
+1. Move the config to `/etc/keepwatch/agent.yaml`, or keep it where it is and set `KEEPWATCH_AGENT_CONFIG` in the
+   unit to its absolute path. Either way root must own the file and every directory above it, and only root may write
+   them (`/opt/keepwatch` included, if it stays there).
+2. Make `token_file` in it an absolute path, to a file owned by `root:root` with mode 0600.
+3. Then reload and restart, and check the log.
+
+```sh
+sudo install -d -m 0755 -o root -g root /etc/keepwatch
+sudo install -m 0644 -o root -g root /opt/keepwatch/keepwatch-agent.yaml /etc/keepwatch/agent.yaml
+sudo install -m 0600 -o root -g root /opt/keepwatch/agent.token /etc/keepwatch/agent.token
+sudoedit /etc/keepwatch/agent.yaml   # token_file: /etc/keepwatch/agent.token (an absolute path)
+sudo systemctl edit --full keepwatch-agent   # Environment=KEEPWATCH_AGENT_CONFIG=/etc/keepwatch/agent.yaml
+sudo systemctl daemon-reload && sudo systemctl restart keepwatch-agent
+journalctl -u keepwatch-agent -n 20
+```
+
+The unit below already sets `KEEPWATCH_AGENT_CONFIG=/etc/keepwatch/agent.yaml`. An install that sets everything in
+the unit's environment (`KEEPWATCH_URL`, `KEEPWATCH_HOST_ID`, `KEEPWATCH_AGENT_TOKEN`) needs no change.
+
 ## systemd unit
 
 `nft`, `iptables-save`, `smartctl` and other users' process names need root. Docker access is root-equivalent too.
