@@ -2,9 +2,20 @@ import type { PackageRisk, PackageUpdate, Risk } from '@keepwatch/shared';
 import { riskOrder } from './parse';
 import type { Run } from './runner';
 
-/** Arch and its derivatives (Manjaro, EndeavourOS, Omarchy) name it in ID or ID_LIKE. */
+/** One os-release value with its quotes removed. As in a shell, a later assignment wins. */
+function osField(release: string, key: string) {
+  let value = '';
+  for (const line of release.split('\n'))
+    if (line.startsWith(`${key}=`)) {
+      const raw = line.slice(key.length + 1).trim();
+      value = /^(["'])(.*)\1$/.exec(raw)?.[2] ?? raw;
+    }
+  return value;
+}
+
+/** Arch and its derivatives (Manjaro, EndeavourOS, Omarchy) are `ID=arch` or list `arch` as an `ID_LIKE` word. */
 export function archLike(release: string) {
-  return /^(?:ID|ID_LIKE)=["']?[^"'\n]*\barch\b/m.test(release);
+  return osField(release, 'ID') === 'arch' || osField(release, 'ID_LIKE').split(/\s+/).includes('arch');
 }
 
 const name = /^[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]{0,127}$/;

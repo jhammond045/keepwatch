@@ -72,6 +72,14 @@ test('Arch and Arch-based releases are detected from ID or ID_LIKE only', () => 
   expect(archLike('ID=debian\nPRETTY_NAME="Debian GNU/Linux 13"\n')).toBe(false);
   expect(archLike('ID=ubuntu\nID_LIKE=debian\nNAME="search arch"\n')).toBe(false);
   expect(archLike('ID=archer\n')).toBe(false);
+  expect(archLike("ID='arch'\n")).toBe(true);
+  expect(archLike('ID=garuda\nID_LIKE="manjaro  arch"\n')).toBe(true);
+  // Exact values and whole words only: a hyphen is not a boundary.
+  expect(archLike('ID=foo-arch\n')).toBe(false);
+  expect(archLike('ID=arch-foo\n')).toBe(false);
+  expect(archLike('ID=debian\nID_LIKE="debian not-arch"\n')).toBe(false);
+  expect(archLike('ID=debian\nID_LIKE="arch-like debian"\n')).toBe(false);
+  expect(archLike('VERSION_ID=arch\nID=debian\n')).toBe(false);
 });
 
 // pacman's own vercmp test suite (test/util/vercmptest.sh), plus leading zeros and separators.
