@@ -220,7 +220,6 @@ test('arch-audit and pacman output fail closed when malformed', () => {
     // Inconsistent fix records.
     bad({ fixed: null }),
     bad({ status: 'Vulnerable' }),
-    bad({ status: 'Unknown' }),
     bad({ fixed: '4.1.1-1' }),
     bad({ fixed: '4.1.0-3' }),
     '[null]',
@@ -230,6 +229,16 @@ test('arch-audit and pacman output fail closed when malformed', () => {
   expect(() => parseInstalled('openssl')).toThrow();
   expect(() => parseInstalled('openssl 1.0 extra')).toThrow();
   expect(() => parseCheckupdates('openssl 1.0 => 1.1', [])).toThrow();
+});
+
+test('an Unknown group with a fixed version is accepted but is not a published fix', () => {
+  // The tracker's shape for AVG-2843 (vim): status Unknown, yet a fixed version.
+  const unknown = { ...fixedOpenssl, name: 'AVG-9002', packages: ['pam'], status: 'Unknown', fixed: '1.7.4-1' };
+  const { risks } = parseArchAudit(JSON.stringify([...JSON.parse(audit), unknown]), installed);
+  const pam = risks.filter((r) => r.name === 'pam');
+  expect(pam.some((r) => r.advisories.includes('CVE-2026-1001'))).toBe(true);
+  expect(pam.every((r) => r.fixed === undefined)).toBe(true);
+  expect(parseCheckupdates('pam 1.7.3-1 -> 1.7.4-1', risks)[0]?.security).toBe(false);
 });
 
 test('arch-audit output is bounded per group and in aggregate, and truncation is reported', () => {

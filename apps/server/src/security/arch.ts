@@ -128,9 +128,10 @@ export function parseArchAudit(output: string, installed: Map<string, string>) {
       !Array.isArray(issues) ||
       !issues.every((id) => text(id, /^CVE-\d{4}-\d{1,8}$/)) ||
       (fixed !== null && fixed !== undefined && !text(fixed, version)) ||
-      // A fixed group names its fix. Unfixed groups have none yet.
+      // A fixed group names its fix. A vulnerable one has none yet. An `Unknown` group may name one (AVG-2843),
+      // but only `Fixed` counts as a published fix below.
       (status === 'Fixed' && typeof fixed !== 'string') ||
-      ((status === 'Vulnerable' || status === 'Unknown') && typeof fixed === 'string')
+      (status === 'Vulnerable' && typeof fixed === 'string')
     )
       throw new Error('Invalid advisory');
     if (status === 'Not affected') continue;
