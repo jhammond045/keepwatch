@@ -534,7 +534,7 @@ actions:
         services: () => [],
         changed: () => {},
       },
-      { ssh },
+      { ssh, ownerLogin: true },
     );
     const watch = new Keepwatch(parseConfig(''), { memory: true });
     const assistant = new Assistant(parseConfig('mode: live'), { dataDir: '', memory: true });
@@ -628,7 +628,7 @@ actions:
           services: () => [],
           changed: () => {},
         },
-        { ssh, reconcileTries: 2, reconcileMs: 1, drainMs: 20 },
+        { ssh, reconcileTries: 2, reconcileMs: 1, drainMs: 20, ownerLogin: true },
       );
     const engine = make();
     const input = { runbookId: 'restart-unit', hostId: 'web1', params: { unit: 'nginx.service' } } as const;

@@ -27,7 +27,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   MCP. A timeout or lost connection leaves the host locked until read-only checks show it settled, or you release
   it. A sample sudoers file allows only the exact commands. Each plan is bound to the address, port, user and host
   key it resolved to, and runs only with the key in `actions.ssh.identity_file` and the known_hosts file in
-  `actions.ssh.known_hosts_file`.
+  `actions.ssh.known_hosts_file`. Planning on SSH hosts needs an owner password (from MCP too), and read-only checks
+  are capped per host and overall.
 - Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
   known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
 - Security scans on Arch Linux and Arch-based hosts: host packages are checked against the Arch Security Team

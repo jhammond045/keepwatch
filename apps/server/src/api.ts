@@ -12,7 +12,7 @@ import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import metadata from '../package.json';
-import { ActionError } from './actions/engine';
+import { ActionError, NO_OWNER } from './actions/engine';
 import { runbookIdSchema } from './actions/types';
 import {
   bearerName,
@@ -284,7 +284,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
       : c.json({ error: 'Action failed' }, 500);
   // Live actions need an owner login: without one, any loopback client could change the lab.
   const ownerless = watch.config.mode === 'live' && !configured;
-  const noOwner = (c: Context) => c.json({ error: 'Set an owner password before using actions' }, 403);
+  const noOwner = (c: Context) => c.json({ error: NO_OWNER }, 403);
   api.get('/api/actions', (c) => {
     try {
       return c.json({ ...watch.actions.view(), schedules: watch.schedules.list() });

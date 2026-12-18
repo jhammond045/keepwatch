@@ -88,6 +88,11 @@ in `actions.ssh.hosts` ([configuration.md](configuration.md#actions)).
 - **Exact commands.** Each step is a fixed argv. Every argument is quoted, so nothing from a plan is read as shell
   syntax, and every parameter is checked against a strict pattern and the host's config first. The plan shows the
   command as it runs, including `sudo -n`, and marks each step that can't be undone.
+- **Owner login first.** Planning on an SSH host logs in there and runs read-only checks, some under `sudo -n`. In a
+  live lab without an owner password, loopback MCP needs no token, so planning on SSH hosts is refused, from MCP and
+  the API alike, as are all actions routes.
+- **Capped checks.** At most one read-only check runs per host at a time and four overall; a few more wait, and past
+  that a plan is refused. A burst of previews can't pile up ssh processes or logins.
 - **Planning only reads.** While planning or checking a host after an unknown result, the SSH executor runs only the
   exact read-only probes the runbooks use (`systemctl show` of two fixed property sets, `docker inspect` of one
   container with a fixed format, `journalctl --disk-usage`), matched argument for argument,

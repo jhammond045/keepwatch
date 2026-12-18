@@ -23,8 +23,10 @@ import type {
   RunStep,
   ServiceSummary,
 } from '@keepwatch/shared';
+import { readPasswordHash } from '../auth';
 import type { Config } from '../config';
 import { createGuestExec } from './guest-exec';
+import { limitProbes, type ProbeLimits } from './probe-limit';
 import { createProxmoxWriter, refusingWriter, rollbackTo, sleep } from './proxmox-writer';
 import { redact } from './redact';
 import { runbooks as allRunbooks } from './runbooks';
@@ -95,6 +97,13 @@ export interface EngineOptions {
   passive?: boolean;
   /** Schedule requests the owner approved in advance (cloud backup, power schedules). Default: none. */
   preApproved?: (plan: ActionPlan) => boolean;
+  /**
+   * Whether an owner password is set. Without one, live planning on SSH hosts is refused (it runs real probes, and
+   * loopback MCP needs no token then), like the HTTP actions routes. Default: read from config.
+   */
+  ownerLogin?: boolean;
+  /** Caps on concurrent read-only SSH probes. Default: `PROBE_LIMITS`. */
+  probeLimits?: ProbeLimits;
 }
 
 interface Planned {
@@ -145,6 +154,18 @@ const redactPlan = (plan: ActionPlan): ActionPlan => ({
 const settledApproval = (approval: Approval): Approval =>
   approval.plan ? { ...approval, plan: redactPlan(approval.plan) } : approval;
 
+/** The HTTP actions routes' refusal without an owner login, word for word. */
+export const NO_OWNER = 'Set an owner password before using actions';
+
+/** True when an owner password is configured and readable. Anything else (unset, unreadable, malformed) is false. */
+function hasOwnerLogin(config: Config) {
+  try {
+    return readPasswordHash(config) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : 'Step failed');
 const noGuest: GuestExec = {
   available: async () => false,
@@ -157,6 +178,9 @@ export class ActionEngine {
   private readonly proxmox: ProxmoxWriter;
   private readonly guest: GuestExec;
   private readonly ssh: HostExec;
+  /** The SSH executor planning and reconciliation probe through: read-only, and capped. */
+  private readonly probes: HostExec;
+  private readonly ownerLogin: boolean;
   private readonly runbooks: RunbookImpl[];
   private readonly now: () => Date;
   private readonly demoStepMs: number;
@@ -204,6 +228,8 @@ export class ActionEngine {
       options.proxmox ?? (pve.enabled ? createProxmoxWriter(pve) : refusingWriter('Proxmox is not configured'));
     this.guest = options.guest ?? (pve.enabled ? createGuestExec(pve) : noGuest);
     this.ssh = options.ssh ?? createSshExec();
+    this.probes = readOnlyExec(limitProbes(this.ssh, options.probeLimits));
+    this.ownerLogin = options.ownerLogin ?? hasOwnerLogin(config);
     this.passive = options.passive ?? false;
     this.preApproved = options.preApproved ?? (() => false);
     if (this.passive) return;
@@ -290,6 +316,9 @@ export class ActionEngine {
   private async livePlan(input: PlanInput): Promise<Omit<Planned, 'createdBy'>> {
     const impl = this.runbooks.find((r) => r.id === input.runbookId);
     if (!impl) throw new ActionError('Unknown runbook', 404);
+    // Planning on an SSH host logs in and runs probes there (`sudo -n` ones too). Without an owner login, loopback
+    // MCP needs no token: refuse, as the HTTP actions routes do. First, before anything else is looked at.
+    if (!this.ownerLogin && this.sshTarget(input.hostId)) throw new ActionError(NO_OWNER, 403);
     const unavailable = impl.describe(this.describeContext()).unavailable;
     if (unavailable) throw new ActionError(unavailable, 409);
     // An SSH host: bind the plan to where its alias resolves now (address, port, user and known host keys). Every
@@ -915,7 +944,7 @@ export class ActionEngine {
       new AbortController().signal,
       log,
       refusingWriter('Planning cannot change anything'),
-      readOnlyExec(this.ssh),
+      this.probes,
     );
     if (!bound) return ctx;
     return { ...ctx, sshTarget: (hostId) => (hostId === bound.hostId ? bound : this.sshTarget(hostId)) };

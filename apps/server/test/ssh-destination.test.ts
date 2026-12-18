@@ -191,7 +191,7 @@ function engine(resolve: () => Promise<SshDestination>, ran: string[] = []) {
       services: () => [],
       changed: () => {},
     },
-    { ssh },
+    { ssh, ownerLogin: true },
   );
 }
 

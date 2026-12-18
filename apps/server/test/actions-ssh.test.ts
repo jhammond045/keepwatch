@@ -370,6 +370,7 @@ test('the engine hands runbooks only configured SSH hosts, and planning only a r
       changed: () => {},
     },
     {
+      ownerLogin: true,
       ssh: {
         resolve: resolved,
         run: async (_t, argv) => {
@@ -439,7 +440,12 @@ esac`,
       services: () => [],
       changed: () => {},
     },
-    { ssh: createSshExec({ ssh, resolve: resolved, settleMs: 1 }), reconcileTries: 1, reconcileMs: 1 },
+    {
+      ssh: createSshExec({ ssh, resolve: resolved, settleMs: 1 }),
+      reconcileTries: 1,
+      reconcileMs: 1,
+      ownerLogin: true,
+    },
   );
   try {
     const input = { runbookId: 'restart-unit', hostId: 'web1', params: { unit: 'nginx.service' } } as const;

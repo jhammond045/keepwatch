@@ -23,7 +23,7 @@ export const runbookIdSchema = z.enum(RUNBOOK_IDS);
 export class ActionError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 403 | 404 | 409 | 501 = 400,
+    readonly status: 400 | 403 | 404 | 409 | 429 | 501 = 400,
   ) {
     super(message);
   }

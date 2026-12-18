@@ -92,7 +92,10 @@ call is logged there.
 ### Actions on plain Linux hosts
 
 `actions.plan` and `actions.request` work the same on hosts in `actions.ssh.hosts`
-([security.md](security.md#ssh-hosts)). These runbook ids run there:
+([security.md](security.md#ssh-hosts)), but only once an owner password is set: planning there logs in to the host
+and runs read-only checks, so without owner login (and so without MCP tokens) `actions.plan` on an SSH host is
+refused, whether or not actions are on. Checks are capped at one at a time per host and four overall, with a short
+queue; past that a plan is refused with "Too many host checks at once". These runbook ids run there:
 
 | `runbookId` | `params` |
 | --- | --- |

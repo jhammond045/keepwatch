@@ -75,6 +75,7 @@ function engine(dataDir: string, reconcile = notSettled, config = sshConfig, now
     },
     {
       runbooks: [unknownRunbook(reconcile)],
+      ownerLogin: true,
       ssh: { resolve: resolved, run: () => Promise.reject(new Error('steps here are fakes')) },
       reconcileTries: 1,
       reconcileMs: 1,

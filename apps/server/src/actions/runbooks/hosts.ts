@@ -82,12 +82,16 @@ export async function hostExec(
   return out.stdout;
 }
 
-/** Read-only probe during planning: complete output or undefined. Never throws. */
+/**
+ * Read-only probe during planning: complete output or undefined. Throws only a refusal the owner should see (too many
+ * probes at once), never for the host's own failure.
+ */
 export async function hostProbe(ctx: ActionContext, target: SshTarget, argv: string[]) {
   try {
     const out = await ctx.ssh.run(target, argv, 30_000);
     return out.exitCode === 0 && !out.truncated ? out.stdout : undefined;
-  } catch {
+  } catch (error) {
+    if (error instanceof ActionError) throw error;
     return undefined;
   }
 }
