@@ -115,11 +115,29 @@ interface ContainerState {
   startedAt: string;
 }
 
-/** One `CONTAINER_FORMAT` line, or undefined when it looks odd. */
+/** Docker's container states, and its RFC 3339 start time (`0001-01-01T00:00:00Z` when never started). */
+const CONTAINER_STATUS = new Set(['created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead']);
+const STARTED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+const CONTAINER_NAME = /^\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+
+/**
+ * One `CONTAINER_FORMAT` line, or undefined unless every field has its documented shape: only checked values reach
+ * the run's log and result.
+ */
 export function containerState(text: string | undefined): ContainerState | undefined {
   const rows = (text ?? '').split('\n').filter((line) => line.trim());
   const [id, slashName, status, startedAt, ...rest] = (rows.length === 1 ? (rows[0] ?? '') : '').trim().split(' ');
-  if (!id || !FULL_CONTAINER_ID.test(id) || !slashName?.startsWith('/') || !status || !startedAt || rest.length) {
+  if (
+    !id ||
+    !FULL_CONTAINER_ID.test(id) ||
+    !slashName ||
+    !CONTAINER_NAME.test(slashName) ||
+    !status ||
+    !CONTAINER_STATUS.has(status) ||
+    !startedAt ||
+    !STARTED_AT.test(startedAt) ||
+    rest.length
+  ) {
     return undefined;
   }
   return { id, name: slashName.slice(1), status, startedAt };

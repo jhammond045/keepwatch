@@ -7,7 +7,15 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ActionEngine, ActionError } from '../src/actions/engine';
 import { CONTAINER_FORMAT, containerState, restartContainer, waits } from '../src/actions/runbooks/containers';
-import { hostWaits, journalSize, restartUnit, VACUUMING, vacuumJournal } from '../src/actions/runbooks/hosts';
+import {
+  hostWaits,
+  journalSize,
+  logLine,
+  restartUnit,
+  unitState,
+  VACUUMING,
+  vacuumJournal,
+} from '../src/actions/runbooks/hosts';
 import { isReadOnly } from '../src/actions/ssh-exec';
 import { type HostExec, type SshTarget, UnknownStateError } from '../src/actions/types';
 import { Assistant } from '../src/assistant';
@@ -206,6 +214,91 @@ describe('vacuum-journal', () => {
   test('describe offers every running SSH host', () => {
     expect(vacuumJournal.describe(lab().ctx).targets).toEqual(['web1', 'vps']);
   });
+
+  test('journal size: a bounded number and unit, nothing else from the host', async () => {
+    const line = (size: string) => `Archived and active journals take up ${size} in the file system.`;
+    for (const [size, want] of [
+      ['0B', '0B'],
+      ['512B', '512B'],
+      ['8.0K', '8.0K'],
+      ['498.1M', '498.1M'],
+      ['3.9G', '3.9G'],
+      ['1.25T', '1.25T'],
+    ] as const)
+      expect(journalSize(line(size))).toBe(want);
+    // Another line before it (a warning on stderr merged in, say) doesn't matter; the size line must be whole.
+    expect(journalSize(`Hint: something\n${line('3.9G')}\n`)).toBe('3.9G');
+    for (const odd of [
+      'hunter2',
+      '12345G',
+      '3.9',
+      '3.9GB',
+      '3.9G;id',
+      '1.234G',
+      'x'.repeat(5000),
+      '$(id)',
+      '-1G',
+      '3,9G',
+    ])
+      expect(journalSize(line(odd)), odd).toBeUndefined();
+    expect(journalSize(`prefix ${line('3.9G')}`)).toBeUndefined();
+    expect(journalSize(`${'x'.repeat(5000)}\n${line('3.9G')}`)).toBeUndefined();
+    // A plan whose probe printed something odd is blocked; the text appears nowhere.
+    const f = lab();
+    f.replies.set('sudo -n journalctl --disk-usage', usage('SECRET-TOKEN-abc'));
+    const planned = await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' });
+    expect(planned.plan.blockers).toEqual(['Cannot read journal size']);
+    expect(JSON.stringify(planned.plan)).not.toContain('SECRET');
+  });
+
+  test('host output in the step log: printable, short lines, at most 20', async () => {
+    expect(logLine(`a\u0000b\u001b[31mc\u00e9`)).toBe('a?b?[31mc?');
+    expect(logLine('x'.repeat(500))).toHaveLength(200);
+    const f = lab();
+    f.replies.set('sudo -n journalctl --disk-usage', (count) => usage(count === 1 ? '3.9G' : '498.1M'));
+    f.replies.set('sudo -n journalctl --vacuum-size=500M', {
+      stdout: Array.from({ length: 50 }, (_, i) => `line ${i} ${'y'.repeat(300)}`).join('\n'),
+    });
+    const planned = await vacuumJournal.plan(f.ctx, 'web1', { size: '500M' });
+    expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: true });
+    const kept = f.logs.filter((l) => l.startsWith('line '));
+    expect(kept).toHaveLength(20);
+    expect(kept[0]).toStartWith('line 30 ');
+    expect(kept.every((l) => l.length <= 200)).toBe(true);
+  });
+});
+
+describe('unit state from systemctl show', () => {
+  test('only plain state words and a job id', () => {
+    expect(unitState('ActiveState=active\nSubState=running\nJob=\n')).toEqual({
+      active: 'active',
+      sub: 'running',
+      job: '',
+    });
+    expect(unitState('ActiveState=activating\nSubState=start-pre\nJob=123\n')).toEqual({
+      active: 'activating',
+      sub: 'start-pre',
+      job: '123',
+    });
+    for (const odd of [
+      'ActiveState=active\nSubState=running\n',
+      'ActiveState=SECRET token\nSubState=running\nJob=\n',
+      `ActiveState=${'a'.repeat(40)}\nSubState=running\nJob=\n`,
+      'ActiveState=active\nSubState=running\nJob=start\n',
+      '',
+    ])
+      expect(unitState(odd), odd).toBeUndefined();
+  });
+
+  test('an odd is-active answer is reported as unknown, not echoed', async () => {
+    const f = lab();
+    f.replies.set('systemctl show --property=LoadState --value -- nginx.service', { stdout: 'loaded\n' });
+    f.replies.set('sudo -n systemctl restart -- nginx.service', {});
+    f.replies.set('systemctl is-active -- nginx.service', { exitCode: 3, stdout: 'SECRET=hunter2 and more\n' });
+    const planned = await restartUnit.plan(f.ctx, 'web1', { unit: 'nginx.service' });
+    expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: false, error: 'nginx.service is unknown' });
+    expect(f.logs.join('\n')).not.toContain('hunter2');
+  });
 });
 
 const ID = 'a'.repeat(64);
@@ -302,6 +395,18 @@ describe('restart-container over SSH', () => {
     await refused(restartContainer.plan(lab().ctx, 'vps', { container: 'app' }), 404);
     expect(restartContainer.describe(lab([]).ctx).targets).toEqual([]);
     expect(containerState(`${ID} /app running x\nmore`)).toBeUndefined();
+    // Every field must have Docker's shape, so nothing else reaches the run's log or result.
+    const T = '2026-12-01T00:00:00.123456789Z';
+    expect(containerState(`${ID} /app running ${T}`)).toEqual({ id: ID, name: 'app', status: 'running', startedAt: T });
+    expect(containerState(`${ID} /app exited 0001-01-01T00:00:00Z`)?.status).toBe('exited');
+    for (const odd of [
+      `${ID} /app running not-a-time`,
+      `${ID} /app SECRET ${T}`,
+      `${ID} /a$b running ${T}`,
+      `${ID} /${'a'.repeat(200)} running ${T}`,
+      `${ID.slice(1)} /app running ${T}`,
+    ])
+      expect(containerState(odd), odd).toBeUndefined();
   });
 });
 

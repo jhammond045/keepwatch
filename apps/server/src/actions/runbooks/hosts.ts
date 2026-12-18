@@ -29,6 +29,18 @@ export const hostWaits = { unitMs: 3_000 };
 const up = (host: HostDetail) => host.status !== 'down' && host.status !== 'unknown';
 const lines = (text: string) => text.split('\n').filter((line) => line.trim() !== '');
 
+/** Most host lines a step keeps, and how long each may be. */
+const LOG_LINES = 20;
+const LOG_CHARS = 200;
+/**
+ * A host output line as the step log keeps it: printable ASCII only, cut short. The log is redacted too (engine), but
+ * a host can print anything, so nothing long or binary reaches run history.
+ */
+export const logLine = (line: string) => {
+  const clean = line.replace(/[^\x20-\x7e]/g, '?').trim();
+  return clean.length > LOG_CHARS ? `${clean.slice(0, LOG_CHARS - 1)}…` : clean;
+};
+
 /** Running Keepwatch hosts that are listed in `actions.ssh.hosts` (and pass `ok`). */
 export function sshHosts(ctx: DescribeContext, ok: (target: SshTarget) => boolean = () => true) {
   return ctx
@@ -62,10 +74,10 @@ export async function hostExec(
 ) {
   const out = await ctx.ssh.run(target, argv, timeoutMs);
   if (complete && out.truncated) throw new Error(`${argv[0]} output too long to check`);
-  for (const line of [...lines(out.stdout), ...lines(out.stderr)]) ctx.log(line);
+  for (const line of [...lines(out.stdout), ...lines(out.stderr)].slice(-LOG_LINES)) ctx.log(logLine(line));
   if (out.exitCode !== 0) {
-    const last = lines(out.stderr).at(-1) ?? lines(out.stdout).at(-1) ?? '';
-    throw new Error(`${argv[0]} exited ${out.exitCode}${last ? `: ${last}` : ''}`);
+    const last = lines(out.stderr).at(-1) ?? lines(out.stdout).at(-1);
+    throw new Error(`${argv[0]} exited ${out.exitCode}${last ? `: ${logLine(last)}` : ''}`);
   }
   return out.stdout;
 }
@@ -177,6 +189,23 @@ const choices = (target: SshTarget) => [...target.units, ...target.userUnits.map
 /** States in which systemd is still working on the unit. */
 const MOVING = new Set(['activating', 'deactivating', 'reloading', 'refreshing']);
 
+/** systemd state names (`active`, `start-pre`) and job ids: anything else is not a state we read. */
+const STATE_WORD = /^[a-z][a-z-]{0,31}$/;
+const JOB_ID = /^(?:\d{1,10})?$/;
+
+/**
+ * `systemctl show --property=ActiveState,SubState,Job` → the unit's state, or undefined unless every value is a plain
+ * state word (and the job an id or empty), so nothing else from the host reaches the run's log.
+ */
+export function unitState(text: string | undefined) {
+  const found = properties(text);
+  const active = found.get('ActiveState') ?? '';
+  const sub = found.get('SubState') ?? '';
+  const job = found.get('Job');
+  if (!STATE_WORD.test(active) || !STATE_WORD.test(sub) || job === undefined || !JOB_ID.test(job)) return;
+  return { active, sub, job };
+}
+
 /** `systemctl show` output → its properties. */
 export const properties = (text: string | undefined) =>
   new Map(
@@ -226,11 +255,11 @@ export const restartUnit: RunbookImpl = {
     const state = read([...systemctl, 'show', '--property=ActiveState,SubState,Job', '--', unit]);
     /** Settled when systemd has no job queued for the unit and it isn't between states. */
     const reconcile = async (run: ActionContext): Promise<Reconciled> => {
-      const found = properties(await hostProbe(run, target, state));
-      const active = found.get('ActiveState');
-      if (!active || !found.has('Job')) return { settled: false, note: 'cannot read the service' };
-      run.log(`ActiveState=${active} SubState=${found.get('SubState') ?? ''} Job=${found.get('Job')}`);
-      const settled = !found.get('Job') && !MOVING.has(active);
+      const found = unitState(await hostProbe(run, target, state));
+      if (!found) return { settled: false, note: 'cannot read the service' };
+      const { active, sub, job } = found;
+      run.log(`ActiveState=${active} SubState=${sub} Job=${job}`);
+      const settled = !job && !MOVING.has(active);
       return { settled, note: settled ? `${unit} is ${active}` : `${unit} is still ${active}` };
     };
     const steps: ExecStep[] = [
@@ -240,7 +269,8 @@ export const restartUnit: RunbookImpl = {
         'Check it is active',
         check,
         (out, run) => {
-          const status = out.stdout.trim() || 'unknown';
+          const said = out.stdout.trim();
+          const status = STATE_WORD.test(said) ? said : 'unknown';
           run.log(status);
           if (out.exitCode !== 0 || status !== 'active') throw new Error(`${unit} is ${status}`);
         },
@@ -283,8 +313,12 @@ const vacuumInfo: Runbook = {
   snapshot: false,
 };
 
-/** "Archived and active journals take up 1.2G in the file system." → "1.2G". */
-export const journalSize = (text: string | undefined) => /take up (\S+) in the file system/.exec(text ?? '')?.[1];
+/**
+ * "Archived and active journals take up 1.2G in the file system." → "1.2G". Only a bounded number and unit
+ * (systemd's `format_bytes`: 512B, 8.0K, 1.2G): anything else on that line is dropped, never stored.
+ */
+const JOURNAL_SIZE = /^Archived and active journals take up (\d{1,4}(?:\.\d{1,2})?[BKMGTPE]) in the file system\.?$/m;
+export const journalSize = (text: string | undefined) => JOURNAL_SIZE.exec((text ?? '').slice(0, 4096))?.[1];
 
 export const vacuumJournal: RunbookImpl = {
   id: 'vacuum-journal',
