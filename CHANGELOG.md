@@ -78,6 +78,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `keepwatch-agent` binaries no longer read `.env` or `bunfig.toml` from the directory they start in. As root, the
   agent reads its config and `token_file` only from files root controls, and the token file must be mode 0600.
 - Flapping counts confirmed up/down changes saved with their exact time, not per-minute samples.
+  The new `check_status` table starts empty, so for the first 24 h after upgrading flapping has no history and
+  can't fire.
 
 ## 0.1.0 (2026-12-11)
 
