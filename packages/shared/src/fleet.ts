@@ -360,3 +360,19 @@ export interface FleetAppsState {
   /** `fleet.editor_url`: opens a folder in an editor, with `{host}` and `{path}`. Unset: the web app's default. */
   editorUrl?: string;
 }
+
+/** Every word an app can be found by: names, aliases, units and containers, folders, T3 Code titles, endpoints. */
+export function appWords(app: FleetAppView): string[] {
+  return [
+    app.id,
+    app.name,
+    ...app.aliases,
+    app.description ?? '',
+    ...app.code.flatMap((c) => [c.label, c.t3?.title ?? '', ...c.copies.flatMap((p) => [p.path, p.t3?.title ?? ''])]),
+    ...app.deployments.flatMap((d) => [
+      d.name,
+      ...d.hosts.flatMap((h) => [h.hostId, ...h.components.flatMap((c) => [c.name ?? '', c.path ?? ''])]),
+      ...d.endpoints.map((e) => e.url ?? `${e.host}:${e.port}`),
+    ]),
+  ].filter(Boolean);
+}

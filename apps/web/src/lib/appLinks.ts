@@ -1,12 +1,13 @@
-import type {
-  AppCodeCopy,
-  AppSuggestionLink,
-  FleetApplication,
-  FleetAppsState,
-  FleetAppView,
-  FleetCodeLink,
-  FleetComponent,
-  FleetInventory,
+import {
+  type AppCodeCopy,
+  type AppSuggestionLink,
+  appWords,
+  type FleetApplication,
+  type FleetAppsState,
+  type FleetAppView,
+  type FleetCodeLink,
+  type FleetComponent,
+  type FleetInventory,
 } from '@keepwatch/shared';
 
 /** Opens a folder over SSH in VS Code. Keepwatch's `fleet.editor_url` or this browser's own setting replace it. */
@@ -79,22 +80,6 @@ export function copyLinks(copy: AppCodeCopy, template: string, viewerHost?: stri
 }
 
 /* ---------------------------------------------------------------- search */
-
-/** Every word an app can be found by: names, aliases, units and containers, folders, T3 Code titles. */
-export function appWords(app: FleetAppView): string[] {
-  return [
-    app.id,
-    app.name,
-    ...app.aliases,
-    app.description ?? '',
-    ...app.code.flatMap((c) => [c.label, c.t3?.title ?? '', ...c.copies.flatMap((p) => [p.path, p.t3?.title ?? ''])]),
-    ...app.deployments.flatMap((d) => [
-      d.name,
-      ...d.hosts.flatMap((h) => [h.hostId, ...h.components.flatMap((c) => [c.name ?? '', c.path ?? ''])]),
-      ...d.endpoints.map((e) => e.url ?? `${e.host}:${e.port}`),
-    ]),
-  ].filter(Boolean);
-}
 
 /** Apps whose words contain every term of the query, best (name or alias) matches first. */
 export function searchFleetApps(apps: FleetAppView[], query: string): FleetAppView[] {
