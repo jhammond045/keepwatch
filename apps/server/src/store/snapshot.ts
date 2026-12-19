@@ -6,7 +6,11 @@ import {
   security as demoSecurity,
   mutes as demoStartMutes,
 } from '@keepwatch/fixtures/api';
-import { fleet as demoFleet, fleetProposal as demoFleetProposal } from '@keepwatch/fixtures/fleet';
+import {
+  discovery as demoDiscovery,
+  fleet as demoFleet,
+  fleetProposal as demoFleetProposal,
+} from '@keepwatch/fixtures/fleet';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
   ActionPlan,
@@ -237,7 +241,9 @@ export class Keepwatch {
     // Demo edits last for this process only, like demo mutes.
     this.inventory = new InventoryStore(dataDir, config.mode === 'demo' || option.memory, {
       seed: config.fleet.inventory,
+      discovery: config.fleet.discovery,
       demo: config.mode === 'demo' ? demoFleet : undefined,
+      demoDiscovery: config.mode === 'demo' ? demoDiscovery() : undefined,
     });
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory, history.log_lines, history.logs / DAY);

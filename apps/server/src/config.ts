@@ -364,8 +364,11 @@ const configSchema = z
       .prefault({}),
     /** How long metrics, checks, collector runs and logs are kept. */
     history: historySchema.prefault({}),
-    /** Fleet map: an optional YAML or JSON inventory that seeds the editor until the first save. */
-    fleet: z.strictObject({ inventory: path.optional() }).prefault({}),
+    /**
+     * Fleet map: an optional YAML or JSON inventory that seeds the editor until the first save, and an optional
+     * discovery feed (docs/discovery.md).
+     */
+    fleet: z.strictObject({ inventory: path.optional(), discovery: path.optional() }).prefault({}),
     apps: z.array(appInput).default([]),
     /** Findings or hosts to keep out of Needs you and alerts. */
     mutes: z.array(muteConfig).max(500).default([]),

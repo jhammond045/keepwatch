@@ -19,6 +19,13 @@ lab.
 Select a card to open the inspector. It shows the host's status, metrics and interfaces when a collector reports it,
 and edits the device's name, kind, location, uplink, plan and notes. **Interfaces** come from keepwatch-agent.
 
+## Discovery and the inbox
+
+A [discovery feed](discovery.md) adds network observations, services and apps from a program of your own. Unclaimed
+observations wait in **Inbox**, where you associate each with a device, add it as a new device or ignore it. A device
+can own several observations through its `sources`. Prefer an agent host ID or a Compose project over copying
+observed properties: addresses and reported names change.
+
 ## Saving
 
 Every save is a numbered revision in `inventory.db` in the data dir. **History** lists the last 100 revisions, and

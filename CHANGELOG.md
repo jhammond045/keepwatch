@@ -41,6 +41,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - MCP tools for the fleet map: `inventory.list` and `plans.diff` read the inventory and its plan, and
   `inventory.propose` (off by default, HTTP only, needs an owner password) queues a whole new document for the owner
   to approve or dismiss under Fleet map → History. A proposal made from an older revision can't be approved.
+- Fleet map discovery: `fleet.discovery` reads a JSON feed from a program of your own (network observations,
+  services, apps). Unclaimed observations wait in the map's Inbox, to associate with a device, add or ignore, and two
+  devices can be merged. `inventory.list` includes observations unless asked not to.
 - TP-Link Deco collector: reads the mesh, LAN clients, WAN address and UPnP mappings over the Deco's local web
   API. Read-only.
 - Mute a finding or a whole host, for 1, 7 or 30 days or until unmuted, with an optional note. Muted findings leave

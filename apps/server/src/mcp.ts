@@ -100,14 +100,19 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
     'inventory.list',
     {
       description:
-        'Read the fleet map inventory document and its revision. Device IDs are Keepwatch host IDs. Preserve existing fields when proposing a change.',
-      inputSchema: none,
+        'Read the fleet map inventory document, its revision and discovery observations. Device IDs are Keepwatch host IDs. A device claims an observation by listing its ID in device.sources. Preserve existing fields when proposing a change.',
+      inputSchema: z.strictObject({ observations: z.boolean().default(true) }),
       annotations: annotations('inventory.list'),
     },
-    guard('inventory.list', async () => {
+    guard('inventory.list', async ({ observations }) => {
       if (!watch.inventory) return failure('Inventory unavailable');
       const state = await watch.inventory.state(false);
-      return result({ revision: state.revision, inventory: inventoryDocument(state), warnings: state.warnings });
+      return result({
+        revision: state.revision,
+        inventory: inventoryDocument(state),
+        observations: observations ? state.observations : undefined,
+        warnings: state.warnings,
+      });
     }),
   );
   server.registerTool(
@@ -128,7 +133,7 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
     'inventory.propose',
     {
       description:
-        'Submit an entire edited inventory.list document for owner review. Reuse the current revision and all unchanged fields. Use applications for service groups and locations for rooms. This changes no infrastructure.',
+        'Submit an entire edited inventory.list document for owner review. Reuse the current revision and all unchanged fields. To merge devices, move their source IDs, update references and remove the duplicate. Use applications for service groups and locations for rooms. This changes no infrastructure.',
       inputSchema: z.strictObject({
         revision: z.number().int().positive(),
         message: z.string().trim().min(1).max(160),

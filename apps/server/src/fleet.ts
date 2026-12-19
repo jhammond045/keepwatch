@@ -54,6 +54,7 @@ const schema = z.strictObject({
   serviceNames: z.record(label, label).optional(),
   locations: z.array(z.array(label).min(1).max(12)).optional(),
   links: z.array(z.strictObject({ id, from: id, to: id, label, planned: z.boolean().optional() })).optional(),
+  ignored: z.array(label).optional(),
   devices: z.array(mappedDevice).default([]),
   applications: z.array(application).default([]),
 });

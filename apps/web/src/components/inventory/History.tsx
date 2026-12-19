@@ -22,7 +22,7 @@ function changes(before: FleetInventory, after: FleetInventory) {
         );
     }
   }
-  for (const field of ['locations', 'serviceNames'] as const)
+  for (const field of ['ignored', 'locations', 'serviceNames'] as const)
     if (JSON.stringify(before[field]) !== JSON.stringify(after[field]))
       lines.push(`${field} → ${JSON.stringify(after[field] ?? [])}`);
   return lines.join('\n\n') || 'No changes';

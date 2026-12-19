@@ -1,25 +1,32 @@
 /**
  * Fleet map inventory, kept in its own `inventory.db` in the data dir (mode 0600): numbered revisions of the
- * editable document, the last 100 kept. Separate from `keepwatch.db` so it can be backed up, reset or dropped
+ * editable document, the last 100 kept, and what discovery observed in the last 90 days. Separate from `keepwatch.db` so it can be backed up, reset or dropped
  * without touching history, and so a save never waits on collector writes.
  */
 import { Database } from 'bun:sqlite';
 import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FleetInventory, InventoryState } from '@keepwatch/shared';
+import type { FleetInventory, FleetObservation, InventoryState } from '@keepwatch/shared';
 import { readSeed, validateInventory } from '../fleet';
+import { type DiscoveryFeed, readDiscovery } from './discovery';
 
 /** A save that started from an older revision than the latest. */
 export class InventoryConflict extends Error {}
 
 export const maxInventoryBytes = 224 * 1024;
 const keepRevisions = 100;
+const keepObservationsMs = 90 * 24 * 3600 * 1000;
+const maxObservations = 5000;
 
 export interface InventoryOptions {
   /** YAML or JSON file read until the first save. */
   seed?: string;
+  /** JSON discovery feed, read on each request (`fleet.discovery`). */
+  discovery?: string;
   /** In demo mode: the fixture document, used the same way. */
   demo?: FleetInventory;
+  /** In demo mode: a fixture discovery feed, in place of the file. */
+  demoDiscovery?: DiscoveryFeed;
 }
 
 export class InventoryStore {
@@ -44,7 +51,9 @@ export class InventoryStore {
       CREATE TABLE IF NOT EXISTS versions(
         revision INTEGER PRIMARY KEY, at INTEGER NOT NULL, author TEXT NOT NULL, message TEXT NOT NULL,
         body TEXT NOT NULL
-      );`);
+      );
+      CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, seen INTEGER NOT NULL, body TEXT NOT NULL);`);
+    if (options.demoDiscovery) this.observe(options.demoDiscovery.observations);
   }
 
   close() {
@@ -88,6 +97,37 @@ export class InventoryStore {
       .immediate();
   }
 
+  /** Records observations; an older sighting never replaces a newer one. Drops any not seen for 90 days. */
+  observe(items: FleetObservation[], now = Date.now()) {
+    const write = this.db.prepare(
+      'INSERT INTO observations VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen,body=excluded.body WHERE excluded.seen>observations.seen',
+    );
+    this.db.transaction(() => {
+      for (const item of items) write.run(item.id, item.seen, JSON.stringify(item));
+      this.db.run('DELETE FROM observations WHERE seen<?', [now - keepObservationsMs]);
+    })();
+  }
+
+  observations(): FleetObservation[] {
+    return this.db
+      .query<{ body: string }, [number]>('SELECT body FROM observations ORDER BY seen DESC, id LIMIT ?')
+      .all(maxObservations)
+      .map((r) => JSON.parse(r.body));
+  }
+
+  /** The feed's services and apps, after recording its observations. Undefined, with a warning, when unusable. */
+  private async discovered(warnings: string[]): Promise<DiscoveryFeed | undefined> {
+    if (this.options.demoDiscovery) return this.options.demoDiscovery;
+    if (!this.options.discovery) return;
+    try {
+      const feed = await readDiscovery(this.options.discovery);
+      this.observe(feed.observations);
+      return feed;
+    } catch {
+      warnings.push('Discovery feed missing, invalid or over ten minutes old.');
+    }
+  }
+
   async state(editable: boolean): Promise<InventoryState> {
     const current = this.latest();
     const empty: FleetInventory = { devices: [], applications: [] };
@@ -104,6 +144,16 @@ export class InventoryStore {
       )
       .all()
       .map((row) => ({ ...row, at: new Date(row.at).toISOString() }));
-    return { ...document, revision: current?.revision ?? 0, history, warnings, editable };
+    const feed = await this.discovered(warnings);
+    return {
+      ...document,
+      revision: current?.revision ?? 0,
+      history,
+      warnings,
+      editable,
+      observations: this.observations(),
+      discoveredServices: feed?.services,
+      discoveredApps: feed?.apps,
+    };
   }
 }
