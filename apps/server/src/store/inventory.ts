@@ -150,14 +150,20 @@ export class InventoryStore {
     );
   }
 
-  /** Newest first, seen in the last 90 days. */
+  /**
+   * Newest first, seen in the last 90 days. A Deco client's access point is dropped once it expires or a later Deco
+   * poll no longer reported the client, so a roamed or departed client never keeps an old association.
+   */
   observations(now = Date.now()): FleetObservation[] {
-    return this.db
+    const list: FleetObservation[] = this.db
       .query<{ body: string }, [number, number]>(
         'SELECT body FROM observations WHERE seen>=? ORDER BY seen DESC, id LIMIT ?',
       )
       .all(now - keepObservationsMs, maxObservations)
       .map((r) => JSON.parse(r.body));
+    const lastPoll = list.reduce((time, o) => (o.source === 'Deco' ? Math.max(time, o.seen) : time), 0);
+    for (const o of list) if (o.expires && (o.expires < now || o.seen < lastPoll)) delete o.via;
+    return list;
   }
 
   /**

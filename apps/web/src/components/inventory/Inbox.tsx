@@ -12,7 +12,7 @@ export function Inbox({ state, list, save }: { state: InventoryState; list: Mach
       {d.label}
     </option>
   ));
-  const pending = unassigned(state);
+  const pending = unassigned(state, list);
   return (
     <div className="iv-panel">
       <h3>Discoveries · {pending.length}</h3>

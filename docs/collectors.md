@@ -246,6 +246,8 @@ When the modem can't be read, Settings says why (see [the error list](#collector
 Keepwatch reads a TP-Link Deco mesh over the main Deco's local web API, the one its web page at `/webpages/` uses.
 Each run logs in, reads the Deco list, WAN address, CPU and the client list, and logs out. It only reads: it never
 changes a setting. The main Deco shows as the router on the network map, and other Decos show as devices linked to it.
+For the [fleet map](fleet-map.md), the same session also reads the client list of each online Deco, to learn which
+unit each Wi-Fi client is connected to. That is one extra read per Deco per run.
 
 Sign-in is the Deco owner password. Deco uses one admin account (`admin`), so the username is optional.
 

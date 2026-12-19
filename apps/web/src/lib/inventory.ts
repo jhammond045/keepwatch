@@ -52,9 +52,13 @@ export function mergeDevices(state: FleetInventory, source: string, target: stri
       .filter((l) => l.from !== l.to),
   };
 }
-/** Observations no device claims and nobody ignored. */
-export function unassigned(state: InventoryState) {
-  const used = new Set([...state.devices.flatMap((d) => [d.id, ...(d.sources ?? [])]), ...(state.ignored ?? [])]);
+/** Observations no device claims and nobody ignored. `known` holds reported host IDs, which need no claiming. */
+export function unassigned(state: InventoryState, known: { id: string }[] = []) {
+  const used = new Set([
+    ...state.devices.flatMap((d) => [d.id, ...(d.sources ?? [])]),
+    ...(state.ignored ?? []),
+    ...known.map((k) => k.id),
+  ]);
   return state.observations.filter((o) => !used.has(o.id));
 }
 /** Moves a service into `group`, taking it out of (or excluding it from) the others on that device. */

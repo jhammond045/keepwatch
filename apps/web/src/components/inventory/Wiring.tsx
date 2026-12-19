@@ -39,6 +39,13 @@ export function wiringData(list: Machine[], links: InventoryState['links'], plan
         planned: d.planned || !!d.plan?.via || !!d.plan?.medium,
       });
     }
+  // A Deco access point association, unless the inventory pins another uplink.
+  if (!isolated)
+    for (const d of list)
+      for (const o of d.observations ?? []) {
+        if (o.source === 'Deco' && o.medium === 'Wi-Fi' && o.via && ids.has(o.via) && d.via !== o.via && !d.plan?.via)
+          wires.push({ from: o.via, to: d.id, label: 'Wi-Fi', target: { type: 'device', id: d.id } });
+      }
   if (planned)
     for (const d of list)
       for (const g of d.groups) {

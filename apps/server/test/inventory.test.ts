@@ -143,3 +143,29 @@ test('in live mode without an owner password the inventory is read-only', async 
     await watch.close();
   }
 });
+
+test('a Deco access point association lapses when it expires or a later poll leaves the client out', () => {
+  const store = new InventoryStore('', true);
+  try {
+    const now = 1_000_000;
+    const client = { source: 'Deco', medium: 'Wi-Fi', via: 'deco:ap' };
+    store.observe(
+      [
+        { ...client, id: 'lan:fresh', seen: now, expires: now + 60_000 },
+        { ...client, id: 'lan:gone', seen: now - 600_000, expires: now + 60_000 },
+        { ...client, id: 'lan:expired', seen: now, expires: now - 1 },
+        { id: 'deco:ap2', source: 'Deco', via: 'deco:ap', seen: now },
+      ],
+      now,
+    );
+    const via = Object.fromEntries(store.observations(now).map((o) => [o.id, o.via]));
+    expect(via).toEqual({
+      'lan:fresh': 'deco:ap',
+      'lan:gone': undefined,
+      'lan:expired': undefined,
+      'deco:ap2': 'deco:ap',
+    });
+  } finally {
+    store.close();
+  }
+});

@@ -267,7 +267,7 @@ export function FleetPage() {
             </>
           )}
           <button type="button" onClick={() => open('inbox')}>
-            Inbox · {unassigned(state).length}
+            Inbox · {unassigned(state, all).length}
           </button>
           <button type="button" onClick={() => open('history')}>
             History

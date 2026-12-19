@@ -44,6 +44,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Fleet map discovery: `fleet.discovery` reads a JSON feed from a program of your own (network observations,
   services, apps). Unclaimed observations wait in the map's Inbox, to associate with a device, add or ignore, and two
   devices can be merged. `inventory.list` includes observations only when asked (`observations: true`).
+- Fleet map Wi-Fi: the Deco collector reports each LAN client, and which Deco unit each Wi-Fi client is connected to,
+  as fleet map observations. Claimed clients get a Wi-Fi link to their unit in Wiring. This adds one read per online
+  Deco per run.
 - TP-Link Deco collector: reads the mesh, LAN clients, WAN address and UPnP mappings over the Deco's local web
   API. Read-only.
 - Mute a finding or a whole host, for 1, 7 or 30 days or until unmuted, with an optional note. Muted findings leave
