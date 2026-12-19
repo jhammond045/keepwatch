@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseFleet, readSeed } from '../src/fleet';
+import { fleet as demoFleet } from '@keepwatch/fixtures/fleet';
+import { parseFleet, readSeed, validateInventory } from '../src/fleet';
 
 test('unmanaged equipment, paths and moves need no collector', () => {
   const config = parseFleet(`devices:
@@ -59,4 +60,24 @@ test('a seed file that is missing or invalid gives a warning without its path', 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('the seed is read bounded, from a regular file, never through a symlink', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-fleet-'));
+  try {
+    const file = join(dir, 'inventory.yaml');
+    await writeFile(file, `# ${'x'.repeat(600 * 1024)}\ndevices: []`);
+    expect(await readSeed(file)).toEqual({ warnings: ['Inventory file unavailable or invalid.'] });
+    await writeFile(file, 'devices: [{id: a}]');
+    const link = join(dir, 'link.yaml');
+    await symlink(file, link);
+    expect((await readSeed(link)).inventory).toBeUndefined();
+    expect((await readSeed(dir)).inventory).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the demo inventory is valid, so demo edits can be saved', () => {
+  expect(() => validateInventory(demoFleet)).not.toThrow();
 });

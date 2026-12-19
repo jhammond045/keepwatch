@@ -330,6 +330,8 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     const input = inventorySave.safeParse(await json(c.req.raw));
     if (!input.success) return c.json(invalid, 400);
     try {
+      // A save against revision 0 must not slip under a seed nobody has read yet.
+      await watch.inventory.seed();
       watch.inventory.save(input.data.revision, input.data.inventory, input.data.message, 'owner');
     } catch (e) {
       if (e instanceof InventoryConflict) return c.json({ error: e.message }, 409);

@@ -23,6 +23,10 @@ export const fleet: FleetInventory = {
     },
     { id: 'pve', kind: 'host', location: rack, via: 'rack-switch', medium: 'Ethernet' },
     { id: 'nas', kind: 'storage', location: rack, via: 'rack-switch', medium: 'Ethernet' },
+    // Guests on pve that run the demo applications.
+    { id: 'media', kind: 'host', location: rack },
+    { id: 'home', kind: 'host', location: rack },
+    { id: 'devbox', kind: 'host', location: rack },
     {
       id: 'cams',
       kind: 'device',

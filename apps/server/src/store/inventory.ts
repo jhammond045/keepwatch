@@ -7,18 +7,19 @@ import { Database } from 'bun:sqlite';
 import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FleetInventory, InventoryState } from '@keepwatch/shared';
-import { readSeed, validateInventory } from '../fleet';
+import { maxInventoryBytes, readSeed, validateInventory } from '../fleet';
 
 /** A save that started from an older revision than the latest. */
 export class InventoryConflict extends Error {}
 
-export const maxInventoryBytes = 224 * 1024;
+export { maxInventoryBytes };
+
 const keepRevisions = 100;
 
 export interface InventoryOptions {
-  /** YAML or JSON file read until the first save. */
+  /** YAML or JSON file imported as revision 1 the first time the map is read. */
   seed?: string;
-  /** In demo mode: the fixture document, used the same way. */
+  /** In demo mode: the fixture document, imported the same way. */
   demo?: FleetInventory;
 }
 
@@ -88,16 +89,31 @@ export class InventoryStore {
       .immediate();
   }
 
+  /**
+   * The first read of an empty store imports the seed (or the demo document) as revision 1, so every editor and
+   * proposal starts from a stored revision and a seed file that changes later can't slip under a revision-0 save.
+   * A seed that can't be read is not imported; the map stays empty with a warning until it can.
+   */
+  async seed(): Promise<string[]> {
+    if (this.latest() || (!this.options.demo && !this.options.seed)) return [];
+    const seed = this.options.demo ? { inventory: this.options.demo, warnings: [] } : await readSeed(this.options.seed);
+    if (!seed.inventory) return seed.warnings;
+    const body = JSON.stringify(validateInventory(seed.inventory));
+    if (Buffer.byteLength(body) > maxInventoryBytes) return ['Inventory file unavailable or invalid.'];
+    this.db
+      .transaction(() => {
+        if (this.latest()) return;
+        const message = this.options.demo ? 'Demo inventory' : 'Imported inventory file';
+        this.db.run('INSERT INTO versions VALUES (?,?,?,?,?)', [1, Date.now(), 'seed', message, body]);
+      })
+      .immediate();
+    return seed.warnings;
+  }
+
   async state(editable: boolean): Promise<InventoryState> {
+    const warnings = await this.seed();
     const current = this.latest();
-    const empty: FleetInventory = { devices: [], applications: [] };
-    let document = current ? (JSON.parse(current.body) as FleetInventory) : (this.options.demo ?? empty);
-    const warnings: string[] = [];
-    if (!current && !this.options.demo && this.options.seed) {
-      const seed = await readSeed(this.options.seed);
-      document = seed.inventory ?? empty;
-      warnings.push(...seed.warnings);
-    }
+    const document: FleetInventory = current ? JSON.parse(current.body) : { devices: [], applications: [] };
     const history = this.db
       .query<{ revision: number; at: number; author: string; message: string }, []>(
         'SELECT revision,at,author,message FROM versions ORDER BY revision DESC',

@@ -28,13 +28,15 @@ document. **Import YAML or JSON** previews the differences before replacing it. 
 notes, so keep them out of public repositories.
 
 In live mode, editing needs an owner password; without one the map is read-only. In demo mode the map starts from the
-demo lab's inventory and edits last until restart. Back up `inventory.db` with SQLite's online backup, or copy it
+demo lab's inventory (revision 1) and edits last until restart. Back up `inventory.db` with SQLite's online backup, or copy it
 with Keepwatch stopped.
 
 ## Seed it from a file
 
-Point `fleet.inventory` at a YAML or JSON file to fill the map before its first save. After that the saved revisions
-win, and the file is no longer read. Restart Keepwatch after changing the path. Use a path the server can read, and
+Point `fleet.inventory` at a YAML or JSON file to fill the map. The first time the map is read, the file is imported
+as revision 1 (author `seed`). After that the saved revisions win, and the file is no longer read. A file that is
+missing, invalid, not a regular file, a symlink, or over 448 KB is not imported: the map shows a warning and tries
+again on the next read. Restart Keepwatch after changing the path. Use a path the server can read, and
 mount the file read-only in Docker.
 
 ```yaml

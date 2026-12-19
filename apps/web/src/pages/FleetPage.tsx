@@ -27,7 +27,7 @@ const fallback: InventoryState = {
   editable: false,
 };
 /** The browser demo has no server to save to, so it shows the fixture read-only. */
-const browserDemo: InventoryState = { ...fallback, ...demoFleet };
+const browserDemo: InventoryState = { ...fallback, ...demoFleet, revision: 1 };
 export function FleetPage() {
   const qc = useQueryClient();
   const hosts = useHosts(),

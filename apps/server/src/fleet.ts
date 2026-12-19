@@ -2,10 +2,10 @@
  * Fleet map inventory: the schema every revision, import and seed file must pass, plus the reference checks zod
  * can't express (unique IDs, known hosts, no uplink cycles today or in the plan).
  */
-import { readFile } from 'node:fs/promises';
 import type { FleetInventory } from '@keepwatch/shared';
 import { parse } from 'yaml';
 import { z } from 'zod';
+import { readBoundedFile } from './files';
 
 const label = z.string().trim().min(1).max(180);
 const id = label.regex(/^[\w.:@/-]+$/);
@@ -105,11 +105,15 @@ export function validateInventory(value: unknown): FleetInventory {
   }
   return inventory;
 }
-/** The optional seed file: read until the first save, then the latest revision wins. */
+/** The largest seed or import document, as stored. A seed file may be twice that, for comments and YAML layout. */
+export const maxInventoryBytes = 224 * 1024;
+
+/** The optional seed file: imported as revision 1 the first time the map is read. */
 export async function readSeed(path?: string): Promise<{ inventory?: FleetInventory; warnings: string[] }> {
   if (!path) return { warnings: [] };
   try {
-    return { inventory: parseFleet(await readFile(path, 'utf8')), warnings: [] };
+    const { text } = await readBoundedFile(path, 2 * maxInventoryBytes);
+    return { inventory: parseFleet(text ?? ''), warnings: [] };
   } catch {
     // Never echo the path or the parse error: both can name private files.
     return { warnings: ['Inventory file unavailable or invalid.'] };
