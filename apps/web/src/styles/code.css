@@ -1,0 +1,39 @@
+/* Code locations, units and app links (host Code tab, app detail). */
+.kw-code-row {
+  cursor: default;
+  align-items: center;
+}
+.kw-code-row > span {
+  min-width: 0;
+}
+.kw-code-row code,
+.kw-host-code .kw-muted code {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.kw-host-code .kw-muted code + code {
+  margin-left: 6px;
+}
+.kw-code-row > .kw-muted {
+  max-width: 45%;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.kw-dirty {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--warn, #d97706);
+  vertical-align: middle;
+}
+@media (max-width: 640px) {
+  .kw-code-row {
+    flex-wrap: wrap;
+  }
+  .kw-code-row > .kw-muted {
+    max-width: 100%;
+    text-align: left;
+  }
+}

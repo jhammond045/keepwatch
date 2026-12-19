@@ -8,8 +8,13 @@
  *   interval: 60s
  *   tools:                                 # macOS only, optional: absolute paths (as root, root-owned)
  *     smartctl: /opt/homebrew/bin/smartctl
+ *   inventory:                             # optional, off by default (see inventory.ts)
+ *     units: true
+ *     compose_dirs: true
+ *     locations: { roots: [~/src, /srv] }
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { type InventoryConfig, parseInventoryConfig } from './inventory';
 import {
   currentPlatform,
   darwinToolDirs,
@@ -136,6 +141,19 @@ export function tokenFile(file: string, trust: ConfigTrust = { root: isRoot() })
   throw new Error(
     `As root, ${file} must be owned by root and readable only by root (mode 0600), in directories only root can change.`,
   );
+}
+
+/**
+ * `inventory` from the config file: units, Compose folders and code locations, all off unless set (see
+ * inventory.ts). Undefined when off.
+ */
+export function loadInventory(
+  env: Env = process.env,
+  read?: Read,
+  trust: ConfigTrust = { root: isRoot() },
+  platform: Platform = currentPlatform(),
+): InventoryConfig | undefined {
+  return parseInventoryConfig(readYaml(env, read ?? defaultRead(trust), trust).inventory, platform);
 }
 
 export function loadConfig(env: Env = process.env, read?: Read, trust: ConfigTrust = { root: isRoot() }): AgentConfig {

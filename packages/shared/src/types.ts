@@ -202,6 +202,8 @@ export interface ServiceSummary {
   /** Docker Compose project and service labels, when the agent reports them. */
   composeProject?: string;
   composeService?: string;
+  /** The Compose project's folder, when the agent reports it (`inventory.compose_dirs`). */
+  composeDir?: string;
   state: 'running' | 'exited' | 'restarting' | 'paused' | 'unknown';
   ports: PortBinding[];
   cpuPct?: number;
@@ -456,6 +458,7 @@ export interface ApiRoutes {
   'GET /api/overview': OverviewView;
   'GET /api/hosts': HostSummary[];
   'GET /api/hosts/:id': HostDetail;
+  'GET /api/hosts/:id/inventory': import('./fleet').HostInventory;
   'GET /api/services': ServiceSummary[];
   'GET /api/apps': { apps: App[]; suggestions: AppSuggestion[] };
   'POST /api/apps': App;

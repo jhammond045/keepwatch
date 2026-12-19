@@ -6,7 +6,8 @@
 import { Database } from 'bun:sqlite';
 import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FleetInventory, FleetObservation, FleetWorkload, InventoryState } from '@keepwatch/shared';
+import type { FleetInventory, FleetObservation, FleetWorkload, HostInventory, InventoryState } from '@keepwatch/shared';
+import type { AgentInventory } from '../collectors/agent';
 import { readDevelopment, readSeed, validateInventory } from '../fleet';
 import { type DiscoveryFeed, readDiscovery, readSmallFile } from './discovery';
 import { withWyze } from './wyze';
@@ -18,6 +19,8 @@ export const maxInventoryBytes = 224 * 1024;
 const keepRevisions = 100;
 const keepObservationsMs = 90 * 24 * 3600 * 1000;
 const maxObservations = 5000;
+/** A host's agent inventory is dropped after a month without a report. */
+const keepHostInventoryMs = 30 * 24 * 3600 * 1000;
 
 export interface InventoryOptions {
   /** YAML or JSON file read until the first save. */
@@ -36,6 +39,8 @@ export interface InventoryOptions {
   demoWyze?: () => unknown;
   /** In demo mode: fixture workloads, in place of the development feed. */
   demoWorkloads?: FleetWorkload[];
+  /** In demo mode: fixture agent inventories. */
+  demoHosts?: HostInventory[];
 }
 
 export class InventoryStore {
@@ -61,8 +66,54 @@ export class InventoryStore {
         revision INTEGER PRIMARY KEY, at INTEGER NOT NULL, author TEXT NOT NULL, message TEXT NOT NULL,
         body TEXT NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, seen INTEGER NOT NULL, body TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, seen INTEGER NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS host_inventory(
+        host TEXT PRIMARY KEY, received INTEGER NOT NULL, seen INTEGER NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL
+      );`);
     if (options.demoDiscovery) this.observe(options.demoDiscovery.observations);
+    for (const host of options.demoHosts ?? []) {
+      const { hostId, receivedAt: _r, seen: _s, ...inventory } = host;
+      this.recordHostInventory(hostId, inventory, Date.now());
+    }
+  }
+
+  /**
+   * Keeps a host's latest agent inventory. A hash-only one (nothing changed on the agent) only marks the stored one
+   * as still current, or answers `unknown` when its hash isn't the stored one.
+   */
+  recordHostInventory(host: string, inventory: AgentInventory, now = Date.now()): 'stored' | 'unchanged' | 'unknown' {
+    const whole = inventory.units !== undefined || inventory.locations !== undefined || inventory.roots !== undefined;
+    return this.db
+      .transaction(() => {
+        this.db.run('DELETE FROM host_inventory WHERE seen<?', [now - keepHostInventoryMs]);
+        const row = this.db.query<{ hash: string }, [string]>('SELECT hash FROM host_inventory WHERE host=?').get(host);
+        if (!whole) {
+          if (row?.hash !== inventory.hash) return 'unknown';
+          this.db.run('UPDATE host_inventory SET seen=? WHERE host=?', [now, host]);
+          return 'unchanged';
+        }
+        this.db.run(
+          'INSERT INTO host_inventory VALUES(?,?,?,?,?) ON CONFLICT(host) DO UPDATE SET received=excluded.received,seen=excluded.seen,hash=excluded.hash,body=excluded.body',
+          [host, now, now, inventory.hash, JSON.stringify(inventory)],
+        );
+        return 'stored';
+      })
+      .immediate();
+  }
+
+  /** Every host's latest agent inventory, or one host's. */
+  hostInventories(host?: string): HostInventory[] {
+    const rows = this.db
+      .query<{ host: string; received: number; seen: number; body: string }, [string | null]>(
+        'SELECT host,received,seen,body FROM host_inventory WHERE ?1 IS NULL OR host=?1 ORDER BY host',
+      )
+      .all(host ?? null);
+    return rows.map((row) => ({
+      ...(JSON.parse(row.body) as AgentInventory),
+      hostId: row.host,
+      receivedAt: new Date(row.received).toISOString(),
+      seen: new Date(row.seen).toISOString(),
+    }));
   }
 
   close() {
