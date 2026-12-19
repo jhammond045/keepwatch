@@ -100,7 +100,8 @@ export const fleet: FleetInventory = {
 export const fleetProposal = {
   client: 'Claude Desktop',
   message: 'Move the printer to the living room',
-  revision: 0,
+  // The demo inventory is stored as revision 1.
+  revision: 1,
   inventory: {
     ...fleet,
     devices: fleet.devices.map((d) => (d.id === 'printer' ? { ...d, location: ['Home', 'Living room'] } : d)),

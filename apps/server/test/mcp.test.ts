@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createApi } from '../src/api';
@@ -185,5 +188,56 @@ test('stdio and ownerless HTTP MCP read the inventory but cannot propose', async
     await client.close();
     await server.close();
     await watch.close();
+  }
+});
+
+test('a seeded inventory is proposed against and approved as revision 1, never revision 0', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-mcp-seed-'));
+  const seed = join(dir, 'inventory.yaml');
+  await writeFile(seed, 'devices: [{id: seeded}]');
+  const watch = new Keepwatch(parseConfig(`mode: live\nfleet: {inventory: ${seed}}`), { memory: true });
+  const assistant = watch.assistantStore;
+  assistant.setTool('inventory.propose', true);
+  const server = createMcp(watch, { assistant, client: 'operator' });
+  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(st);
+    await client.connect(ct);
+    // A proposal queued against the unread seed (revision 0) must not replace it after the seed changes.
+    const blind = assistant.queueInventory({
+      client: 'old',
+      message: 'blind',
+      revision: 0,
+      inventory: { devices: [], applications: [] },
+    });
+    const listed = await client.callTool({ name: 'inventory.list', arguments: {} });
+    expect(JSON.parse((listed.content as { text: string }[])[0]?.text ?? '')).toMatchObject({ revision: 1 });
+    const reviews = inventoryReviews(watch, true);
+    expect((await reviews.request(`/${blind}/approve`, { method: 'POST' })).status).toBe(409);
+    expect(watch.inventory.version(1)?.devices[0]?.id).toBe('seeded');
+  } finally {
+    await client.close();
+    await server.close();
+    await watch.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('demo proposals last for the process, like the demo inventory', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-mcp-demo-'));
+  try {
+    for (let run = 0; run < 2; run++) {
+      const watch = new Keepwatch(parseConfig(`server: {data_dir: ${dir}}`));
+      try {
+        const proposals = watch.assistantStore.inventoryProposals();
+        expect(proposals).toHaveLength(1);
+        expect(proposals[0]?.revision).toBe((await watch.inventory.state(true)).revision);
+      } finally {
+        await watch.close();
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

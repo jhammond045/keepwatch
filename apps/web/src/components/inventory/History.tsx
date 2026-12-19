@@ -5,7 +5,17 @@ import { fetchJson, isBrowserDemo } from '../../api/client';
 import type { Save } from '../../lib/inventory';
 import { documentDiff, documentOf } from '../../lib/inventory';
 
-export function History({ state, save, report }: { state: InventoryState; save: Save; report: (s: string) => void }) {
+export function History({
+  state,
+  save,
+  reload,
+  report,
+}: {
+  state: InventoryState;
+  save: Save;
+  reload: () => void;
+  report: (s: string) => void;
+}) {
   const [preview, setPreview] = useState<FleetInventory>();
   const proposals = useQuery({
     queryKey: ['inventory-proposals'],
@@ -70,7 +80,7 @@ export function History({ state, save, report }: { state: InventoryState; save: 
           <p>
             {p.client} · Revision {p.revision}
           </p>
-          <pre>{changes(state, p.inventory)}</pre>
+          <pre>{documentDiff(state, p.inventory)}</pre>
           <button
             type="button"
             className="btn primary"

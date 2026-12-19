@@ -22,10 +22,12 @@ export function inventoryReviews(watch: Pick<Keepwatch, 'assistantStore' | 'inve
     if (!assistant.dismissInventory(c.req.param('id'))) return c.json({ error: 'Proposal not found' }, 404);
     return c.json({ ok: true });
   });
-  api.post('/:id/approve', (c) => {
+  api.post('/:id/approve', async (c) => {
     const proposal = assistant.inventoryProposals().find((p) => p.id === c.req.param('id'));
     if (!proposal) return c.json({ error: 'Proposal not found' }, 404);
     try {
+      // A seed nobody has read yet becomes revision 1 first, so a revision-0 proposal can't replace it unseen.
+      await watch.inventory.seed();
       watch.inventory.save(proposal.revision, proposal.inventory, proposal.message, `Approved · ${proposal.client}`);
     } catch (e) {
       if (e instanceof InventoryConflict) return c.json({ error: 'Inventory changed. Request a new proposal.' }, 409);

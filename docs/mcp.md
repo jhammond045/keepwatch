@@ -118,7 +118,8 @@ set (not over stdio). The assistant reads `inventory.list`, edits a copy of `inv
 `location`, groups services in `applications`, adds equipment) and sends the whole document back with the same
 `revision` and a short `message`. The proposal waits under **Fleet map → History**, with its differences, until you
 approve or dismiss it. If the inventory changed in the meantime it can't be approved; the assistant reads it again and
-proposes afresh. At most 20 proposals wait at once. Approving only saves a new inventory revision: nothing in the lab
+proposes afresh. A seeded inventory is stored as revision 1 the first time it is read, so a proposal always names a
+stored revision. At most 20 proposals wait at once; in demo mode they last until restart, like demo edits. Approving only saves a new inventory revision: nothing in the lab
 changes.
 
 Other write tools make a plan and put it in **Needs you**. The assistant gets back

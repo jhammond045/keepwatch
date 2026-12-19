@@ -131,6 +131,11 @@ export class Assistant {
       .immediate();
   }
 
+  /** Demo mode: drop proposals left from an earlier run, since the demo inventory they were made against is gone. */
+  clearInventoryProposals() {
+    this.db.run('DELETE FROM inventory_queue');
+  }
+
   dismissInventory(id: string) {
     return this.db.run('DELETE FROM inventory_queue WHERE id=?', [id]).changes > 0;
   }

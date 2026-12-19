@@ -357,7 +357,7 @@ export function FleetPage() {
                   <button type="button" className="iv-close" onClick={close}>
                     Close ×
                   </button>
-                  {panel === 'history' && <History state={state} save={save} report={report} />}
+                  {panel === 'history' && <History state={state} save={save} reload={reload} report={report} />}
                   {panel === 'compare' && <Comparison items={items} save={save} state={state} open={open} />}
                   {panel === 'bulk' && (
                     <form

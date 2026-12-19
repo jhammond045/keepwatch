@@ -311,8 +311,11 @@ export class Keepwatch {
         suppressNotification(subject, activeMutes(this.snapshot.mutes.mutes, new Date()), this.hostAliases),
     });
     this.assistantStore = new Assistant(config, { dataDir, memory: option.memory });
-    if (config.mode === 'demo' && !this.assistantStore.inventoryProposals().length)
+    // The demo inventory lasts for this process only, so its proposals do too.
+    if (config.mode === 'demo') {
+      this.assistantStore.clearInventoryProposals();
       this.assistantStore.queueInventory(demoFleetProposal);
+    }
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {
