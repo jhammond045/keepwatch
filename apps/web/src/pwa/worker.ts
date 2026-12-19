@@ -10,7 +10,7 @@
  * installs or takes over, it deletes the shells no open tab runs. A tab can run a build whose worker never took
  * over: one opened while that build's worker was waiting loads the new page from the server.
  */
-import { cacheNames, route, type Shell, shellUrls } from './routes';
+import { cacheNames, lazyUrls, route, type Shell, shellUrls } from './routes';
 
 /** What a tab posts to a waiting worker to make it take over now. */
 export const SKIP_WAITING = 'keepwatch:skip-waiting';
@@ -87,7 +87,8 @@ export function shellWorker(shell: Shell, env: WorkerEnv) {
   const names = cacheNames(env.scope);
   const cacheName = `${names.shellPrefix}${shell.version}`;
   const urls = shellUrls(shell, env.scope);
-  const known = new Set(urls);
+  const lazy = new Set(lazyUrls(shell, env.scope));
+  const known = new Set([...urls, ...lazy]);
   /** Where this scope records which build is active, so the next one knows which shell to keep. */
   const activeKey = new URL('keepwatch-active-build', env.scope).href;
   /** Where this scope records the build each open tab runs, one entry per tab. */
@@ -114,7 +115,15 @@ export function shellWorker(shell: Shell, env: WorkerEnv) {
       const response = await env.caches.match(request, { cacheName: name });
       if (response) return response;
     }
+    if (lazy.has(request.url)) return firstUse(request.url).catch(() => env.fetch(request));
     return env.fetch(request);
+  }
+
+  /** A lazy shell file: downloaded and checked like the rest of the shell, then kept in this build's cache. */
+  async function firstUse(url: string) {
+    const response = await download(url);
+    await (await env.caches.open(cacheName)).put(url, response.clone());
+    return response;
   }
 
   /** Pages always come from the network, so a deploy or a sign-in shows at once. Offline, a short page says so. */

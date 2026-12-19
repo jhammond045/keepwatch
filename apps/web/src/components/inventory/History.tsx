@@ -2,41 +2,9 @@ import type { FleetInventory, InventoryState } from '@keepwatch/shared';
 import { useState } from 'react';
 import { fetchJson } from '../../api/client';
 import type { Save } from '../../lib/inventory';
-import { documentOf } from '../../lib/inventory';
+import { documentDiff, documentOf } from '../../lib/inventory';
 
-/** A plain-text diff of two documents, by device, application and link ID. */
-function changes(before: FleetInventory, after: FleetInventory) {
-  const lines: string[] = [];
-  for (const field of ['devices', 'applications', 'links'] as const) {
-    const a = before[field] ?? [],
-      b = after[field] ?? [];
-    for (const id of new Set([...a, ...b].map((i) => i.id))) {
-      const old = a.find((i) => i.id === id),
-        next = b.find((i) => i.id === id);
-      if (JSON.stringify(old) !== JSON.stringify(next))
-        lines.push(
-          [field, id, old && `- ${JSON.stringify(old)}`, next && `+ ${JSON.stringify(next)}`]
-            .filter(Boolean)
-            .join('\n'),
-        );
-    }
-  }
-  for (const field of ['locations', 'serviceNames'] as const)
-    if (JSON.stringify(before[field]) !== JSON.stringify(after[field]))
-      lines.push(`${field} → ${JSON.stringify(after[field] ?? [])}`);
-  return lines.join('\n\n') || 'No changes';
-}
-export function History({
-  state,
-  save,
-  reload,
-  report,
-}: {
-  state: InventoryState;
-  save: Save;
-  reload: () => void;
-  report: (s: string) => void;
-}) {
+export function History({ state, save, report }: { state: InventoryState; save: Save; report: (s: string) => void }) {
   const [preview, setPreview] = useState<FleetInventory>();
   const download = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(documentOf(state), null, 2))}`;
   return (
@@ -68,7 +36,7 @@ export function History({
       )}
       {preview && (
         <section>
-          <pre>{changes(state, preview)}</pre>
+          <pre>{documentDiff(state, preview)}</pre>
           <button className="btn primary" type="button" onClick={() => void save(preview, 'Restore inventory')}>
             Replace inventory
           </button>

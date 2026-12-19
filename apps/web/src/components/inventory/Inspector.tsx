@@ -2,7 +2,7 @@ import type { App, FleetDevice, FleetInventory, InventoryState, ServiceSummary }
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { impact, type Machine } from '../../lib/fleet';
-import { documentOf } from '../../lib/inventory';
+import { documentOf, randomId } from '../../lib/inventory';
 import { Icon } from '../Icon';
 import {
   changeLocation,
@@ -168,7 +168,7 @@ function ServiceList({ services, names }: { services: ServiceSummary[]; names?: 
   );
 }
 function uid() {
-  return crypto.randomUUID();
+  return randomId();
 }
 export function Inspector(props: Props) {
   return <Editor key={JSON.stringify(props.target)} {...props} />;

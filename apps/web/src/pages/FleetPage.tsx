@@ -12,7 +12,7 @@ import { History } from '../components/inventory/History';
 import { Inspector, type Target } from '../components/inventory/Inspector';
 import { Shell } from '../components/Shell';
 import { machines, pathName, type View } from '../lib/fleet';
-import { deviceEdit, documentOf } from '../lib/inventory';
+import { deviceEdit, documentOf, pushStep } from '../lib/inventory';
 import { changesOnly } from '../lib/plans';
 import '../styles/fleet.css';
 import '../styles/inventory.css';
@@ -99,9 +99,9 @@ export function FleetPage() {
         lastEdit.current = result.revision;
         if (action === 'undo') {
           undo.current.pop();
-          redo.current.push(documentOf(state));
+          pushStep(redo.current, documentOf(state));
         } else {
-          undo.current.push(documentOf(state));
+          pushStep(undo.current, documentOf(state));
           if (action === 'redo') redo.current.pop();
           else redo.current = [];
         }
@@ -357,7 +357,7 @@ export function FleetPage() {
                   <button type="button" className="iv-close" onClick={close}>
                     Close ×
                   </button>
-                  {panel === 'history' && <History state={state} save={save} reload={reload} report={report} />}
+                  {panel === 'history' && <History state={state} save={save} report={report} />}
                   {panel === 'compare' && <Comparison items={items} save={save} state={state} open={open} />}
                   {panel === 'bulk' && (
                     <form

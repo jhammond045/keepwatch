@@ -35,12 +35,17 @@ function pwa(): Plugin {
       // A classic worker script can't import, so the worker must stand alone.
       if (worker.imports.length || worker.dynamicImports.length) return this.error('sw.js must not import chunks');
       const files = Object.keys(bundle).filter((file) => file !== 'sw.js');
+      // The fleet map's layout engine is over a megabyte and only the Wiring view loads it: cache it on first use.
+      const lazy = files.filter((file) => {
+        const chunk = bundle[file];
+        return chunk?.type === 'chunk' && Object.keys(chunk.modules).some((id) => id.includes('/node_modules/elkjs/'));
+      });
       // Hashed names cover the build; public shell files are hashed by content.
       const offline = offlinePage();
       const hash = createHash('sha256').update(files.sort().join('\n')).update(offline);
       for (const file of PUBLIC_SHELL) hash.update(readFileSync(new URL(`./public/${file}`, import.meta.url)));
       const version = hash.digest('hex').slice(0, 12);
-      const shell = JSON.stringify(buildShell(files, version, offline));
+      const shell = JSON.stringify(buildShell(files, version, offline, lazy));
       worker.code = worker.code.replace(placeholder, () => JSON.stringify(shell));
     },
   };

@@ -151,7 +151,7 @@ Keepwatch installs on a phone like an app, full screen with its own icon.
 
 Installing as an app and the offline screen need HTTPS (see
 [security.md](security.md#https-with-a-reverse-proxy)) or `localhost`. There, a small service worker keeps the app's
-own files on the phone so it opens fast, and shows "Can't reach Keepwatch" when it can't reach your lab. It never
+own files on the phone so it opens fast (the fleet map's large layout engine only once you open Wiring), and shows "Can't reach Keepwatch" when it can't reach your lab. It never
 stores lab data: the API, live events, sign-in and MCP always go straight to the server. After you upgrade Keepwatch,
 open tabs show **Update ready**; tap **Reload** to switch, or close them and the next start uses the new version.
 Once one tab switches, the others keep working on the version they started with and still show **Update ready**, so

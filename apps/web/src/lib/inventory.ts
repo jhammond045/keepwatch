@@ -38,3 +38,45 @@ export function assignService(state: FleetInventory, m: Machine, service: Servic
   }
   return next;
 }
+
+/**
+ * A plain-text diff of two documents, by device, application and link ID, in one pass over each list. Order is
+ * part of the document (it drives the map's layout), so a reordered list is reported too.
+ */
+export function documentDiff(before: FleetInventory, after: FleetInventory) {
+  const lines: string[] = [];
+  for (const field of ['devices', 'applications', 'links'] as const) {
+    const a = before[field] ?? [],
+      b = after[field] ?? [];
+    const old = new Map<string, string>(a.map((i) => [i.id, JSON.stringify(i)]));
+    const next = new Map<string, string>(b.map((i) => [i.id, JSON.stringify(i)]));
+    for (const id of new Set([...old.keys(), ...next.keys()])) {
+      const was = old.get(id),
+        now = next.get(id);
+      if (was !== now) lines.push([field, id, was && `- ${was}`, now && `+ ${now}`].filter(Boolean).join('\n'));
+    }
+    const kept = (list: { id: string }[], other: Map<string, string>) =>
+      list.filter((i) => other.has(i.id)).map((i) => i.id);
+    if (kept(a, next).join('\n') !== kept(b, old).join('\n')) lines.push(`${field} order → ${kept(b, old).join(', ')}`);
+  }
+  for (const field of ['locations', 'serviceNames'] as const)
+    if (JSON.stringify(before[field]) !== JSON.stringify(after[field]))
+      lines.push(`${field} → ${JSON.stringify(after[field] ?? [])}`);
+  return lines.join('\n\n') || 'No changes';
+}
+
+/** Undo and redo keep this many steps. */
+export const maxUndo = 50;
+
+/** Adds a step to an undo or redo stack, dropping the oldest past `maxUndo`. */
+export function pushStep<T>(stack: T[], item: T) {
+  stack.push(item);
+  if (stack.length > maxUndo) stack.splice(0, stack.length - maxUndo);
+}
+
+/** A random ID. `crypto.randomUUID` only exists on secure origins, and Keepwatch is often served over plain HTTP. */
+export function randomId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
