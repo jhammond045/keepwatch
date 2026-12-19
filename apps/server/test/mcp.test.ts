@@ -24,6 +24,7 @@ test('exposes the MCP tools with honest annotations and calls hosts.get', async 
       'actions.plan',
       'actions.request',
       'apps.search',
+      'apps.where',
       'backups.list',
       'collectors.status',
       'findings.drifts',

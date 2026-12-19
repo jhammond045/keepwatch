@@ -5,7 +5,9 @@ import { z } from 'zod';
 import metadata from '../package.json';
 import { type ActionEngine, ActionError } from './actions/engine';
 import { runbookIdSchema } from './actions/types';
+import { matchApps, whereApp } from './app-where';
 import { type Assistant, type McpToolName, mcpTools } from './assistant';
+import type { Config } from './config';
 import { inventorySchema, validateInventory } from './fleet';
 import { inventoryDocument, planDiff } from './inventory-reviews';
 import { maxInventoryBytes } from './store/inventory';
@@ -15,6 +17,8 @@ import type { Keepwatch } from './store/snapshot';
 export type McpLab = Pick<Keepwatch, 'read' | 'host' | 'metrics' | 'drifts'> & {
   inventory?: Keepwatch['inventory'];
   t3?: Keepwatch['t3'];
+  /** For absolute Keepwatch links and the editor URL in `apps.where`. */
+  config?: { server: Pick<Config['server'], 'public_url'>; fleet: Pick<Config['fleet'], 'editor_url'> };
   actions: Pick<ActionEngine, 'view' | 'plan' | 'run'>;
 };
 
@@ -215,23 +219,76 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
   server.registerTool(
     'apps.search',
     {
-      description: 'Search launcher apps by name, group, host, port or URL.',
+      description:
+        "Search launcher apps by name, group, host, port or URL, and Fleet map apps by name, alias, unit or container, code folder or T3 Code title. Returns launcher apps (each with the Fleet map app it belongs to, if any) and the Fleet map apps that matched; use apps.where for one app's details.",
       inputSchema: z.object({ query: z.string().trim().max(200).default('') }),
       annotations: annotations('apps.search'),
     },
     guard('apps.search', ({ query }) => {
       const term = query.toLowerCase();
       const snapshot = watch.read();
+      const fleet = snapshot.fleetApps?.apps ?? [];
+      const matched = matchApps(fleet, query);
+      const linked = new Set(matched.flatMap((a) => (a.appId ? [a.appId] : [])));
+      const launchers = snapshot.apps.apps
+        .filter(
+          (app) =>
+            linked.has(app.id) ||
+            [
+              app.name,
+              app.group,
+              app.hostId,
+              snapshot.hosts.find(({ id }) => id === app.hostId)?.name,
+              app.port?.toString(),
+              ...app.urls.map(({ url }) => url),
+            ].some((value) => value?.toLowerCase().includes(term)),
+        )
+        .map((app) => {
+          const owner = fleet.find((a) => a.appId === app.id);
+          return owner ? { ...app, application: owner.id } : app;
+        });
+      // Kept as a list of launcher apps for existing clients; Fleet map apps are appended with `kind: "application"`.
+      return result([
+        ...launchers,
+        ...matched.map((a) => ({
+          kind: 'application' as const,
+          id: a.id,
+          name: a.name,
+          aliases: a.aliases,
+          appId: a.appId,
+          hosts: [...new Set(a.deployments.flatMap((d) => d.hosts.map((h) => h.hostId)))],
+          code: a.code.flatMap((c) => c.copies.filter((p) => p.primary).map((p) => `${p.hostId ?? '?'}:${p.path}`)),
+        })),
+      ]);
+    }),
+  );
+
+  server.registerTool(
+    'apps.where',
+    {
+      description:
+        'Where a Fleet map app lives: its code (each copy with host, path, branch, last commit, uncommitted changes, and links to open it in T3 Code, an editor or over SSH), its deployments with components and endpoints on each host, the monitors that watch it, log commands and Keepwatch log pages, and recent moves. Give its id, name, alias, a unit, folder or T3 title. Read-only.',
+      inputSchema: z.strictObject({ app: z.string().trim().min(1).max(200) }),
+      annotations: annotations('apps.where'),
+    },
+    guard('apps.where', ({ app }) => {
+      const snapshot = watch.read();
+      const fleet = snapshot.fleetApps?.apps ?? [];
+      const term = app.toLowerCase();
+      const exact = fleet.filter((a) => [a.id, a.name, ...a.aliases].some((n) => n.toLowerCase() === term));
+      const found = exact.length ? exact : matchApps(fleet, app);
+      if (!found.length) return failure('No Fleet map app matches');
+      const options = {
+        publicUrl: watch.config?.server.public_url,
+        editorUrl: watch.config?.fleet.editor_url ?? snapshot.fleetApps?.editorUrl,
+      };
       return result(
-        snapshot.apps.apps.filter((app) =>
-          [
-            app.name,
-            app.group,
-            app.hostId,
-            snapshot.hosts.find(({ id }) => id === app.hostId)?.name,
-            app.port?.toString(),
-            ...app.urls.map(({ url }) => url),
-          ].some((value) => value?.toLowerCase().includes(term)),
+        found.slice(0, 5).map((a) =>
+          whereApp(
+            a,
+            snapshot.apps.apps.find((l) => l.id === a.appId),
+            options,
+          ),
         ),
       );
     }),
