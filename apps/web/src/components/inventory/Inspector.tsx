@@ -405,6 +405,11 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
             Open application ↗
           </a>
         )}
+        {type === 'app' && a && (
+          <Link className="fm-link" to={`/applications/${encodeURIComponent(a.id)}`}>
+            Code and deployments
+          </Link>
+        )}
         {group?.check && (
           <div className="ki-reading">
             <b>

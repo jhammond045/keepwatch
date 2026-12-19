@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useActions, useApps, useHosts, useServices } from '../api/queries';
+import { useActions, useApps, useFleetApps, useHosts, useServices } from '../api/queries';
+import { searchFleetApps } from '../lib/appLinks';
 import { appGlyph, filterApps, hostDisplayName, hostGlyph, hostKindLabel, type IconName } from '../lib/format';
 import { RunbookSheet, type SheetTarget } from './actions/RunbookSheet';
 import { Icon } from './Icon';
@@ -26,6 +27,7 @@ export function QuickFind({
   const { data: apps } = useApps();
   const { data: actions } = useActions();
   const { data: services = [] } = useServices();
+  const { data: fleetApps } = useFleetApps();
   const [value, setValue] = useState('');
   const [target, setTarget] = useState<SheetTarget | null>(null);
   const [index, setIndex] = useState(0);
@@ -43,6 +45,21 @@ export function QuickFind({
           icon: appGlyph(a) ?? 'globe',
           go: () => onGo(`/apps?app=${encodeURIComponent(a.id)}`),
         })),
+    ],
+    [
+      'App map',
+      q
+        ? searchFleetApps(fleetApps?.apps ?? [], q)
+            .slice(0, 6)
+            .map((a) => ({
+              label: a.name,
+              detail: [a.aliases.join(', '), a.code[0]?.copies.find((c) => c.primary)?.path]
+                .filter(Boolean)
+                .join(' · '),
+              icon: 'code' as IconName,
+              go: () => onGo(`/applications/${encodeURIComponent(a.id)}`),
+            }))
+        : [],
     ],
     [
       'Machines',

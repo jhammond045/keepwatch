@@ -1,9 +1,10 @@
 import { demoLab } from '@keepwatch/fixtures';
-import type { ServiceSummary } from '@keepwatch/shared';
+import type { FleetAppView, ServiceSummary } from '@keepwatch/shared';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useActions, useHosts, useNetwork, useServices } from '../api/queries';
 import { RunbookSheet } from '../components/actions/RunbookSheet';
+import { AppChips, AppTags, useMembership } from '../components/apps/AppBits';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { PagedList } from '../components/PagedList';
@@ -36,6 +37,7 @@ function memory(service: ServiceSummary) {
 
 function ServiceDetail({ row, onClose }: { row: ServiceRow; onClose: () => void }) {
   const { service, host, bindings } = row;
+  const apps = useMembership().services.get(service.id);
   const navigate = useNavigate();
   const { mode, demoSet } = useAppContext();
   const { data: actions } = useActions();
@@ -86,6 +88,11 @@ function ServiceDetail({ row, onClose }: { row: ServiceRow; onClose: () => void 
         </span>
         <StatusIcon tone={serviceTone(service)} />
       </button>
+      {apps && (
+        <p className="kw-muted">
+          Part of <AppChips apps={apps} />
+        </p>
+      )}
       <dl>
         {fields.map(([name, value]) => (
           <div key={name}>
@@ -161,7 +168,7 @@ function ServiceDetail({ row, onClose }: { row: ServiceRow; onClose: () => void 
   );
 }
 
-function ServiceItem({ row, onOpen }: { row: ServiceRow; onOpen: () => void }) {
+function ServiceItem({ row, apps, onOpen }: { row: ServiceRow; apps?: FleetAppView[]; onOpen: () => void }) {
   const { service, bindings } = row;
   const metrics = [service.state !== 'running' ? service.state : undefined, cpu(service), memory(service)].filter(
     Boolean,
@@ -172,6 +179,7 @@ function ServiceItem({ row, onOpen }: { row: ServiceRow; onOpen: () => void }) {
       <span className="svc-name">
         <b>{service.name}</b>
         <small>{metrics.join(' · ') || service.state}</small>
+        <AppTags apps={apps} />
       </span>
       <span className="svc-ports">
         {!bindings.length && <small>—</small>}
@@ -199,6 +207,8 @@ export function ServicesPage() {
   const serviceId = params.get('service');
   const [filter, setFilter] = useState<ServiceFilter>('All');
   const [search, setSearch] = useState('');
+  const [orphans, setOrphans] = useState(params.get('apps') === 'none');
+  const member = useMembership();
   const { data: services, isLoading } = useServices();
   const { data: hosts = [] } = useHosts();
   const { data: network } = useNetwork();
@@ -234,6 +244,7 @@ export function ServicesPage() {
   const term = search.trim().toLowerCase();
   const results = scope.filter(({ service: s, host, bindings }) => {
     if (filter !== 'All' && s.state !== (filter === 'Stopped' ? 'exited' : filter.toLowerCase())) return false;
+    if (orphans && member.services.has(s.id)) return false;
     return (
       !term ||
       [
@@ -259,6 +270,7 @@ export function ServicesPage() {
   const reset = () => {
     setSearch('');
     setFilter('All');
+    setOrphans(false);
     setParams({}, { replace: true });
   };
   return (
@@ -296,6 +308,16 @@ export function ServicesPage() {
                   </button>
                 ))}
             </nav>
+            <button
+              type="button"
+              className="kw-utility"
+              aria-pressed={orphans}
+              data-on={orphans}
+              onClick={() => setOrphans(!orphans)}
+              title="Services no app on the Fleet map claims"
+            >
+              Not in any app
+            </button>
             <small role="status">
               {results.length} {results.length === 1 ? 'service' : 'services'}
             </small>
@@ -335,7 +357,7 @@ export function ServicesPage() {
             <div className="tile empty">
               <Hoot mood="curious" size={56} />
               <b>{services.length ? 'No matching services' : 'No services reported'}</b>
-              {(term || filter !== 'All' || hostId) && (
+              {(term || filter !== 'All' || hostId || orphans) && (
                 <button type="button" className="btn soft" onClick={reset}>
                   Reset filters
                 </button>
@@ -359,7 +381,7 @@ export function ServicesPage() {
                   </div>
                   <PagedList
                     items={list}
-                    key={JSON.stringify([term, filter, hostId])}
+                    key={JSON.stringify([term, filter, hostId, orphans])}
                     label={`services on ${options.get(id)}`}
                     size={grouped.size === 1 ? 12 : 7}
                   >
@@ -368,6 +390,7 @@ export function ServicesPage() {
                         {page.map((row) => (
                           <ServiceItem
                             row={row}
+                            apps={member.services.get(row.service.id)}
                             key={row.service.id}
                             onOpen={() => update('service', row.service.id)}
                           />

@@ -1,7 +1,9 @@
-import type { HostInventory, HostLocation, HostUnit } from '@keepwatch/shared';
+import type { FleetAppView, HostInventory, HostLocation, HostUnit } from '@keepwatch/shared';
+import { useState } from 'react';
 import { useHostInventory } from '../api/queries';
 import { rootsLine } from '../lib/code';
 import { formatTimeAgo, type Tone } from '../lib/format';
+import { AppChips, useMembership } from './apps/AppBits';
 import { Icon } from './Icon';
 import { StatusIcon } from './Ring';
 import '../styles/code.css';
@@ -37,7 +39,7 @@ export function LocationRow({ location }: { location: HostLocation }) {
   );
 }
 
-function UnitRow({ unit }: { unit: HostUnit }) {
+function UnitRow({ unit, apps }: { unit: HostUnit; apps?: FleetAppView[] }) {
   return (
     <div className="kw-list-row kw-code-row">
       <StatusIcon tone={unitTone(unit)} />
@@ -48,6 +50,7 @@ function UnitRow({ unit }: { unit: HostUnit }) {
             .filter(Boolean)
             .join(' · ')}
         </small>
+        <AppChips apps={apps} />
       </span>
       {(unit.workingDirectory || unit.exec) && (
         <small className="kw-muted">
@@ -76,53 +79,78 @@ export function HostCode({ hostId }: { hostId: string }) {
 }
 
 export function HostCodeView({ inventory }: { inventory: HostInventory }) {
-  const units = inventory.units ?? [];
+  const member = useMembership();
+  const [orphans, setOrphans] = useState(false);
+  const appsOf = (unit: HostUnit) => member.units.get(`${inventory.hostId}|${unit.name}`);
+  const here = member.hosts.get(inventory.hostId);
+  const units = (inventory.units ?? []).filter((unit) => !orphans || !appsOf(unit));
   const locations = inventory.locations ?? [];
   return (
-    <div className="kw-split kw-host-code">
-      <section className="kw-panel">
-        <div className="kw-heading">
-          <h2>Code</h2>
-          <small className="kw-muted">
-            {locations.length} · scanned {formatTimeAgo(inventory.at)}
-          </small>
-        </div>
-        {inventory.roots && (
-          <p className="kw-muted">
-            Roots:{' '}
-            {inventory.roots.map((root) => (
-              <code key={root}>{root}</code>
-            ))}
-            {inventory.truncated && ' · stopped at a limit'}
-          </p>
-        )}
-        {inventory.suggestedRoots?.length ? (
-          <div className="kw-note t-sky kw-roots-hint">
-            <Icon name="spark" />
-            <span>
-              T3 Code has projects here outside these roots. Add to this host's agent config:
-              <code className="kw-roots-line">{rootsLine(inventory.roots ?? [], inventory.suggestedRoots)}</code>
-            </span>
+    <>
+      {here && (
+        <section className="kw-panel kw-host-apps">
+          <h2>Apps here</h2>
+          <AppChips apps={here} />
+        </section>
+      )}
+      <div className="kw-split kw-host-code">
+        <section className="kw-panel">
+          <div className="kw-heading">
+            <h2>Code</h2>
+            <small className="kw-muted">
+              {locations.length} · scanned {formatTimeAgo(inventory.at)}
+            </small>
           </div>
-        ) : null}
-        {locations.length ? (
-          locations.map((location) => <LocationRow key={location.path} location={location} />)
-        ) : (
-          <p>No repos or marked folders under the scan roots.</p>
-        )}
-      </section>
-      <section className="kw-panel">
-        <div className="kw-heading">
-          <h2>Units</h2>
-          <small className="kw-muted">{units.length}</small>
-        </div>
-        {units.length ? units.map((unit) => <UnitRow key={`${unit.scope}:${unit.name}`} unit={unit} />) : <p>None.</p>}
-        {inventory.skipped?.map((skip) => (
-          <p key={skip.source + skip.reason} className="kw-muted">
-            {skip.source}: {skip.reason}
-          </p>
-        ))}
-      </section>
-    </div>
+          {inventory.roots && (
+            <p className="kw-muted">
+              Roots:{' '}
+              {inventory.roots.map((root) => (
+                <code key={root}>{root}</code>
+              ))}
+              {inventory.truncated && ' · stopped at a limit'}
+            </p>
+          )}
+          {inventory.suggestedRoots?.length ? (
+            <div className="kw-note t-sky kw-roots-hint">
+              <Icon name="spark" />
+              <span>
+                T3 Code has projects here outside these roots. Add to this host's agent config:
+                <code className="kw-roots-line">{rootsLine(inventory.roots ?? [], inventory.suggestedRoots)}</code>
+              </span>
+            </div>
+          ) : null}
+          {locations.length ? (
+            locations.map((location) => <LocationRow key={location.path} location={location} />)
+          ) : (
+            <p>No repos or marked folders under the scan roots.</p>
+          )}
+        </section>
+        <section className="kw-panel">
+          <div className="kw-heading">
+            <h2>Units</h2>
+            <small className="kw-muted">{units.length}</small>
+            <button
+              type="button"
+              className="kw-text"
+              aria-pressed={orphans}
+              onClick={() => setOrphans(!orphans)}
+              title="Units no app claims"
+            >
+              {orphans ? 'All units' : 'Not in any app'}
+            </button>
+          </div>
+          {units.length ? (
+            units.map((unit) => <UnitRow key={`${unit.scope}:${unit.name}`} unit={unit} apps={appsOf(unit)} />)
+          ) : (
+            <p>None.</p>
+          )}
+          {inventory.skipped?.map((skip) => (
+            <p key={skip.source + skip.reason} className="kw-muted">
+              {skip.source}: {skip.reason}
+            </p>
+          ))}
+        </section>
+      </div>
+    </>
   );
 }

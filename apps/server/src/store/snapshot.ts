@@ -478,7 +478,7 @@ export class Keepwatch {
   /** Resolves apps against agent inventories and T3 Code; link state and move events go to inventory.db. */
   private resolveApps(input: Pick<AppModelInput, 'services' | 'apps' | 'monitors'>, details: HostDetail[], now: Date) {
     try {
-      return resolveApps(
+      const resolved = resolveApps(
         {
           ...input,
           inventory: this.inventory.document(),
@@ -489,6 +489,7 @@ export class Keepwatch {
         },
         this.inventory,
       );
+      return { ...resolved, editorUrl: this.config.fleet.editor_url };
     } catch {
       // A bad stored row must never stop the snapshot.
       return { apps: [], suggestions: [], unattributed: [], findings: [] };

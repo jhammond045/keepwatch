@@ -23,6 +23,8 @@ function page(load: () => Promise<ComponentType>) {
 const AgentsPage = page(() => import('./pages/AgentsPage').then((m) => m.AgentsPage));
 const ActionsPage = page(() => import('./pages/ActionsPage').then((m) => m.ActionsPage));
 const AppsPage = page(() => import('./pages/AppsPage').then((m) => m.AppsPage));
+const ApplicationPage = page(() => import('./pages/ApplicationPage').then((m) => m.ApplicationPage));
+const ApplicationsPage = page(() => import('./pages/ApplicationPage').then((m) => m.ApplicationsPage));
 const AssistantPage = page(() => import('./pages/AssistantPage').then((m) => m.AssistantPage));
 const BackupsPage = page(() => import('./pages/BackupsPage').then((m) => m.BackupsPage));
 const HostDetailPage = page(() => import('./pages/HostDetailPage').then((m) => m.HostDetailPage));
@@ -91,6 +93,8 @@ export function App() {
           <Route element={<AuthGate />}>
             <Route path="/" element={<OverviewPage />} />
             <Route path="/apps" element={<AppsPage />} />
+            <Route path="/applications" element={<ApplicationsPage />} />
+            <Route path="/applications/:id" element={<ApplicationPage />} />
             <Route path="/hosts" element={<HostsPage />} />
             <Route path="/hosts/:id" element={<HostDetailPage />} />
             <Route path="/security" element={<SecurityPage />} />

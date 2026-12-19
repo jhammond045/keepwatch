@@ -148,7 +148,7 @@ test('a folder that moves on its host is followed, with an event and an info fin
   });
   expect(view.events.map((e) => e.kind)).toEqual(['moved']);
   expect(result.findings).toEqual([
-    expect.objectContaining({ id: 'app:moved:shop:0', severity: 'info', link: { page: 'app', id: 'shop' } }),
+    expect.objectContaining({ id: 'app:moved:shop:0', severity: 'info', link: { page: 'application', id: 'shop' } }),
   ]);
   // Seen again: no second event. A day later: just ok.
   resolveApps(input({ inventory, hosts: moved, now: now + 2000 }), store);
@@ -385,6 +385,20 @@ test('the demo serves apps over /api/fleet/apps, one app spanning two hosts', as
     const one = await api.request('/api/fleet/apps/site-builder');
     expect(one.status).toBe(200);
     expect((await api.request('/api/fleet/apps/nothing')).status).toBe(404);
+  } finally {
+    await watch.close();
+  }
+});
+
+test('fleet.editor_url takes an editor URL with {path} and reaches the app state', async () => {
+  expect(parseConfig('fleet: { editor_url: "zed://ssh/{host}{path}" }').fleet.editor_url).toBe(
+    'zed://ssh/{host}{path}',
+  );
+  expect(() => parseConfig('fleet: { editor_url: "javascript:alert({path})" }')).toThrow();
+  expect(() => parseConfig('fleet: { editor_url: "vscode://no-path" }')).toThrow();
+  const watch = new Keepwatch(parseConfig('fleet: { editor_url: "cursor://file{path}" }'), { memory: true });
+  try {
+    expect(watch.read().fleetApps.editorUrl).toBe('cursor://file{path}');
   } finally {
     await watch.close();
   }
