@@ -198,3 +198,63 @@ test('an empty Deco poll clears every association and mesh link before it', () =
     store.close();
   }
 });
+
+test('demo mode never reads the live inventory files, even with every path set', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-demo-feeds-'));
+  const updated = new Date().toISOString();
+  const files = {
+    inventory: [join(dir, 'inventory.yaml'), 'devices: [{id: live-seed}]'],
+    discovery: [
+      join(dir, 'discovery.json'),
+      JSON.stringify({
+        updated,
+        observations: [{ id: 'mdns:live', source: 'mdns', seen: Date.now() }],
+        services: [],
+        apps: [],
+      }),
+    ],
+    development: [
+      join(dir, 'development.json'),
+      JSON.stringify({ updated, workloads: [{ id: 'live-run', host: 'h', name: 'Live', state: 'running' }] }),
+    ],
+  } as const;
+  for (const [path, body] of Object.values(files)) await writeFile(path, body);
+  const paths = Object.entries(files)
+    .map(([key, [path]]) => `${key}: ${path}`)
+    .join(', ');
+  const watch = new Keepwatch(parseConfig(`mode: demo\nserver: {data_dir: ${dir}}\nfleet: {${paths}}`));
+  try {
+    const state = await watch.inventory.state(true);
+    const text = JSON.stringify(state);
+    expect(text).not.toContain('live-seed');
+    expect(text).not.toContain('mdns:live');
+    expect(text).not.toContain('live-run');
+    expect(state.workloads.length).toBeGreaterThan(0);
+    expect(state.warnings).toEqual([]);
+  } finally {
+    await watch.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an unchanged development feed is not parsed again, and still goes stale', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-dev-'));
+  const file = join(dir, 'development.json');
+  const store = new InventoryStore('', true, { development: file });
+  try {
+    const at = Date.now();
+    const workloads = [{ id: 'run', host: 'h', name: 'Run', state: 'running' }];
+    await writeFile(file, JSON.stringify({ updated: new Date(at).toISOString(), workloads }));
+    expect((await store.state(true, at)).workloads).toEqual(workloads);
+    expect((await store.state(true, at + 1000)).workloads).toEqual(workloads);
+    expect(await store.state(true, at + 4 * 60_000)).toMatchObject({
+      workloads: [],
+      warnings: ['Development feed is stale. Workloads hidden.'],
+    });
+    await writeFile(file, '{');
+    expect((await store.state(true, at)).warnings).toEqual(['Development feed unavailable or invalid.']);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

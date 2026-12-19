@@ -63,7 +63,9 @@ export function FleetPage() {
   const inv = useQuery({
     queryKey: ['inventory'],
     queryFn: () => (isBrowserDemo() ? browserDemo() : fetchJson<InventoryState>('/api/inventory')),
-    refetchInterval: panel ? false : 30000,
+    // Keep polling while a panel is open: workloads and observations go stale within minutes. Edits are safe, as
+    // the form keeps its own values and saves against the revision it opened.
+    refetchInterval: 30000,
     refetchOnWindowFocus: false,
   });
   const state = inv.data ?? fallback;

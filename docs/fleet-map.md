@@ -45,7 +45,9 @@ fleet:
 Give each workload a unique `id`, its Keepwatch host ID, a display `name` and a short `state`. Use a UTC `updated`
 time and refresh at least once a minute; workloads more than three minutes old are hidden with a warning. Write an
 empty `workloads` list when nothing runs. Unknown fields make the file invalid, so environment variables, command lines
-or logs can't slip in.
+or logs can't slip in. The file must be a regular file under 1 MB, not a symlink. Keepwatch parses it again only when
+it changed, and the open map keeps refreshing every 30 seconds, panels open or not. Demo mode never reads it (nor the
+inventory or discovery files) and shows its own sample workloads.
 
 ## Wi-Fi associations
 

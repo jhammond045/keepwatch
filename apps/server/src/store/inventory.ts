@@ -8,7 +8,15 @@ import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FleetInventory, FleetObservation, FleetWorkload, InventoryState } from '@keepwatch/shared';
 import { type FileFingerprint, readBoundedFile } from '../files';
-import { maxInventoryBytes, readDevelopment, readSeed, validateInventory } from '../fleet';
+import {
+  developmentNow,
+  developmentUnavailable,
+  maxDevelopmentBytes,
+  maxInventoryBytes,
+  parseDevelopment,
+  readSeed,
+  validateInventory,
+} from '../fleet';
 import { type DiscoveryFeed, feedMaxAgeMs, fresh, maxFeedBytes, parseFeed } from './discovery';
 
 /** A save that started from an older revision than the latest. */
@@ -28,7 +36,7 @@ export interface InventoryOptions {
   seed?: string;
   /** JSON discovery feed (`fleet.discovery`), parsed again only when the file changed. */
   discovery?: string;
-  /** JSON development feed, read on each request (`fleet.development`). */
+  /** JSON development feed (`fleet.development`), parsed again only when the file changed. */
   development?: string;
   /** In demo mode: the fixture document, imported the same way. */
   demo?: FleetInventory;
@@ -43,6 +51,11 @@ export class InventoryStore {
   /** The last discovery feed read, and the file it came from. */
   private feed?: { fingerprint: FileFingerprint; feed?: DiscoveryFeed & { updated: number } };
   private prunedAt = 0;
+  /** The last development feed read, and the file it came from. */
+  private development?: {
+    fingerprint: FileFingerprint;
+    feed?: { updated: number; workloads: FleetWorkload[] };
+  };
   constructor(
     dir: string,
     memory = false,
@@ -206,6 +219,25 @@ export class InventoryStore {
     }
   }
 
+  /** Demo workloads, or the development feed's, parsed again only when the file changed. */
+  private async workloads(now: number): Promise<{ workloads: FleetWorkload[]; warning?: string }> {
+    if (this.options.demoWorkloads) return { workloads: this.options.demoWorkloads };
+    if (!this.options.development) return { workloads: [] };
+    try {
+      const read = await readBoundedFile(this.options.development, maxDevelopmentBytes, {
+        unchanged: this.development?.fingerprint,
+      });
+      if (read.text !== undefined) {
+        this.development = { fingerprint: read.fingerprint };
+        this.development.feed = parseDevelopment(read.text);
+      }
+      if (!this.development?.feed) throw Error('Invalid feed');
+      return developmentNow(this.development.feed, now);
+    } catch {
+      return { workloads: [], warning: developmentUnavailable };
+    }
+  }
+
   /** The stored document and its revision, importing the seed first. Reads no feed. */
   async current(): Promise<{ revision: number; inventory: FleetInventory; warnings: string[] }> {
     const warnings = await this.seed();
@@ -229,12 +261,9 @@ export class InventoryStore {
       .all()
       .map((row) => ({ ...row, at: new Date(row.at).toISOString() }));
     const feed = await this.discovered(warnings, now);
-    let workloads = this.options.demoWorkloads ?? [];
-    if (this.options.development) {
-      const development = await readDevelopment(this.options.development);
-      workloads = development.workloads;
-      if (development.warning) warnings.push(development.warning);
-    }
+    const development = await this.workloads(now);
+    if (development.warning) warnings.push(development.warning);
+    const workloads = development.workloads;
     return {
       ...document,
       revision: current?.revision ?? 0,

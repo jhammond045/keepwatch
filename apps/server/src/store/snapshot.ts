@@ -240,14 +240,19 @@ export class Keepwatch {
     this.aliasPairs = new Map(this.history.hostAliases().map((pair) => [pair.join('\n'), pair]));
     this.hostAliases = aliasMap(this.aliasPairs.values());
     // Demo edits last for this process only, like demo mutes.
-    this.inventory = new InventoryStore(dataDir, config.mode === 'demo' || option.memory, {
-      seed: config.fleet.inventory,
-      discovery: config.fleet.discovery,
-      development: config.fleet.development,
-      demo: config.mode === 'demo' ? demoFleet : undefined,
-      demoDiscovery: config.mode === 'demo' ? demoDiscovery() : undefined,
-      demoWorkloads: config.mode === 'demo' ? demoWorkloads : undefined,
-    });
+    // Demo mode never reads the live files, even when their paths are set.
+    const demo = config.mode === 'demo';
+    this.inventory = new InventoryStore(
+      dataDir,
+      demo || option.memory,
+      demo
+        ? { demo: demoFleet, demoDiscovery: demoDiscovery(), demoWorkloads }
+        : {
+            seed: config.fleet.inventory,
+            discovery: config.fleet.discovery,
+            development: config.fleet.development,
+          },
+    );
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory, history.log_lines, history.logs / DAY);
     // One report per half server interval per host.

@@ -130,17 +130,33 @@ const developmentFeed = z.strictObject({
 /** A feed older than this hides its workloads: a dead producer must not leave previews looking alive. */
 export const developmentMaxAgeMs = 3 * 60 * 1000;
 
+/** Validates a development feed's text. Throws when invalid. */
+export function parseDevelopment(text: string): { updated: number; workloads: FleetWorkload[] } {
+  const data = developmentFeed.parse(JSON.parse(text));
+  return { updated: Date.parse(data.updated), workloads: data.workloads };
+}
+
+/** Workloads of a parsed feed, or none with a warning once it is three minutes from now. */
+export function developmentNow(
+  feed: { updated: number; workloads: FleetWorkload[] },
+  now = Date.now(),
+): { workloads: FleetWorkload[]; warning?: string } {
+  if (Math.abs(now - feed.updated) > developmentMaxAgeMs)
+    return { workloads: [], warning: 'Development feed is stale. Workloads hidden.' };
+  return { workloads: feed.workloads };
+}
+
+export const developmentUnavailable = 'Development feed unavailable or invalid.';
+export const maxDevelopmentBytes = 1024 * 1024;
+
 /** The development feed (`fleet.development`). Never throws: a problem becomes a short warning without the path. */
 export async function readDevelopment(
   path: string,
   now = Date.now(),
 ): Promise<{ workloads: FleetWorkload[]; warning?: string }> {
   try {
-    const data = developmentFeed.parse(JSON.parse(await readSmallFile(path, 1024 * 1024)));
-    if (Math.abs(now - Date.parse(data.updated)) > developmentMaxAgeMs)
-      return { workloads: [], warning: 'Development feed is stale. Workloads hidden.' };
-    return { workloads: data.workloads };
+    return developmentNow(parseDevelopment(await readSmallFile(path, maxDevelopmentBytes)), now);
   } catch {
-    return { workloads: [], warning: 'Development feed unavailable or invalid.' };
+    return { workloads: [], warning: developmentUnavailable };
   }
 }
