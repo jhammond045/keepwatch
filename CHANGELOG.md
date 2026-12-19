@@ -38,6 +38,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   devices, moves and connections, and Compare & apply turns chosen ones into the current inventory. Every save is a
   numbered revision in a new `inventory.db`, with history, restore, undo, import and export. Edits need an owner
   password in live mode. Nothing on the map changes the lab. `fleet.inventory` can seed it from a YAML file.
+- MCP tools for the fleet map: `inventory.list` and `plans.diff` read the inventory and its plan, and
+  `inventory.propose` (off by default, HTTP only, needs an owner password) queues a whole new document for the owner
+  to approve or dismiss under Fleet map → History. A proposal made from an older revision can't be approved.
 - TP-Link Deco collector: reads the mesh, LAN clients, WAN address and UPnP mappings over the Deco's local web
   API. Read-only.
 - Mute a finding or a whole host, for 1, 7 or 30 days or until unmuted, with an optional note. Muted findings leave

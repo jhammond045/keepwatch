@@ -29,6 +29,7 @@ import {
 import { handleAgentReport } from './collectors/agent';
 import { appInput, appPatch } from './config';
 import { parseFleet } from './fleet';
+import { inventoryReviews } from './inventory-reviews';
 import { handleMcpHttp } from './mcp';
 import { muteInput } from './mutes';
 import { scheduleInput } from './schedules';
@@ -320,6 +321,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
       return c.json({ error: 'Invalid inventory. Check IDs, references and uplinks.' }, 400);
     }
   });
+  api.route('/api/inventory/proposals', inventoryReviews(watch, !ownerless));
   const inventorySave = z.strictObject({
     revision: z.number().int().nonnegative(),
     message: z.string().trim().min(1).max(180),
@@ -504,6 +506,8 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   api.all(watch.config.mcp.http_path, bodyLimit({ maxSize: 256 * 1024 }), (c) =>
     handleMcpHttp(watch, c.req.raw, {
       assistant: watch.assistantStore,
+      // Proposals wait for the owner, so without one nobody could review them.
+      inventoryReadOnly: watch.config.mode === 'live' && !configured,
       client: c.get('mcpClient') ?? 'http',
       onCall: () => watch.changed('assistant'),
     }),

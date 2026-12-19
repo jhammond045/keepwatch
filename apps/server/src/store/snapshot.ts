@@ -6,7 +6,7 @@ import {
   security as demoSecurity,
   mutes as demoStartMutes,
 } from '@keepwatch/fixtures/api';
-import { fleet as demoFleet } from '@keepwatch/fixtures/fleet';
+import { fleet as demoFleet, fleetProposal as demoFleetProposal } from '@keepwatch/fixtures/fleet';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
   ActionPlan,
@@ -311,6 +311,8 @@ export class Keepwatch {
         suppressNotification(subject, activeMutes(this.snapshot.mutes.mutes, new Date()), this.hostAliases),
     });
     this.assistantStore = new Assistant(config, { dataDir, memory: option.memory });
+    if (config.mode === 'demo' && !this.assistantStore.inventoryProposals().length)
+      this.assistantStore.queueInventory(demoFleetProposal);
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {

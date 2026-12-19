@@ -27,6 +27,9 @@ first, the save is refused and you reload instead of overwriting their change. *
 document. **Import YAML or JSON** previews the differences before replacing it. Exports can contain private names and
 notes, so keep them out of public repositories.
 
+An assistant can read the inventory and propose a new revision over [MCP](mcp.md); proposals wait under **History**
+until you approve or dismiss them.
+
 In live mode, editing needs an owner password; without one the map is read-only. In demo mode the map starts from the
 demo lab's inventory (revision 1) and edits last until restart. Back up `inventory.db` with SQLite's online backup, or copy it
 with Keepwatch stopped.

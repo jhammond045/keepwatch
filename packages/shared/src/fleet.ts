@@ -90,3 +90,16 @@ export interface InventoryState extends FleetInventory {
   warnings: string[];
   editable: boolean;
 }
+
+/** An assistant's proposed inventory, waiting for the owner in Fleet map → History. */
+export interface InventoryProposal {
+  id: string;
+  /** The MCP client (token label) that proposed it. */
+  client: string;
+  /** ISO 8601. */
+  at: string;
+  message: string;
+  /** The revision it was made from. It can only be approved while that is still the latest. */
+  revision: number;
+  inventory: FleetInventory;
+}

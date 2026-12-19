@@ -95,3 +95,14 @@ export const fleet: FleetInventory = {
   ],
   serviceNames: { 'media-plex': 'Plex' },
 };
+
+/** A waiting assistant proposal for the demo: move the printer to the living room. */
+export const fleetProposal = {
+  client: 'Claude Desktop',
+  message: 'Move the printer to the living room',
+  revision: 0,
+  inventory: {
+    ...fleet,
+    devices: fleet.devices.map((d) => (d.id === 'printer' ? { ...d, location: ['Home', 'Living room'] } : d)),
+  },
+} satisfies { client: string; message: string; revision: number; inventory: FleetInventory };
