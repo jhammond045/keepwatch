@@ -61,7 +61,8 @@ export class InventoryStore {
         body TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, seen INTEGER NOT NULL, body TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS observations_seen ON observations(seen);`);
+      CREATE INDEX IF NOT EXISTS observations_seen ON observations(seen);
+      CREATE TABLE IF NOT EXISTS polls(source TEXT PRIMARY KEY, at INTEGER NOT NULL);`);
     if (options.demoDiscovery) this.observe(options.demoDiscovery.observations);
   }
 
@@ -131,12 +132,18 @@ export class InventoryStore {
    * Records observations; an older sighting never replaces a newer one, and one dated more than ten minutes ahead is
    * refused. Keeps the newest 5000 and drops any not seen for 90 days.
    */
-  observe(items: FleetObservation[], now = Date.now()) {
+  observe(items: FleetObservation[], now = Date.now(), poll?: { source: string; at: number }) {
     const write = this.db.prepare(
       'INSERT INTO observations VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen,body=excluded.body WHERE excluded.seen>observations.seen',
     );
     this.db.transaction(() => {
       for (const item of items) if (item.seen <= now + maxSkewMs) write.run(item.id, item.seen, JSON.stringify(item));
+      // Recorded even when the poll found nothing, so an empty poll clears the associations before it.
+      if (poll)
+        this.db.run('INSERT INTO polls VALUES(?,?) ON CONFLICT(source) DO UPDATE SET at=MAX(at,excluded.at)', [
+          poll.source,
+          poll.at,
+        ]);
       this.prune(now);
     })();
   }
@@ -151,8 +158,9 @@ export class InventoryStore {
   }
 
   /**
-   * Newest first, seen in the last 90 days. A Deco client's access point is dropped once it expires or a later Deco
-   * poll no longer reported the client, so a roamed or departed client never keeps an old association.
+   * Newest first, seen in the last 90 days. A Deco client's access point (and a mesh link) is dropped once it expires
+   * or a later Deco poll, even an empty one, no longer reported it, so a roamed or departed client never keeps an old
+   * association.
    */
   observations(now = Date.now()): FleetObservation[] {
     const list: FleetObservation[] = this.db
@@ -161,8 +169,13 @@ export class InventoryStore {
       )
       .all(now - keepObservationsMs, maxObservations)
       .map((r) => JSON.parse(r.body));
-    const lastPoll = list.reduce((time, o) => (o.source === 'Deco' ? Math.max(time, o.seen) : time), 0);
-    for (const o of list) if (o.expires && (o.expires < now || o.seen < lastPoll)) delete o.via;
+    const polls = new Map(
+      this.db
+        .query<{ source: string; at: number }, []>('SELECT source,at FROM polls')
+        .all()
+        .map((p) => [p.source, p.at]),
+    );
+    for (const o of list) if (o.expires && (o.expires < now || o.seen < (polls.get(o.source) ?? 0))) delete o.via;
     return list;
   }
 

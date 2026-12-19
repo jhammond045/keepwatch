@@ -618,6 +618,45 @@ test('node reports associate only unambiguous online wireless clients', () => {
   ]);
   expect(associateClients(clients, reports).map((c) => c.ap)).toEqual(['a', undefined, undefined, undefined]);
   expect(associateClients(clients, new Map([['b', clients]]))[0]?.ap).toBe('b');
+  // A missing node report voids every association: the client could be on that node.
+  expect(associateClients(clients, new Map([['b', clients]]), false).map((c) => c.ap)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
+test('a failed node report gives no access points, and a failed fleet map write keeps the router collection', async () => {
+  const clients = recorded['admin/client?form=client_list']?.client_list as Record<string, unknown>[];
+  const laptop = clients.find((c) => c.wire_type === 'wireless' && c.online);
+  const fake = deco({
+    reply: (form, params) => {
+      if (!form.includes('client_list') || params?.device_mac === 'default') return recorded[form];
+      // The satellite's report fails; the main unit reports the laptop as its own.
+      if (params?.device_mac === '02-00-5E-10-00-02') return { error_code: -1 };
+      return { client_list: [laptop] };
+    },
+  });
+  const seen: FleetObservation[][] = [];
+  const polls: number[] = [];
+  const result = await tplinkCollector(config(), {
+    fetcher: fake.fetcher,
+    observe: (items, polled) => {
+      seen.push(items);
+      polls.push(polled);
+    },
+  }).run(ctx(start));
+  expect(polls).toEqual([start.getTime()]);
+  expect((seen[0] ?? []).filter((o) => o.id.startsWith('lan:') && o.via)).toEqual([]);
+  const failing = await tplinkCollector(config(), {
+    fetcher: deco().fetcher,
+    observe: () => {
+      throw Error('database is locked');
+    },
+  }).run(ctx(start));
+  expect(result.hosts?.length).toBeGreaterThan(0);
+  expect(failing.hosts?.length).toBe(result.hosts?.length);
 });
 
 test('with the fleet map, reads each online node and reports clients with their access point', async () => {

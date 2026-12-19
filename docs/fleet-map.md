@@ -31,8 +31,9 @@ observed properties: addresses and reported names change.
 With the TP-Link Deco collector on, each LAN client the Deco reports becomes an observation (`lan:<mac>`) in the
 Inbox, and each Wi-Fi client carries the Deco unit it is connected to. Claim a client for a device and **Wiring**
 draws a dashed Wi-Fi link to that unit, unless the device has an uplink of its own; **Wi-Fi only** shows just those.
-A client two units both report gets no link rather than a guess. A link disappears when a later poll no longer
-reports the client there, or after two polling intervals. Placing a device in a room never decides its access point.
+A client two units both report gets no link rather than a guess, and when any online unit's report fails, that poll
+links no client at all. A link (and a link between Deco units) disappears when a later poll, even one that found
+nothing, no longer reports it, or after two polling intervals. Placing a device in a room never decides its access point.
 
 ## Saving
 

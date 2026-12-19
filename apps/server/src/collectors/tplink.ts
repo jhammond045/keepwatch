@@ -152,9 +152,10 @@ export function parseWan(data: RecordData) {
 
 /**
  * Which Deco node each online wireless client is associated with. Per-node reads can overlap during roaming, or return
- * the entire mesh on older firmware: a client two nodes both report gets no access point rather than a guess.
+ * the entire mesh on older firmware: a client two nodes both report gets no access point rather than a guess. When
+ * any online node's report is missing (`complete` false), nobody gets one: the client could be on that node.
  */
-export function associateClients(clients: LanDevice[], reports: Map<string, LanDevice[]>) {
+export function associateClients(clients: LanDevice[], reports: Map<string, LanDevice[]>, complete = true) {
   const access = new Map<string, string | undefined>();
   const all = new Map(clients.map((c) => [c.mac, c]));
   for (const [node, rows] of reports)
@@ -164,7 +165,10 @@ export function associateClients(clients: LanDevice[], reports: Map<string, LanD
       if (access.has(c.mac) && access.get(c.mac) !== node) access.set(c.mac, undefined);
       else access.set(c.mac, node);
     }
-  return [...all.values()].map((c) => ({ ...c, ap: c.online && !c.wired ? access.get(c.mac) : undefined }));
+  return [...all.values()].map((c) => ({
+    ...c,
+    ap: complete && c.online && !c.wired ? access.get(c.mac) : undefined,
+  }));
 }
 
 interface RouterRead {
@@ -200,23 +204,29 @@ async function readRouter(
     });
     const clients = parseClients(await client.read('admin/client?form=client_list', { device_mac: 'default' }));
     const reports = new Map<string, LanDevice[]>();
+    let complete = true;
     if (inventory)
       for (const node of nodes) {
-        if (!node.online || signal.aborted) continue;
+        if (!node.online) continue;
+        if (signal.aborted) {
+          complete = false;
+          break;
+        }
         try {
           const data = await client.read('admin/client?form=client_list', {
             device_mac: node.mac.replaceAll(':', '-'),
           });
           reports.set(node.mac, parseClients(data));
         } catch (error) {
+          // A missing node report must not discard the main router snapshot, but it voids this poll's associations.
+          complete = false;
           if (error instanceof DecoSessionError || signal.aborted) break;
-          // A missing node report must not discard the main router snapshot.
         }
       }
     const usage = num(cpu.cpu_usage);
     return {
       nodes,
-      clients: associateClients(clients, reports),
+      clients: associateClients(clients, reports, complete),
       ...wan,
       cpuPct: usage !== undefined && usage >= 0 && usage <= 1 ? Math.round(usage * 100) : undefined,
     };
@@ -288,8 +298,11 @@ export interface RejectionStore {
 }
 
 export interface TplinkDeps {
-  /** Receives LAN clients (with their access point) and mesh links for the fleet map. Also turns on per-node reads. */
-  observe?: (items: FleetObservation[]) => void;
+  /**
+   * Receives LAN clients (with their access point) and mesh links for the fleet map, and the poll time: anything this
+   * poll left out loses its association. Also turns on per-node reads.
+   */
+  observe?: (items: FleetObservation[], polled: number) => void;
   fetcher?: Fetch;
   upnp?: (signal: AbortSignal, preferHost?: string) => Promise<PortForward[]>;
   rejections?: RejectionStore;
@@ -390,20 +403,28 @@ export function tplinkCollector(config: TplinkConfig, deps: TplinkDeps = {}): Co
         const { routerId, hosts, edges, accessPoints } = hostsFor(read, config.url);
         Object.assign(state, { routerId, lanIp: read.lanIp, wanIp: read.wanIp, edges });
         const online = read.clients.filter((c) => c.online);
-        deps.observe?.([
-          ...online.map((client) => ({
-            id: `lan:${client.mac.toLowerCase().replaceAll('-', ':')}`,
-            source: 'Deco',
-            via: client.ap ? accessPoints.get(client.ap) : undefined,
-            expires: client.ap ? now.getTime() + Math.max(120, config.interval * 2) * 1000 : undefined,
-            name: client.name,
-            ip: client.ip,
-            mac: client.mac,
-            medium: client.wired ? 'Ethernet' : 'Wi-Fi',
-            seen: now.getTime(),
-          })),
-          ...edges.map((edge) => ({ id: edge.to, source: 'Deco', via: edge.from, seen: now.getTime() })),
-        ]);
+        const expires = now.getTime() + Math.max(120, config.interval * 2) * 1000;
+        try {
+          deps.observe?.(
+            [
+              ...online.map((client) => ({
+                id: `lan:${client.mac.toLowerCase().replaceAll('-', ':')}`,
+                source: 'Deco',
+                via: client.ap ? accessPoints.get(client.ap) : undefined,
+                expires: client.ap ? expires : undefined,
+                name: client.name,
+                ip: client.ip,
+                mac: client.mac,
+                medium: client.wired ? 'Ethernet' : 'Wi-Fi',
+                seen: now.getTime(),
+              })),
+              ...edges.map((edge) => ({ id: edge.to, source: 'Deco', via: edge.from, expires, seen: now.getTime() })),
+            ],
+            now.getTime(),
+          );
+        } catch {
+          // The fleet map is a side output: a failed write there must not cost the router's own collection.
+        }
         const metrics: MetricSample[] = [{ hostId: routerId, metric: 'lanClients', ts, value: online.length }];
         if (state.knownMacs) {
           for (const client of read.clients) {

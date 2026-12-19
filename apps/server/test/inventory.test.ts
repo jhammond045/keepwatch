@@ -154,9 +154,10 @@ test('a Deco access point association lapses when it expires or a later poll lea
         { ...client, id: 'lan:fresh', seen: now, expires: now + 60_000 },
         { ...client, id: 'lan:gone', seen: now - 600_000, expires: now + 60_000 },
         { ...client, id: 'lan:expired', seen: now, expires: now - 1 },
-        { id: 'deco:ap2', source: 'Deco', via: 'deco:ap', seen: now },
+        { id: 'deco:ap2', source: 'Deco', via: 'deco:ap', seen: now, expires: now + 60_000 },
       ],
       now,
+      { source: 'Deco', at: now },
     );
     const via = Object.fromEntries(store.observations(now).map((o) => [o.id, o.via]));
     expect(via).toEqual({
@@ -165,6 +166,34 @@ test('a Deco access point association lapses when it expires or a later poll lea
       'lan:expired': undefined,
       'deco:ap2': 'deco:ap',
     });
+  } finally {
+    store.close();
+  }
+});
+
+test('an empty Deco poll clears every association and mesh link before it', () => {
+  const store = new InventoryStore('', true);
+  try {
+    const now = 1_000_000;
+    store.observe(
+      [
+        { id: 'lan:a', source: 'Deco', via: 'deco:ap', seen: now, expires: now + 600_000 },
+        { id: 'deco:ap2', source: 'Deco', via: 'deco:ap', seen: now, expires: now + 600_000 },
+      ],
+      now,
+      { source: 'Deco', at: now },
+    );
+    expect(store.observations(now).filter((o) => o.via)).toHaveLength(2);
+    store.observe([], now + 1000, { source: 'Deco', at: now + 1000 });
+    expect(store.observations(now + 1000).filter((o) => o.via)).toEqual([]);
+    // A mesh link with no later poll still lapses on its own.
+    const other = new InventoryStore('', true);
+    try {
+      other.observe([{ id: 'deco:ap3', source: 'Deco', via: 'deco:ap', seen: now, expires: now + 1 }], now);
+      expect(other.observations(now + 2)[0]?.via).toBeUndefined();
+    } finally {
+      other.close();
+    }
   } finally {
     store.close();
   }
