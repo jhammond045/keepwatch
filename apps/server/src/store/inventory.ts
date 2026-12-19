@@ -108,11 +108,18 @@ export class InventoryStore {
     })();
   }
 
-  observations(): FleetObservation[] {
-    return this.db
+  /**
+   * Newest first. A Deco client's access point is dropped once it expires or a later Deco poll no longer reported the
+   * client, so a roamed or departed client never keeps an old association.
+   */
+  observations(now = Date.now()): FleetObservation[] {
+    const list: FleetObservation[] = this.db
       .query<{ body: string }, [number]>('SELECT body FROM observations ORDER BY seen DESC, id LIMIT ?')
       .all(maxObservations)
       .map((r) => JSON.parse(r.body));
+    const lastPoll = list.reduce((time, o) => (o.source === 'Deco' ? Math.max(time, o.seen) : time), 0);
+    for (const o of list) if (o.expires && (o.expires < now || o.seen < lastPoll)) delete o.via;
+    return list;
   }
 
   /** The feed's services and apps, after recording its observations. Undefined, with a warning, when unusable. */

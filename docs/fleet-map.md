@@ -26,6 +26,14 @@ observations wait in **Inbox**, where you associate each with a device, add it a
 can own several observations through its `sources`. Prefer an agent host ID or a Compose project over copying
 observed properties: addresses and reported names change.
 
+## Wi-Fi associations
+
+With the TP-Link Deco collector on, each LAN client the Deco reports becomes an observation (`lan:<mac>`) in the
+Inbox, and each Wi-Fi client carries the Deco unit it is connected to. Claim a client for a device and **Wiring**
+draws a dashed Wi-Fi link to that unit, unless the device has an uplink of its own; **Wi-Fi only** shows just those.
+A client two units both report gets no link rather than a guess. A link disappears when a later poll no longer
+reports the client there, or after two polling intervals. Placing a device in a room never decides its access point.
+
 ## Saving
 
 Every save is a numbered revision in `inventory.db` in the data dir. **History** lists the last 100 revisions, and

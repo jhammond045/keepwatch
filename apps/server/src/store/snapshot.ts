@@ -352,7 +352,7 @@ export class Keepwatch {
           get: () => this.history.collectorState(key),
           set: (marker: string | undefined) => this.history.setCollectorState(key, marker),
         };
-        enabled.push(tplinkCollector(tplink, { rejections }));
+        enabled.push(tplinkCollector(tplink, { rejections, observe: (items) => this.inventory.observe(items) }));
       }
       if (probe.enabled) enabled.push(probeCollector(probe));
       if (agents.enabled) enabled.push(agentsCollector(agents));

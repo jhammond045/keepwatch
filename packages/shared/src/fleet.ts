@@ -93,6 +93,8 @@ export interface FleetObservation {
   kind?: FleetDeviceKind;
   /** Epoch ms of the last sighting. */
   seen: number;
+  /** Epoch ms after which `via` no longer holds (a Wi-Fi client roams). */
+  expires?: number;
 }
 
 export interface InventoryRevision {

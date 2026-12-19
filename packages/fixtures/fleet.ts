@@ -8,7 +8,6 @@ const office = ['Home', 'Office'];
 const rack = ['Home', 'Garage', 'Rack'];
 
 export const fleet: FleetInventory = {
-  locations: [['Home', 'Living room']],
   devices: [
     { id: 'modem', kind: 'device', location: rack, note: 'Cable modem from the provider' },
     { id: 'router', kind: 'router', location: rack, via: 'modem', medium: 'Ethernet' },
@@ -59,6 +58,13 @@ export const fleet: FleetInventory = {
       note: 'Quiet box for the media apps',
     },
     { id: 'offsite', name: 'Cloud storage', kind: 'cloud', location: ['Cloud'] },
+    {
+      id: 'tv',
+      name: 'Living room TV',
+      kind: 'device',
+      location: ['Home', 'Living room'],
+      sources: ['lan:02:00:5e:10:00:52', 'mdns:living-room-tv'],
+    },
   ],
   links: [{ id: 'backup-link', from: 'nas', to: 'offsite', label: 'Nightly backup' }],
   applications: [
@@ -105,6 +111,26 @@ export const fleetProposal = {
 } satisfies { client: string; message: string; revision: number; inventory: FleetInventory };
 
 const minute = 60_000;
+const day = 24 * 60 * minute;
+
+/** Wi-Fi clients as the Deco collector reports them, each with the mesh unit it is associated with. */
+const wifi = (now: number): FleetObservation[] =>
+  [
+    { mac: '02:00:5E:10:00:52', name: 'LivingRoomTV' },
+    { mac: '02:00:5E:10:00:70', name: 'Phone' },
+    { mac: '02:00:5E:10:00:71', name: 'Tablet' },
+    { mac: '02:00:5E:10:00:72', name: 'Laptop' },
+  ].map(({ mac, name }) => ({
+    id: `lan:${mac.toLowerCase()}`,
+    source: 'Deco',
+    name,
+    mac,
+    medium: 'Wi-Fi',
+    via: 'router',
+    seen: now - minute,
+    // The demo never polls, so its associations last.
+    expires: now + 365 * day,
+  }));
 
 /** The demo discovery feed: interfaces, tailnet nodes and mDNS adverts, a systemd unit and a proxy hostname. */
 export function discovery(now = Date.now()): {
@@ -114,6 +140,7 @@ export function discovery(now = Date.now()): {
 } {
   return {
     observations: [
+      ...wifi(now),
       {
         id: 'mdns:office-printer',
         source: 'mdns',
