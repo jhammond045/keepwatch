@@ -73,7 +73,7 @@ call is logged there.
 
 | Tool | Mode | What |
 | --- | --- | --- |
-| `inventory.list` | read | The [fleet map](fleet-map.md) inventory document and its revision. |
+| `inventory.list` | read | The [fleet map](fleet-map.md) inventory document and its revision. `observations: true` adds what [discovery](discovery.md) saw (names, addresses, MACs); off by default. |
 | `plans.diff` | read | Compare current and planned devices, applications and connections. |
 | `inventory.propose` | write | Submit a revision-checked inventory for owner review in Fleet map. |
 | `hosts.list` | read | Hosts and guests with their status. |

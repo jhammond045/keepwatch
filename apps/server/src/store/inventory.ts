@@ -7,8 +7,9 @@ import { Database } from 'bun:sqlite';
 import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FleetInventory, FleetObservation, InventoryState } from '@keepwatch/shared';
+import { type FileFingerprint, readBoundedFile } from '../files';
 import { maxInventoryBytes, readSeed, validateInventory } from '../fleet';
-import { type DiscoveryFeed, readDiscovery } from './discovery';
+import { type DiscoveryFeed, feedMaxAgeMs, fresh, maxFeedBytes, parseFeed } from './discovery';
 
 /** A save that started from an older revision than the latest. */
 export class InventoryConflict extends Error {}
@@ -18,11 +19,14 @@ export { maxInventoryBytes };
 const keepRevisions = 100;
 const keepObservationsMs = 90 * 24 * 3600 * 1000;
 const maxObservations = 5000;
+/** A sighting further ahead of this server's clock than this is refused. */
+const maxSkewMs = feedMaxAgeMs;
+const pruneEveryMs = 3600 * 1000;
 
 export interface InventoryOptions {
   /** YAML or JSON file imported as revision 1 the first time the map is read. */
   seed?: string;
-  /** JSON discovery feed, read on each request (`fleet.discovery`). */
+  /** JSON discovery feed (`fleet.discovery`), parsed again only when the file changed. */
   discovery?: string;
   /** In demo mode: the fixture document, imported the same way. */
   demo?: FleetInventory;
@@ -32,6 +36,9 @@ export interface InventoryOptions {
 
 export class InventoryStore {
   private db: Database;
+  /** The last discovery feed read, and the file it came from. */
+  private feed?: { fingerprint: FileFingerprint; feed?: DiscoveryFeed & { updated: number } };
+  private prunedAt = 0;
   constructor(
     dir: string,
     memory = false,
@@ -53,7 +60,8 @@ export class InventoryStore {
         revision INTEGER PRIMARY KEY, at INTEGER NOT NULL, author TEXT NOT NULL, message TEXT NOT NULL,
         body TEXT NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, seen INTEGER NOT NULL, body TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, seen INTEGER NOT NULL, body TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS observations_seen ON observations(seen);`);
     if (options.demoDiscovery) this.observe(options.demoDiscovery.observations);
   }
 
@@ -119,39 +127,76 @@ export class InventoryStore {
     return seed.warnings;
   }
 
-  /** Records observations; an older sighting never replaces a newer one. Drops any not seen for 90 days. */
+  /**
+   * Records observations; an older sighting never replaces a newer one, and one dated more than ten minutes ahead is
+   * refused. Keeps the newest 5000 and drops any not seen for 90 days.
+   */
   observe(items: FleetObservation[], now = Date.now()) {
     const write = this.db.prepare(
       'INSERT INTO observations VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen,body=excluded.body WHERE excluded.seen>observations.seen',
     );
     this.db.transaction(() => {
-      for (const item of items) write.run(item.id, item.seen, JSON.stringify(item));
-      this.db.run('DELETE FROM observations WHERE seen<?', [now - keepObservationsMs]);
+      for (const item of items) if (item.seen <= now + maxSkewMs) write.run(item.id, item.seen, JSON.stringify(item));
+      this.prune(now);
     })();
   }
 
-  observations(): FleetObservation[] {
+  private prune(now: number) {
+    this.prunedAt = now;
+    this.db.run('DELETE FROM observations WHERE seen<?', [now - keepObservationsMs]);
+    this.db.run(
+      'DELETE FROM observations WHERE id IN (SELECT id FROM observations ORDER BY seen DESC, id LIMIT -1 OFFSET ?)',
+      [maxObservations],
+    );
+  }
+
+  /** Newest first, seen in the last 90 days. */
+  observations(now = Date.now()): FleetObservation[] {
     return this.db
-      .query<{ body: string }, [number]>('SELECT body FROM observations ORDER BY seen DESC, id LIMIT ?')
-      .all(maxObservations)
+      .query<{ body: string }, [number, number]>(
+        'SELECT body FROM observations WHERE seen>=? ORDER BY seen DESC, id LIMIT ?',
+      )
+      .all(now - keepObservationsMs, maxObservations)
       .map((r) => JSON.parse(r.body));
   }
 
-  /** The feed's services and apps, after recording its observations. Undefined, with a warning, when unusable. */
-  private async discovered(warnings: string[]): Promise<DiscoveryFeed | undefined> {
+  /**
+   * The feed's services and apps. Its observations are recorded only when the file changed since the last read, so a
+   * page load costs a stat. Undefined, with a warning, when unusable.
+   */
+  private async discovered(warnings: string[], now: number): Promise<DiscoveryFeed | undefined> {
     if (this.options.demoDiscovery) return this.options.demoDiscovery;
     if (!this.options.discovery) return;
     try {
-      const feed = await readDiscovery(this.options.discovery);
-      this.observe(feed.observations);
-      return feed;
+      const read = await readBoundedFile(this.options.discovery, maxFeedBytes, { unchanged: this.feed?.fingerprint });
+      if (read.text !== undefined) {
+        this.feed = { fingerprint: read.fingerprint };
+        const feed = parseFeed(JSON.parse(read.text));
+        this.feed.feed = feed;
+        if (fresh(feed.updated, now)) this.observe(feed.observations, now);
+      }
+      const feed = this.feed?.feed;
+      if (!feed || !fresh(feed.updated, now)) throw Error('Stale feed');
+      return { observations: feed.observations, services: feed.services, apps: feed.apps };
     } catch {
       warnings.push('Discovery feed missing, invalid or over ten minutes old.');
     }
   }
 
-  async state(editable: boolean): Promise<InventoryState> {
+  /** The stored document and its revision, importing the seed first. Reads no feed. */
+  async current(): Promise<{ revision: number; inventory: FleetInventory; warnings: string[] }> {
     const warnings = await this.seed();
+    const latest = this.latest();
+    return {
+      revision: latest?.revision ?? 0,
+      inventory: latest ? JSON.parse(latest.body) : { devices: [], applications: [] },
+      warnings,
+    };
+  }
+
+  async state(editable: boolean, now = Date.now()): Promise<InventoryState> {
+    const warnings = await this.seed();
+    if (now - this.prunedAt > pruneEveryMs) this.prune(now);
     const current = this.latest();
     const document: FleetInventory = current ? JSON.parse(current.body) : { devices: [], applications: [] };
     const history = this.db
@@ -160,14 +205,14 @@ export class InventoryStore {
       )
       .all()
       .map((row) => ({ ...row, at: new Date(row.at).toISOString() }));
-    const feed = await this.discovered(warnings);
+    const feed = await this.discovered(warnings, now);
     return {
       ...document,
       revision: current?.revision ?? 0,
       history,
       warnings,
       editable,
-      observations: this.observations(),
+      observations: this.observations(now),
       discoveredServices: feed?.services,
       discoveredApps: feed?.apps,
     };

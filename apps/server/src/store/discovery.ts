@@ -2,10 +2,10 @@
  * The discovery feed (`fleet.discovery`): a JSON snapshot that a local producer replaces atomically. It adds network
  * observations for the fleet map's inbox, and services and apps the collectors don't see. See docs/discovery.md.
  */
-import { open } from 'node:fs/promises';
 import type { App, FleetObservation, ServiceSummary } from '@keepwatch/shared';
 import { z } from 'zod';
 import { httpUrl } from '../config';
+import { readBoundedFile } from '../files';
 
 /** Larger than any sane snapshot; a bigger file is refused unread. */
 export const maxFeedBytes = 4 * 1024 * 1024;
@@ -13,16 +13,18 @@ export const maxFeedBytes = 4 * 1024 * 1024;
 export const feedMaxAgeMs = 10 * 60 * 1000;
 
 const text = z.string().min(1).max(512);
+/** As long as the inventory's labels, so a device's `sources` and `ignored` can name every observation. */
+const reference = z.string().trim().min(1).max(180);
 const kind = z.enum(['host', 'switch', 'router', 'storage', 'cloud', 'device']);
 const observation = z.object({
-  id: text,
+  id: reference,
   source: text,
   name: text.optional(),
   ip: text.optional(),
   mac: text.optional(),
   medium: text.optional(),
   model: text.optional(),
-  via: text.optional(),
+  via: reference.optional(),
   kind: kind.optional(),
   seen: z.number().int().positive(),
 });
@@ -55,26 +57,33 @@ export interface DiscoveryFeed {
   apps: App[];
 }
 
-/** Reads a small local file, refusing anything over `max` bytes without reading it. */
+/**
+ * Reads a small local file: one no-follow handle, a regular file only, never more than `max` bytes. A bigger file is
+ * refused unread.
+ */
 export async function readSmallFile(path: string, max: number): Promise<string> {
-  const file = await open(path, 'r');
-  try {
-    if ((await file.stat()).size > max) throw Error('File too large');
-    return await file.readFile('utf8');
-  } finally {
-    await file.close();
-  }
+  return (await readBoundedFile(path, max)).text ?? '';
 }
 
-/** Parses a feed. Throws when it is invalid or more than ten minutes from now. */
-export function parseDiscovery(input: unknown, now = Date.now()): DiscoveryFeed {
+/** Validates a feed without the age check. */
+export function parseFeed(input: unknown): DiscoveryFeed & { updated: number } {
   const data = feed.parse(input);
-  if (Math.abs(Date.parse(data.updated) - now) > feedMaxAgeMs) throw Error('Stale feed');
   return {
+    updated: Date.parse(data.updated),
     observations: data.observations,
     services: data.services,
     apps: data.apps.map((a) => ({ ...a, auth: 'unknown', pinned: false, status: 'unknown' })),
   };
+}
+
+/** Whether a feed's `updated` time is within ten minutes of now. */
+export const fresh = (updated: number, now = Date.now()) => Math.abs(updated - now) <= feedMaxAgeMs;
+
+/** Parses a feed. Throws when it is invalid or more than ten minutes from now. */
+export function parseDiscovery(input: unknown, now = Date.now()): DiscoveryFeed {
+  const { updated, ...parsed } = parseFeed(input);
+  if (!fresh(updated, now)) throw Error('Stale feed');
+  return parsed;
 }
 
 export async function readDiscovery(path: string, now = Date.now()): Promise<DiscoveryFeed> {

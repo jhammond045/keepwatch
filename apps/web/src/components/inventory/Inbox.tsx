@@ -1,7 +1,7 @@
 import type { InventoryState } from '@keepwatch/shared';
 import { useState } from 'react';
 import type { Machine } from '../../lib/fleet';
-import { deviceEdit, documentOf, mergeDevices, type Save, unassigned } from '../../lib/inventory';
+import { deviceEdit, documentOf, mergeDevices, randomId, type Save, unassigned } from '../../lib/inventory';
 
 /** Unclaimed discoveries: claim one for a device, add it as a new device, or ignore it. Also merges two devices. */
 export function Inbox({ state, list, save }: { state: InventoryState; list: Machine[]; save: Save }) {
@@ -49,7 +49,7 @@ export function Inbox({ state, list, save }: { state: InventoryState; list: Mach
                 type="button"
                 onClick={() =>
                   void save(
-                    deviceEdit(state, crypto.randomUUID(), { kind: o.kind ?? 'device', sources: [o.id] }),
+                    deviceEdit(state, randomId(), { kind: o.kind ?? 'device', sources: [o.id] }),
                     'Add discovered device',
                   )
                 }
