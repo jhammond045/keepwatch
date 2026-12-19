@@ -63,6 +63,7 @@ import { PowerSchedules, parseDays } from '../schedules';
 import { SecurityChecks } from '../security';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
+import { InventoryStore } from './inventory';
 import { mergeLiveHosts, uniqueHost, withAgent } from './live-hosts';
 import { LogStore } from './logs';
 import { historyRanges, planRange } from './ranges';
@@ -162,6 +163,7 @@ function summarize(detail: HostDetail): HostSummary {
 
 export class Keepwatch {
   private readonly history: History;
+  readonly inventory: InventoryStore;
   readonly sessions: Pick<History, 'createSession' | 'renewSession' | 'hasSession' | 'deleteSession'>;
   private readonly scheduler: Scheduler;
   private readonly securityChecks?: SecurityChecks;
@@ -193,6 +195,7 @@ export class Keepwatch {
     const dataDir = config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir;
     const { history } = config;
     this.history = new History(dataDir, option.memory, history);
+    this.inventory = new InventoryStore(dataDir, option.memory, config.fleet);
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory, history.log_lines, history.logs / DAY);
     // One report per half server interval per host.
@@ -292,7 +295,7 @@ export class Keepwatch {
           get: () => this.history.collectorState(key),
           set: (marker: string | undefined) => this.history.setCollectorState(key, marker),
         };
-        enabled.push(tplinkCollector(tplink, { rejections }));
+        enabled.push(tplinkCollector(tplink, { rejections, observe: (items) => this.inventory.observe(items) }));
       }
       if (probe.enabled) enabled.push(probeCollector(probe));
       if (agents.enabled) enabled.push(agentsCollector(agents));
@@ -358,6 +361,7 @@ export class Keepwatch {
     this.listeners.clear();
     this.securityChecks?.close();
     this.history.close();
+    this.inventory.close();
     this.logStore.close();
     this.assistantStore.close();
   }

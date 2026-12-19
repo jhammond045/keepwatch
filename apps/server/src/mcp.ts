@@ -6,10 +6,13 @@ import metadata from '../package.json';
 import { type ActionEngine, ActionError } from './actions/engine';
 import { runbookIdSchema } from './actions/types';
 import { type Assistant, type McpToolName, mcpTools } from './assistant';
+import { inventorySchema, validateInventory } from './fleet';
+import { inventoryDocument, planDiff } from './inventory-reviews';
 import type { Keepwatch } from './store/snapshot';
 
 /** What MCP reads from the store. The `Keepwatch` store satisfies it; tests pass a fake action engine. */
 export type McpLab = Pick<Keepwatch, 'read' | 'host' | 'metrics' | 'drifts'> & {
+  inventory?: Keepwatch['inventory'];
   actions: Pick<ActionEngine, 'view' | 'plan' | 'run'>;
 };
 
@@ -18,6 +21,8 @@ export interface McpOptions {
   assistant?: Assistant;
   /** Bearer token label for HTTP, "stdio" for stdio. */
   client?: string;
+  /** The passive stdio transport exposes inventory reads only. */
+  inventoryReadOnly?: boolean;
   /** Called after each logged call (the web refreshes its call log). */
   onCall?: () => void;
 }
@@ -33,6 +38,7 @@ const waiting = 'Waiting for the owner to approve it in Keepwatch. Nothing has c
 
 /** Write tools: start/snapshot only add; anything that can stop a guest or run a runbook is destructive. */
 const destructive: Partial<Record<McpToolName, boolean>> = {
+  'inventory.propose': false,
   'actions.request': true,
   'vm.stop': true,
   'vm.start': false,
@@ -78,7 +84,7 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
       return outcome;
     };
 
-  /** Every write ends here: the engine records an assistant run that waits for the owner's approval. */
+  /** Every runbook write ends here: the engine records an assistant run that waits for the owner's approval. */
   const request = async (planId: string) => {
     const run = await watch.actions.run(planId, 'assistant', client);
     return { run, message: waiting };
@@ -89,6 +95,71 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
     return result({ plan, ...(await request(plan.id)) });
   };
 
+  server.registerTool(
+    'inventory.list',
+    {
+      description:
+        'Read the editable inventory document, revision and source observations. Associate by observation ID using device.sources. Preserve existing overrides when proposing a change.',
+      inputSchema: z.strictObject({ observations: z.boolean().default(true) }),
+      annotations: annotations('inventory.list'),
+    },
+    guard('inventory.list', async ({ observations }) => {
+      if (!watch.inventory) return failure('Inventory unavailable');
+      const state = await watch.inventory.state(false);
+      return result({
+        revision: state.revision,
+        inventory: inventoryDocument(state),
+        observations: observations ? state.observations : undefined,
+        warnings: state.warnings,
+      });
+    }),
+  );
+  server.registerTool(
+    'plans.diff',
+    {
+      description:
+        'Preview proposed device, application and connection changes in the current inventory. No changes are applied.',
+      inputSchema: none,
+      annotations: annotations('plans.diff'),
+    },
+    guard('plans.diff', async () => {
+      if (!watch.inventory) return failure('Inventory unavailable');
+      const state = await watch.inventory.state(false);
+      return result({ revision: state.revision, ...planDiff(state), warnings: state.warnings });
+    }),
+  );
+  server.registerTool(
+    'inventory.propose',
+    {
+      description:
+        'Submit an entire edited inventory.list document for owner review. Reuse the current revision and all unchanged fields. To merge devices transfer their source IDs, update references and remove the duplicate. Use applications for service groups and locations for rooms. This changes no infrastructure.',
+      inputSchema: z.strictObject({
+        revision: z.number().int().positive(),
+        message: z.string().trim().min(1).max(160),
+        inventory: inventorySchema.extend({
+          devices: inventorySchema.shape.devices.removeDefault(),
+          applications: inventorySchema.shape.applications.removeDefault(),
+        }),
+      }),
+      annotations: annotations('inventory.propose'),
+    },
+    guard('inventory.propose', async ({ revision, message, inventory }) => {
+      if (options.inventoryReadOnly) return failure('Submit inventory proposals over authenticated HTTP MCP.');
+      if (!assistant || !watch.inventory) return failure('Inventory unavailable');
+      const state = await watch.inventory.state(false);
+      if (state.revision !== revision) return failure('Inventory changed. Read inventory.list again.');
+      try {
+        validateInventory(inventory);
+      } catch {
+        return failure('Invalid inventory. Check IDs, references, associations and uplinks.');
+      }
+      if (Buffer.byteLength(JSON.stringify(inventory)) > 224 * 1024) return failure('Inventory too large');
+      const proposalId = assistant.queueInventory({ client, revision, message, inventory });
+      return proposalId
+        ? result({ proposalId, message: waiting })
+        : failure('Review queue full. Ask the owner to review pending changes.');
+    }),
+  );
   server.registerTool(
     'hosts.list',
     {

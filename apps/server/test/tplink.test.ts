@@ -12,6 +12,7 @@ import {
 } from '../src/collectors/deco-api';
 import { type Fetch, readCapped } from '../src/collectors/http';
 import {
+  associateClients,
   decodeName,
   parseClients,
   parseDevices,
@@ -601,4 +602,14 @@ test('the Deco client closes the connection of an answer it will not read', asyn
       await server.stop();
     }
   }
+});
+
+test('node reports associate only unambiguous online wireless clients', () => {
+  const clients = Array.from({ length: 4 }, (_, i) => ({ mac: String(i), wired: i === 1, online: i !== 2 }));
+  const reports = new Map([
+    ['a', clients],
+    ['b', clients.slice(3)],
+  ]);
+  expect(associateClients(clients, reports).map((c) => c.ap)).toEqual(['a', undefined, undefined, undefined]);
+  expect(associateClients(clients, new Map([['b', clients]]))[0]?.ap).toBe('b');
 });

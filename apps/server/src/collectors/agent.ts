@@ -42,6 +42,19 @@ const load = z.number().nonnegative().max(1_000_000);
 export const agentReport = z.object({
   hostId: agentHostId,
   hostname: text(128).optional(),
+  interfaces: z
+    .array(
+      z.object({
+        name: text(128).min(1),
+        ip: z.union([z.ipv4(), z.ipv6()]),
+        mac: z
+          .string()
+          .regex(/^(?:[a-f0-9]{2}:){5}[a-f0-9]{2}$/i)
+          .optional(),
+      }),
+    )
+    .max(64)
+    .optional(),
   at: z.iso.datetime({ offset: true }),
   agent: text(40),
   intervalSeconds: z.number().int().min(10).max(86_400),
@@ -51,6 +64,12 @@ export const agentReport = z.object({
         id: text(64),
         name: text(128),
         image: text(256).optional(),
+        composeProject: text(128)
+          .regex(/^[a-zA-Z0-9_.-]+$/)
+          .optional(),
+        composeService: text(128)
+          .regex(/^[a-zA-Z0-9_.-]+$/)
+          .optional(),
         state: text(20),
         ports: z.array(z.object({ port, protocol, ip: address.optional() })).max(100),
       }),
@@ -286,6 +305,8 @@ function services(report: AgentReport): ServiceSummary[] {
       hostId,
       name: c.name,
       image: c.image,
+      composeProject: c.composeProject,
+      composeService: c.composeService,
       state: containerState[c.state.toLowerCase()] ?? 'unknown',
       ports: bindings(c.ports),
       source: 'agent',
@@ -445,6 +466,7 @@ export function mapAgentReports(
     const host: HostDetail = {
       id: report.hostId,
       name: report.hostname ?? report.hostId,
+      interfaces: report.interfaces,
       kind: 'device',
       status: !fresh ? 'unknown' : (tripped?.check.status ?? 'ok'),
       reason: tripped && diskReason(tripped.check, tripped.name),

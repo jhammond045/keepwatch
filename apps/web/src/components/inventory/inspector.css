@@ -1,0 +1,230 @@
+.ki {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-height: calc(100dvh - 72px);
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: var(--ink);
+  background: var(--paper);
+  overflow: hidden;
+  box-shadow: var(--sh-up);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ki header,
+.ki footer {
+  background: var(--paper);
+  padding: 16px 18px;
+  flex: none;
+}
+.ki header,
+.ki footer div,
+.ki-jump,
+.ki summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ki header {
+  border-bottom: 1px solid var(--line);
+}
+.ki header span {
+  font-size: 11px;
+  color: var(--green);
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  font-weight: 740;
+}
+.ki header h2 {
+  font-size: 21px;
+  margin: 4px 0 0;
+}
+.ki button {
+  cursor: pointer;
+}
+.ki header button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: var(--soft);
+  border-radius: 50%;
+  flex: none;
+}
+.ki-scroll {
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+  padding: 16px 18px;
+  overscroll-behavior: contain;
+}
+.ki code,
+.ki small,
+.ki p {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.ki small,
+.ki code {
+  display: block;
+}
+.ki p,
+.ki code {
+  margin: 0 0 12px;
+}
+.ki .ki-reading {
+  padding: 11px 13px;
+  background: var(--soft);
+  border-radius: 12px;
+  margin-bottom: 15px;
+  font-size: 13px;
+}
+.ki .ki-reading p {
+  margin: 3px 0;
+}
+.ki a,
+.ki-jump {
+  color: var(--accent);
+  font-weight: 680;
+}
+.ki fieldset {
+  margin: 0;
+  border: none;
+  padding: 0;
+  min-width: 0;
+}
+.ki label {
+  display: block;
+  font-size: 13px;
+  font-weight: 680;
+  margin: 0 0 14px;
+}
+.ki :is(input:not([type="checkbox"]), select, textarea) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  font:
+    500 14px / 1.5 "DM Sans",
+    sans-serif;
+  padding: 8px 10px;
+  margin-top: 5px;
+}
+.ki textarea {
+  resize: vertical;
+}
+.ki .ki-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 560;
+  cursor: pointer;
+  margin: 0;
+  padding: 7px 0;
+}
+.ki input[type="checkbox"] {
+  appearance: auto;
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.ki .ki-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.ki .ki-pair label {
+  min-width: 0;
+}
+.ki details {
+  border-top: 1px solid var(--line);
+}
+.ki details[open] {
+  padding-bottom: 9px;
+}
+.ki summary {
+  padding: 13px 0;
+  font-weight: 730;
+  cursor: pointer;
+}
+.ki summary::-webkit-details-marker {
+  display: none;
+}
+.ki summary:after {
+  content: "+";
+  font-size: 17px;
+  color: var(--green);
+}
+.ki details[open] > summary:after {
+  content: "−";
+}
+.ki .ki-sub summary {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 7px 0;
+}
+.ki-list {
+  max-height: 275px;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+.ki .ki-list label + label {
+  border-top: 1px solid var(--line);
+}
+.ki-jump {
+  width: 100%;
+  padding: 8px 0;
+  text-align: left;
+  font-size: 13px;
+}
+.ki .ki-actions {
+  border-top: 1px solid var(--line);
+  display: flex;
+  gap: 12px;
+  padding: 16px 0 4px;
+  color: var(--accent);
+  font-size: 12px;
+}
+.ki .ki-danger,
+.ki p[role="alert"] {
+  color: var(--bad);
+}
+.ki footer {
+  border-top: 1px solid var(--line);
+}
+.ki footer button {
+  padding: 9px 14px;
+  border-radius: 11px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.ki button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ki footer button[type="submit"] {
+  color: var(--on);
+  background: var(--accent);
+}
+.ki :is(.ki-jump, summary, header button):hover {
+  color: var(--green);
+  background: var(--soft);
+}
+@media (max-width: 640px) {
+  .ki {
+    max-height: calc(100dvh - 30px);
+  }
+  .ki :is(input:not([type="checkbox"]), select, textarea) {
+    font-size: 16px;
+  }
+}

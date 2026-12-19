@@ -1,6 +1,6 @@
 /**
  * Assistant: MCP tool switches, call log, notes and clients, kept in `assistant.db` in the data dir. Owner: Builder J.
- * Read tools start on and write tools start off; write tools never change the lab themselves, they ask the action
+ * Read tools start on and write tools start off. Inventory proposals await review in the map. Other writes ask the action
  * engine for a run that waits for the owner's approval. Demo mode serves the fixtures (with the owner's switches).
  */
 
@@ -13,10 +13,14 @@ import { assistant as demoAssistant } from '@keepwatch/fixtures/actions';
 import type { Approval, AssistantNote, AssistantView, McpCall, McpClient, McpTool } from '@keepwatch/shared';
 import { listTokens } from './auth';
 import type { Config } from './config';
+import type { InventoryProposal } from './inventory-reviews';
 import { DAY } from './time';
 
 /** Every MCP tool and its mode. `notes.add` only writes a note in Keepwatch, so it counts as read. */
 export const mcpTools = {
+  'inventory.list': 'read',
+  'plans.diff': 'read',
+  'inventory.propose': 'write',
   'hosts.list': 'read',
   'hosts.get': 'read',
   'metrics.query': 'read',
@@ -80,6 +84,9 @@ export class Assistant {
     this.db = new Database(options.memory ? ':memory:' : join(options.dataDir, 'assistant.db'), { strict: true });
     this.db.exec(`
       PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS inventory_queue (
+        id TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS tools (name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS calls (
         id TEXT PRIMARY KEY, ts INTEGER NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL, args TEXT NOT NULL,
@@ -90,6 +97,29 @@ export class Assistant {
         id TEXT PRIMARY KEY, ts INTEGER NOT NULL, text TEXT NOT NULL, based_on TEXT NOT NULL, client TEXT
       );
     `);
+  }
+
+  inventoryProposals(): InventoryProposal[] {
+    return this.db
+      .query<{ body: string }, []>('SELECT body FROM inventory_queue ORDER BY at DESC')
+      .all()
+      .map((r) => JSON.parse(r.body));
+  }
+
+  queueInventory(input: Omit<InventoryProposal, 'at' | 'id'>) {
+    const proposal = { ...input, at: Date.now(), id: randomUUID() };
+    return this.db
+      .transaction(() => {
+        const count = this.db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM inventory_queue').get();
+        if (count && count.n >= 20) return;
+        this.db.run('INSERT INTO inventory_queue VALUES (?,?,?)', [proposal.id, proposal.at, JSON.stringify(proposal)]);
+        return proposal.id;
+      })
+      .immediate();
+  }
+
+  dismissInventory(id: string) {
+    return this.db.run('DELETE FROM inventory_queue WHERE id=?', [id]).changes > 0;
   }
 
   close() {

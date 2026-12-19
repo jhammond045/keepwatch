@@ -29,6 +29,7 @@ const HostDetailPage = page(() => import('./pages/HostDetailPage').then((m) => m
 const HostsPage = page(() => import('./pages/HostsPage').then((m) => m.HostsPage));
 const LogsPage = page(() => import('./pages/LogsPage').then((m) => m.LogsPage));
 const MonitorsPage = page(() => import('./pages/MonitorsPage').then((m) => m.MonitorsPage));
+const FleetPage = page(() => import('./pages/FleetPage').then((m) => m.FleetPage));
 const NetworkPage = page(() => import('./pages/NetworkPage').then((m) => m.NetworkPage));
 const SecurityPage = page(() => import('./pages/SecurityPage').then((m) => m.SecurityPage));
 const ServicesPage = page(() => import('./pages/ServicesPage').then((m) => m.ServicesPage));
@@ -98,6 +99,7 @@ export function App() {
             <Route path="/backups" element={<BackupsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
 
+            <Route path="/fleet" element={<FleetPage />} />
             <Route path="/network" element={<NetworkPage />} />
             <Route path="/logs" element={<LogsPage />} />
             <Route path="/actions" element={<ActionsPage />} />

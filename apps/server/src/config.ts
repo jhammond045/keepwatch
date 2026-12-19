@@ -357,6 +357,14 @@ const configSchema = z
       .prefault({}),
     /** How long metrics, checks, collector runs and logs are kept. */
     history: historySchema.prefault({}),
+    fleet: z
+      .strictObject({
+        wyze: path.optional(),
+        discovery: path.optional(),
+        inventory: path.optional(),
+        development: path.optional(),
+      })
+      .optional(),
     apps: z.array(appInput).default([]),
     mcp: z
       .object({

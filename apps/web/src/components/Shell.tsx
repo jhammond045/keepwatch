@@ -26,6 +26,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'hosts', path: '/hosts', label: 'Hosts', icon: 'server', section: 'Infrastructure' },
   { id: 'services', path: '/services', label: 'Services', icon: 'plug' },
   { id: 'network', path: '/network', label: 'Network', icon: 'route' },
+  { id: 'fleet', path: '/fleet', label: 'Fleet map', icon: 'radar' },
   { id: 'backups', path: '/backups', label: 'Backups', icon: 'cloudUp' },
   { id: 'monitors', path: '/monitors', label: 'Monitors', icon: 'pulse', section: 'Observe' },
   { id: 'security', path: '/security', label: 'Security', icon: 'shield' },

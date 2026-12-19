@@ -71,6 +71,7 @@ export function withAgent(host: HostDetail, agent: HostDetail, thresholds?: Disk
   return {
     ...host,
     ...worse,
+    interfaces: agent.interfaces ?? host.interfaces,
     agentReport: agent.agentReport,
     disks: agent.disks?.length ? agent.disks : host.disks,
     cpuPct: host.cpuPct ?? agent.cpuPct,

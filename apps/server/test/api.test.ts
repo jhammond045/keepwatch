@@ -26,6 +26,7 @@ test('serves every typed GET route, with ISO timestamps and CORS for web dev', a
   const api = createApi(watch);
   try {
     const overview = await get(api, 'GET /api/overview');
+    expect(await get(api, 'GET /api/fleet')).toEqual({ devices: [], applications: [], workloads: [], warnings: [] });
     const hosts = await get(api, 'GET /api/hosts');
     const services = await get(api, 'GET /api/services');
     const apps = await get(api, 'GET /api/apps');

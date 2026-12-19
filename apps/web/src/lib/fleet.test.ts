@@ -1,0 +1,69 @@
+import { expect, test } from 'bun:test';
+import type { FleetSnapshot, ServiceSummary } from '@keepwatch/shared';
+import { impact, machines } from './fleet';
+
+const sample: FleetSnapshot = {
+  devices: [
+    { id: 'sw', kind: 'switch', location: ['Site', 'A'] },
+    { id: 'a', kind: 'host', via: 'sw', location: ['Site', 'A'] },
+    { id: 'b', kind: 'host', location: ['Site', 'B'], planned: true },
+  ],
+  applications: [
+    { id: 'api', host: 'a', name: 'API', services: ['http'], dependsOn: ['db'], moveTo: 'b' },
+    { id: 'db', host: 'a', name: 'Database', services: [], dependsOn: [] },
+    { id: 'web', host: 'a', name: 'Web', services: [], dependsOn: ['api'] },
+  ],
+  workloads: [{ id: 'preview', host: 'a', name: 'Preview', state: 'active' }],
+  warnings: [],
+};
+const service: ServiceSummary = { hostId: 'a', name: 'http', id: '1', source: 'agent', state: 'running', ports: [] };
+test('match by host and name; keep unmatched and unmanaged devices', () => {
+  const list = machines(sample, [], [service, { ...service, hostId: 'sw' }], [], 'Physical');
+  expect(list.map((d) => d.id)).toEqual(['sw', 'a']);
+  expect(list[0]?.loose.length).toBe(1);
+  expect(list[1]?.groups[0]?.members).toEqual([service]);
+  expect(impact(list, 'db').map((g) => g.id)).toEqual(['api', 'web']);
+  expect(list[1]?.via).toBe('sw');
+});
+test('proposed moves do not duplicate services or mutate current inventory', () => {
+  const list = machines(sample, [], [service], [], 'Planned');
+  expect(list[2]?.groups[0]?.moved).toBe(true);
+  expect(list[1]?.loose).toHaveLength(0);
+  expect(sample.applications[0]?.host).toBe('a');
+  expect(machines(sample, [], [], [], 'Development').map((d) => d.id)).toEqual(['a']);
+});
+test('proposed wiring leaves the physical view untouched', () => {
+  const inventory = {
+    ...sample,
+    devices: sample.devices.map((d) => (d.id === 'a' ? { ...d, plan: { via: 'b', medium: 'Ethernet' } } : d)),
+  };
+  expect(machines(inventory, [], [], [], 'Planned')[1]).toMatchObject({ via: 'b', medium: 'Ethernet' });
+  expect(machines(inventory, [], [], [], 'Physical')[1]?.via).toBe('sw');
+});
+test('automatic groups follow project labels and respect exceptions and host identities', () => {
+  const members = [
+    { ...service, composeProject: 'photos', hostId: 'old' },
+    { ...service, composeProject: 'photos', hostId: 'old', id: 'j', name: 'job' },
+  ];
+  const state = {
+    ...sample,
+    devices: sample.devices.map((d) => (d.id === 'a' ? { ...d, sources: ['old', 'lan:device'] } : d)),
+    applications: [],
+    observations: [{ id: 'lan:device', name: 'Router client', source: 'Deco', seen: 10 }],
+  };
+  const list = machines(state, [], members, [], 'Physical');
+  expect(list).toHaveLength(2);
+  expect(list[1]?.groups[0]?.members).toHaveLength(2);
+  expect(list[1]?.label).toBe('Router client');
+  const app = {
+    id: 'app',
+    host: 'a',
+    name: 'Photos',
+    services: [],
+    project: 'photos',
+    exclude: ['job'],
+    dependsOn: [],
+  };
+  const edited = machines({ ...state, applications: [app] }, [], members, [], 'Physical');
+  expect(edited[1]?.loose.map((s) => s.name)).toEqual(['job']);
+});

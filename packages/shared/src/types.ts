@@ -41,6 +41,7 @@ export interface Usage {
 export type HostKind = 'hypervisor' | 'vm' | 'lxc' | 'nas' | 'router' | 'modem' | 'device';
 
 export interface HostSummary {
+  interfaces?: { name: string; ip: string; mac?: string }[];
   id: string;
   name: string;
   kind: HostKind;
@@ -184,6 +185,8 @@ export interface PortBinding {
 }
 
 export interface ServiceSummary {
+  composeProject?: string;
+  composeService?: string;
   id: string;
   hostId: string;
   name: string;
@@ -407,6 +410,7 @@ export interface ApiRoutes {
   'POST /api/auth/logout': { ok: true };
   'GET /api/auth/me': { configured: boolean; authenticated: true };
   'GET /api/overview': OverviewView;
+  'GET /api/fleet': import('./fleet').FleetSnapshot;
   'GET /api/hosts': HostSummary[];
   'GET /api/hosts/:id': HostDetail;
   'GET /api/services': ServiceSummary[];

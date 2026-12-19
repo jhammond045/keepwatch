@@ -28,8 +28,11 @@ import {
 } from './auth';
 import { handleAgentReport } from './collectors/agent';
 import { appInput, appPatch } from './config';
+import { parseFleet } from './fleet';
+import { inventoryReviews } from './inventory-reviews';
 import { handleMcpHttp } from './mcp';
 import { scheduleInput } from './schedules';
+import { InventoryConflict } from './store/inventory';
 import type { Keepwatch } from './store/snapshot';
 
 const devOrigins = ['http://localhost:8763', 'http://127.0.0.1:8763', 'http://[::1]:8763'];
@@ -276,6 +279,56 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   });
   api.get('/api/findings', (c) => c.json(watch.read().findings));
   api.get('/api/collectors', (c) => c.json(watch.read().collectors));
+  api.route('/api/inventory/proposals', inventoryReviews(watch, configured));
+  const canEdit = configured || watch.config.mode === 'demo';
+  api.get('/api/fleet', async (c) => {
+    const { devices, applications, warnings, workloads, updated } = await watch.inventory.state(canEdit);
+    return c.json({ devices, applications, warnings, workloads, updated });
+  });
+  api.get('/api/inventory', async (c) => c.json(await watch.inventory.state(canEdit)));
+  api.get('/api/inventory/history/:revision', (c) => {
+    const version = watch.inventory.version(Number(c.req.param('revision')));
+    return version ? c.json(version) : c.json(notFound, 404);
+  });
+  api.post('/api/inventory/import', async (c) => {
+    if (!canEdit) return c.json({ error: 'Configure owner login to edit.' }, 403);
+    try {
+      return c.json(parseFleet(await c.req.text()));
+    } catch {
+      return c.json({ error: 'Invalid YAML or JSON inventory. Check IDs, references and links.' }, 400);
+    }
+  });
+  api.post('/api/inventory', async (c) => {
+    if (!canEdit) return c.json({ error: 'Configure owner login to edit.' }, 403);
+    const input = z
+      .strictObject({
+        revision: z.number().int().nonnegative(),
+        message: z.string().trim().min(1).max(180),
+        inventory: z.unknown(),
+      })
+      .safeParse(await json(c.req.raw));
+    if (!input.success) return c.json(invalid, 400);
+    try {
+      watch.inventory.save(input.data.revision, input.data.inventory, input.data.message, 'owner');
+    } catch (e) {
+      if (e instanceof InventoryConflict) return c.json({ error: e.message }, 409);
+      if (e instanceof z.ZodError)
+        return c.json(
+          {
+            error: e.issues
+              .slice(0, 3)
+              .map((i) => `${i.path.join('.')} ${i.message}`)
+              .join(', '),
+          },
+          400,
+        );
+      return c.json(
+        { error: 'Cannot save. Check duplicate IDs, device associations, dependencies and circular uplinks.' },
+        400,
+      );
+    }
+    return c.json(await watch.inventory.state(canEdit));
+  });
   api.get('/api/network', (c) => c.json(watch.network()));
   api.post('/api/network/probe', (c) => c.json({ started: watch.probeNow() }));
   const actionError = (c: Context, error: unknown) =>
@@ -433,6 +486,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   api.all(watch.config.mcp.http_path, bodyLimit({ maxSize: 256 * 1024 }), (c) =>
     handleMcpHttp(watch, c.req.raw, {
       assistant: watch.assistantStore,
+      inventoryReadOnly: !configured,
       client: c.get('mcpClient') ?? 'http',
       onCall: () => watch.changed('assistant'),
     }),

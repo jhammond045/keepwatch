@@ -73,6 +73,9 @@ call is logged there.
 
 | Tool | Mode | What |
 | --- | --- | --- |
+| `inventory.list` | read | Editable inventory, revision and source observations. Set `observations: false` to omit network identifiers. |
+| `plans.diff` | read | Compare current and planned devices, applications and connections. |
+| `inventory.propose` | write | Submit a revision-checked inventory for owner review in Fleet map. |
 | `hosts.list` | read | Hosts and guests with their status. |
 | `hosts.get` | read | One host: storage, pending changes, history. |
 | `metrics.query` | read | Recent samples for a host or monitor. |
@@ -107,6 +110,15 @@ result is unknown, its host stays locked: `held: "checking"` while Keepwatch pro
 
 ## Write tools need your approval
 
-A write tool never changes the lab. It makes a plan and puts it in **Needs you**. The assistant gets back
+For inventory edits, enable owner login and save your inventory in [Fleet map](fleet-map.md) first.
+In the Assistant tool settings, enable `inventory.propose` for proposals. This write tool is disabled by default.
+Read `inventory.list`, preserve its `revision` and edit a copy of the returned `inventory`.
+An agent can associate a device with an observation by adding its ID to the device’s `sources`, move a device
+by editing its `location`, or group services in `applications`. Send the complete `inventory`, the original
+`revision` and a short `message` to `inventory.propose` over HTTP. The owner can approve or dismiss the
+proposal in Fleet map. If the inventory has changed, read it again and submit a fresh proposal.
+Approval only updates map metadata. It does not reconfigure equipment or run actions.
+
+Other write tools make a plan and put it in **Needs you**. The assistant gets back
 "waiting for the owner to approve it". Nothing happens until you press **Approve** in Keepwatch. Actions must also be
 on (`actions.enabled: true`). See [security.md](security.md#actions-and-approvals).

@@ -1,6 +1,6 @@
 /**
  * Pure parsers for each read-only source. Each takes command output and returns report fields; nothing here runs a
- * command. Anything that could carry a secret (env, command lines, labels) is never requested or is dropped.
+ * command. Anything that could carry a secret (env, command lines, arbitrary labels) is never requested or is dropped.
  */
 import { createHash } from 'node:crypto';
 import { redact } from '../../server/src/actions/redact';
@@ -45,14 +45,14 @@ const plainIp = (ip: string) =>
 
 /* ------------------------------------------------------------- docker */
 
-/** Explicit template: docker never prints the command, labels, mounts or env. */
+/** Only the two Compose identity labels. Never print the full set, command, mounts or env. */
 export const dockerArgv = [
   'docker',
   'ps',
   '--all',
   '--no-trunc',
   '--format',
-  '{"id":{{json .ID}},"name":{{json .Names}},"image":{{json .Image}},"state":{{json .State}},"ports":{{json .Ports}}}',
+  '{"id":{{json .ID}},"name":{{json .Names}},"image":{{json .Image}},"state":{{json .State}},"ports":{{json .Ports}},"composeProject":{{json (.Label "com.docker.compose.project")}},"composeService":{{json (.Label "com.docker.compose.service")}}}',
 ];
 
 const portPattern = /^(?:(\[[^\]]+\]|[^:[\]]+):)?(\d+)(?:-(\d+))?->\d+(?:-\d+)?\/(tcp|udp)$/;
@@ -74,6 +74,9 @@ export function dockerPorts(value: string): Container['ports'] {
   return [...out.values()];
 }
 
+const composeName = (value: unknown) =>
+  typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(value) ? value : undefined;
+
 export function parseDocker(stdout: string): Container[] {
   return jsonLines(stdout)
     .flatMap((row) => {
@@ -85,6 +88,8 @@ export function parseDocker(stdout: string): Container[] {
           id: id.slice(0, 12),
           name,
           image: str(row.image, 256),
+          composeProject: composeName(row.composeProject),
+          composeService: composeName(row.composeService),
           state: str(row.state, 20) ?? 'unknown',
           ports: dockerPorts(str(row.ports, 4096) ?? ''),
         },

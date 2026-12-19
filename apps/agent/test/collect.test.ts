@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentReport } from '../../server/src/collectors/agent';
-import { collect } from '../src/collect';
+import { collect, hostInterfaces } from '../src/collect';
 import { configFile, loadConfig, loadTools, localConfigFile, systemConfigFile, tokenFile } from '../src/config';
 import { send } from '../src/index';
 import type { MetricsReader } from '../src/metrics';
@@ -375,4 +375,31 @@ test('SMART values outside the server limits are dropped, and the server still a
   ]);
   // The rest of the report is untouched.
   expect(parsed.data?.containers).toHaveLength(4);
+});
+
+test('OS interfaces omit loopback, veth pairs and placeholder MACs, and tolerate unavailable APIs', () => {
+  const record = {
+    family: 'IPv4' as const,
+    address: '192.0.2.9',
+    internal: false,
+    mac: '00:11:22:33:44:ab',
+    netmask: '255.255.255.0',
+    cidr: '192.0.2.9/24',
+  };
+  expect(
+    hostInterfaces(() => ({
+      lo: [{ ...record, internal: true }],
+      vethabcdef: [record],
+      eth0: [record],
+      tun0: [{ ...record, address: '100.64.0.1', mac: '00:00:00:00:00:00' }],
+    })),
+  ).toEqual([
+    { name: 'eth0', ip: '192.0.2.9', mac: '00:11:22:33:44:AB' },
+    { name: 'tun0', ip: '100.64.0.1', mac: undefined },
+  ]);
+  expect(
+    hostInterfaces(() => {
+      throw Error();
+    }),
+  ).toBeUndefined();
 });

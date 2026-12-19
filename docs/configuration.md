@@ -358,3 +358,7 @@ Apps for the launcher that discovery can't find. A list of:
 | --- | --- |
 | `KEEPWATCH_CONFIG` | Path to the config file. |
 | any name | Referenced from a secret ref as `env:NAME`. |
+
+## Fleet map
+
+See [Fleet map](fleet-map.md) for optional location, wiring, application and development inventory files.
