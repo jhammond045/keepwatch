@@ -69,8 +69,30 @@ export interface FleetInventory {
   /** Locations that exist without any device in them yet. */
   locations?: string[][];
   links?: FleetLink[];
+  /** Observation IDs dismissed from the inbox. */
+  ignored?: string[];
   devices: FleetDevice[];
   applications: FleetApplication[];
+}
+
+/**
+ * Something a discovery source saw on the network: an interface, a tailnet node, a LAN client. IDs are stable and
+ * scoped to the source; addresses are never identity keys. A device claims one by listing its ID in `sources`.
+ */
+export interface FleetObservation {
+  id: string;
+  /** Who saw it, e.g. "interface", "tailscale", "mdns". */
+  source: string;
+  name?: string;
+  ip?: string;
+  mac?: string;
+  medium?: string;
+  model?: string;
+  /** The device it connects through, when the source knows. */
+  via?: string;
+  kind?: FleetDeviceKind;
+  /** Epoch ms of the last sighting. */
+  seen: number;
 }
 
 export interface InventoryRevision {
@@ -89,6 +111,11 @@ export interface InventoryState extends FleetInventory {
   /** Short, safe notes, e.g. an unreadable seed file. */
   warnings: string[];
   editable: boolean;
+  /** Everything discovery saw in the last 90 days, claimed or not. */
+  observations: FleetObservation[];
+  /** Services and apps from the discovery feed, shown on the map beside the collectors' own. */
+  discoveredServices?: import('./types').ServiceSummary[];
+  discoveredApps?: import('./types').App[];
 }
 
 /** An assistant's proposed inventory, waiting for the owner in Fleet map → History. */

@@ -287,7 +287,10 @@ export function Atlas({ list, state, open, save, selected, select, move, planned
                                         ? 'Change planned'
                                         : d.groups.length
                                           ? `${d.groups.length} ${d.groups.length === 1 ? 'app' : 'apps'}`
-                                          : d.live?.ip || d.medium || d.kind;
+                                          : d.live?.ip ||
+                                            d.medium ||
+                                            d.observations?.find((o) => o.model)?.model ||
+                                            d.kind;
                                     return (
                                       <fieldset
                                         key={d.id}

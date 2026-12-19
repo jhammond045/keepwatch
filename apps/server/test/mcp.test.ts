@@ -135,6 +135,9 @@ test('inventory proposals are opt-in and reviewed against the exact revision', a
     };
     expect(await call('inventory.list')).toMatchObject({ revision: 1, inventory });
     expect(JSON.stringify(await call('inventory.list'))).not.toContain('history');
+    watch.inventory.observe([{ id: 'mdns:tv', source: 'mdns', ip: '192.0.2.9', seen: Date.now() }]);
+    expect((await call('inventory.list')).observations).toHaveLength(1);
+    expect((await call('inventory.list', { observations: false })).observations).toBeUndefined();
     expect(await call('plans.diff')).toMatchObject({ devices: [{ id: 'a', after: { name: 'New' } }] });
     expect(await call('inventory.propose', args)).toContain('switched off');
     assistant.setTool('inventory.propose', true);

@@ -427,6 +427,7 @@ The [Fleet map](fleet-map.md) keeps its inventory in `inventory.db` in the data 
 | Key | Type | Default | What |
 | --- | --- | --- | --- |
 | `fleet.inventory` | path | none | YAML or JSON inventory imported as revision 1 the first time the map is read. After that the saved revisions win. |
+| `fleet.discovery` | path | none | JSON [discovery feed](discovery.md) from a local producer: network observations, services and apps. |
 
 ```yaml
 fleet:

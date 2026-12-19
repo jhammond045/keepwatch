@@ -1,4 +1,4 @@
-import { fleet as demoFleet } from '@keepwatch/fixtures/fleet';
+import { discovery as demoDiscovery, fleet as demoFleet } from '@keepwatch/fixtures/fleet';
 import type { FleetInventory, InventoryState } from '@keepwatch/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
@@ -9,15 +9,16 @@ import { Comparison, changes } from '../components/inventory/Comparison';
 import { Directory } from '../components/inventory/Directory';
 import { locationOptions, pathParts } from '../components/inventory/edits';
 import { History } from '../components/inventory/History';
+import { Inbox } from '../components/inventory/Inbox';
 import { Inspector, type Target } from '../components/inventory/Inspector';
 import { Shell } from '../components/Shell';
 import { machines, pathName, type View } from '../lib/fleet';
-import { deviceEdit, documentOf, pushStep } from '../lib/inventory';
+import { deviceEdit, documentOf, pushStep, unassigned } from '../lib/inventory';
 import { changesOnly } from '../lib/plans';
 import '../styles/fleet.css';
 import '../styles/inventory.css';
 
-type Panel = Target | 'history' | 'bulk' | 'compare';
+type Panel = Target | 'history' | 'inbox' | 'bulk' | 'compare';
 const fallback: InventoryState = {
   devices: [],
   applications: [],
@@ -25,9 +26,19 @@ const fallback: InventoryState = {
   history: [],
   revision: 0,
   editable: false,
+  observations: [],
 };
 /** The browser demo has no server to save to, so it shows the fixture read-only. */
-const browserDemo: InventoryState = { ...fallback, ...demoFleet, revision: 1 };
+const browserDemo = (): InventoryState => {
+  const feed = demoDiscovery();
+  return {
+    ...fallback,
+    ...demoFleet,
+    observations: feed.observations,
+    discoveredServices: feed.services,
+    discoveredApps: feed.apps,
+  };
+};
 export function FleetPage() {
   const qc = useQueryClient();
   const hosts = useHosts(),
@@ -49,7 +60,7 @@ export function FleetPage() {
   const editBase = useRef(0);
   const inv = useQuery({
     queryKey: ['inventory'],
-    queryFn: () => (isBrowserDemo() ? browserDemo : fetchJson<InventoryState>('/api/inventory')),
+    queryFn: () => (isBrowserDemo() ? browserDemo() : fetchJson<InventoryState>('/api/inventory')),
     refetchInterval: panel ? false : 30000,
     refetchOnWindowFocus: false,
   });
@@ -117,8 +128,22 @@ export function FleetPage() {
       setBusy(false);
     }
   }
-  const serviceList = services.data ?? [];
-  const appList = apps.data?.apps ?? [];
+  // Discovered apps appear unless a collector already reports the same URL or an application already claims it.
+  const serviceList = [...(services.data ?? []), ...(state.discoveredServices ?? [])];
+  const canonical = (url: string) => url.replace(/\/$/, '');
+  const appList = [
+    ...(apps.data?.apps ?? []),
+    ...(state.discoveredApps ?? []).filter(
+      (a) =>
+        state.applications.some((existing) => existing.appId === a.id) ||
+        (!apps.data?.apps.some((existing) =>
+          existing.urls.some((u) => a.urls.some((url) => canonical(url.url) === canonical(u.url))),
+        ) &&
+          !state.applications.some(
+            (existing) => existing.url && a.urls.some((url) => canonical(url.url) === canonical(existing.url ?? '')),
+          )),
+    ),
+  ];
   const build = (v: View) => machines(state, hosts.data ?? [], serviceList, appList, v);
   const current = build('Physical'),
     planned = build('Planned');
@@ -141,6 +166,7 @@ export function FleetPage() {
         d.owner,
         d.note,
         d.live?.ip,
+        ...(d.observations ?? []).flatMap((o) => [o.name, o.model, o.mac, o.ip]),
         d.medium,
         pathName(d),
         ...d.groups.flatMap((g) => [
@@ -240,6 +266,9 @@ export function FleetPage() {
               </button>
             </>
           )}
+          <button type="button" onClick={() => open('inbox')}>
+            Inbox · {unassigned(state).length}
+          </button>
           <button type="button" onClick={() => open('history')}>
             History
           </button>
@@ -358,6 +387,7 @@ export function FleetPage() {
                     Close ×
                   </button>
                   {panel === 'history' && <History state={state} save={save} reload={reload} report={report} />}
+                  {panel === 'inbox' && <Inbox state={state} list={all} save={save} />}
                   {panel === 'compare' && <Comparison items={items} save={save} state={state} open={open} />}
                   {panel === 'bulk' && (
                     <form

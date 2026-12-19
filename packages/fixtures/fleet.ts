@@ -2,7 +2,7 @@
  * The demo lab's fleet map inventory: places, wiring, application groups and a small plan. Invented data only; the
  * device IDs are the demo lab's host IDs, plus equipment no collector sees.
  */
-import type { FleetInventory } from '@keepwatch/shared';
+import type { App, FleetInventory, FleetObservation, ServiceSummary } from '@keepwatch/shared';
 
 const office = ['Home', 'Office'];
 const rack = ['Home', 'Garage', 'Rack'];
@@ -50,6 +50,7 @@ export const fleet: FleetInventory = {
       location: office,
       via: 'office-switch',
       medium: 'Ethernet',
+      sources: ['mdns:office-printer'],
     },
     {
       id: 'mini',
@@ -107,3 +108,79 @@ export const fleetProposal = {
     devices: fleet.devices.map((d) => (d.id === 'printer' ? { ...d, location: ['Home', 'Living room'] } : d)),
   },
 } satisfies { client: string; message: string; revision: number; inventory: FleetInventory };
+
+const minute = 60_000;
+
+/** The demo discovery feed: interfaces, tailnet nodes and mDNS adverts, a systemd unit and a proxy hostname. */
+export function discovery(now = Date.now()): {
+  observations: FleetObservation[];
+  services: ServiceSummary[];
+  apps: App[];
+} {
+  return {
+    observations: [
+      {
+        id: 'mdns:office-printer',
+        source: 'mdns',
+        name: 'Office Laser',
+        kind: 'device',
+        ip: '192.168.20.40',
+        model: 'LaserJet',
+        medium: 'LAN',
+        seen: now - 2 * minute,
+      },
+      {
+        id: 'mdns:living-room-tv',
+        source: 'mdns',
+        name: 'Living Room TV',
+        kind: 'device',
+        ip: '192.168.20.52',
+        model: 'AirPlay',
+        medium: 'LAN',
+        seen: now - 3 * minute,
+      },
+      {
+        id: 'tailscale:laptop',
+        source: 'tailscale',
+        name: 'laptop',
+        kind: 'host',
+        ip: '100.64.0.12',
+        medium: 'Tailscale',
+        seen: now - minute,
+      },
+      {
+        id: 'interface:nas-eth1',
+        source: 'interface',
+        name: 'nas · eth1',
+        kind: 'host',
+        ip: '192.168.20.96',
+        mac: '02:00:5E:10:00:96',
+        medium: 'Ethernet',
+        seen: now - minute,
+      },
+    ],
+    services: [
+      {
+        id: 'systemd:devbox:user:syncthing',
+        name: 'user/syncthing.service',
+        hostId: 'devbox',
+        state: 'running',
+        ports: [],
+        source: 'config',
+      },
+    ],
+    apps: [
+      {
+        id: 'caddy:edge:wiki',
+        name: 'wiki.example.test',
+        group: 'Caddy',
+        hostId: 'edge',
+        urls: [{ kind: 'lan', url: 'https://wiki.example.test' }],
+        status: 'unknown',
+        auth: 'unknown',
+        source: 'config',
+        pinned: false,
+      },
+    ],
+  };
+}

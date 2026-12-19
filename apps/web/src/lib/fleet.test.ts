@@ -77,3 +77,12 @@ test('a reported host joins its entry, and a reported guest hangs off its hyperv
   const guest = machines({ devices: [], applications: [] }, [{ ...host, id: 'vm' }], [], [], 'Physical');
   expect(guest[0]).toMatchObject({ id: 'vm', via: 'sw', medium: 'Guest' });
 });
+
+test('a claimed observation names the device and fills in its link', () => {
+  const state = {
+    devices: [{ id: 'a', kind: 'host' as const, location: [], sources: ['lan:device'] }],
+    applications: [],
+    observations: [{ id: 'lan:device', name: 'Router client', source: 'mdns', medium: 'LAN', seen: 10 }],
+  };
+  expect(machines(state, [], [], [], 'Physical')[0]).toMatchObject({ label: 'Router client', medium: 'LAN' });
+});
