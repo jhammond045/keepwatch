@@ -469,7 +469,12 @@ test('command runner: missing tool, minimal env, output cap', async () => {
         .filter(Boolean)
         .map((l) => l.split('=')[0])
         .sort(),
-  ).toEqual(['LANG', 'LC_ALL', 'PATH']);
+  ).toEqual(
+    // A user agent also gets its own runtime folder, for `systemctl --user` (never the inherited one).
+    process.platform === 'linux' && process.getuid?.() !== 0
+      ? ['LANG', 'LC_ALL', 'PATH', 'XDG_RUNTIME_DIR']
+      : ['LANG', 'LC_ALL', 'PATH'],
+  );
   expect(await run(['seq', '1', '1000'])).toMatchObject({ ok: false, reason: 'output too large' });
   expect(await commandRunner(50)(['sleep', '2'])).toMatchObject({ ok: false, reason: 'timed out' });
 });

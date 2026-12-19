@@ -2,7 +2,14 @@
  * The demo lab's fleet map inventory: places, wiring, application groups and a small plan. Invented data only; the
  * device IDs are the demo lab's host IDs, plus equipment no collector sees.
  */
-import type { App, FleetInventory, FleetObservation, FleetWorkload, ServiceSummary } from '@keepwatch/shared';
+import type {
+  App,
+  FleetInventory,
+  FleetObservation,
+  FleetWorkload,
+  HostInventory,
+  ServiceSummary,
+} from '@keepwatch/shared';
 
 const office = ['Home', 'Office'];
 const rack = ['Home', 'Garage', 'Rack'];
@@ -252,4 +259,132 @@ export function wyze(now = Date.now()) {
       },
     ],
   };
+}
+
+/**
+ * Agent inventories for two demo hosts: the site builder's source on the dev box (and a copy of an old checkout),
+ * its deploy folder and units on the edge box. Invented paths and an invented forge.
+ */
+const siteRoot = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const notesRoot = '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c';
+export function hostInventories(now = Date.now()): HostInventory[] {
+  const ago = (minutes: number) => new Date(now - minutes * minute).toISOString();
+  return [
+    {
+      hostId: 'devbox',
+      at: ago(4),
+      receivedAt: ago(4),
+      seen: ago(4),
+      hash: '5eed0000000000000000000000000001',
+      roots: ['/home/dev/src', '/home/dev/code'],
+      units: [
+        {
+          name: 'site-builder-dev.service',
+          scope: 'user',
+          state: 'active',
+          sub: 'running',
+          enabled: 'enabled',
+          workingDirectory: '/home/dev/src/site-builder',
+          exec: '/usr/bin/node',
+        },
+        {
+          name: 'docker.service',
+          scope: 'system',
+          state: 'active',
+          sub: 'running',
+          enabled: 'enabled',
+          exec: '/usr/bin/dockerd',
+        },
+      ],
+      locations: [
+        {
+          path: '/home/dev/src/site-builder',
+          root: '/home/dev/src',
+          git: true,
+          rootCommit: siteRoot,
+          remote: 'git.example.test/lab/site-builder',
+          branch: 'main',
+          lastCommit: ago(150),
+          dirty: true,
+        },
+        {
+          path: '/home/dev/src/devstack',
+          root: '/home/dev/src',
+          git: true,
+          rootCommit: '1122334455667788990011223344556677889900',
+          remote: 'git.example.test/lab/devstack',
+          branch: 'main',
+          lastCommit: ago(5 * 1440),
+          dirty: false,
+        },
+        {
+          path: '/home/dev/code/field-notes',
+          root: '/home/dev/code',
+          git: true,
+          rootCommit: notesRoot,
+          branch: 'draft',
+          lastCommit: ago(2 * 1440),
+          dirty: false,
+        },
+      ],
+    },
+    {
+      hostId: 'edge',
+      at: ago(4),
+      receivedAt: ago(4),
+      seen: ago(4),
+      hash: '5eed0000000000000000000000000002',
+      roots: ['/srv', '/opt'],
+      units: [
+        {
+          name: 'site-builder.service',
+          scope: 'system',
+          state: 'active',
+          sub: 'running',
+          enabled: 'enabled',
+          workingDirectory: '/srv/site-builder/current',
+          exec: '/srv/site-builder/current/bin/server',
+        },
+        {
+          name: 'site-builder-backup.timer',
+          scope: 'system',
+          state: 'active',
+          sub: 'waiting',
+          enabled: 'enabled',
+          triggers: 'site-builder-backup.service',
+        },
+        {
+          name: 'site-builder-backup.service',
+          scope: 'system',
+          state: 'inactive',
+          sub: 'dead',
+          enabled: 'static',
+          workingDirectory: '/srv/site-builder',
+          exec: '/srv/site-builder/current/bin/backup',
+        },
+        {
+          name: 'status-feed.service',
+          scope: 'system',
+          state: 'active',
+          sub: 'running',
+          enabled: 'enabled',
+          workingDirectory: '/opt/status-feed',
+          exec: '/opt/status-feed/status-feed',
+        },
+      ],
+      locations: [
+        { path: '/srv/site-builder', root: '/srv', git: false, marker: 'site-builder' },
+        {
+          path: '/opt/status-feed',
+          root: '/opt',
+          git: true,
+          rootCommit: 'abcdefabcdefabcdefabcdefabcdefabcdefabcd',
+          remote: 'git.example.test/lab/status-feed',
+          branch: 'main',
+          lastCommit: ago(60 * 1440),
+          dirty: false,
+        },
+      ],
+    },
+  ];
 }

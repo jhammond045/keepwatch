@@ -10,6 +10,7 @@ import {
   discovery as demoDiscovery,
   fleet as demoFleet,
   fleetProposal as demoFleetProposal,
+  hostInventories as demoHostInventories,
   workloads as demoWorkloads,
   wyze as demoWyze,
 } from '@keepwatch/fixtures/fleet';
@@ -247,7 +248,13 @@ export class Keepwatch {
       dataDir,
       demo || option.memory,
       demo
-        ? { demo: demoFleet, demoDiscovery: demoDiscovery(), demoWorkloads, demoWyze: () => demoWyze() }
+        ? {
+            demo: demoFleet,
+            demoDiscovery: demoDiscovery(),
+            demoWorkloads,
+            demoWyze: () => demoWyze(),
+            demoHosts: demoHostInventories(),
+          }
         : {
             seed: config.fleet.inventory,
             discovery: config.fleet.discovery,
@@ -258,7 +265,9 @@ export class Keepwatch {
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory, history.log_lines, history.logs / DAY);
     // One report per half server interval per host.
-    this.agentInbox = new AgentInbox(config.collectors.keepwatch_agent.interval * 500);
+    this.agentInbox = new AgentInbox(config.collectors.keepwatch_agent.interval * 500, (host, inventory, at) =>
+      this.inventory.recordHostInventory(host, inventory, at),
+    );
     this.cloud = new CloudBackup(config.cloud_backup, {
       dataDir,
       memory: option.memory,

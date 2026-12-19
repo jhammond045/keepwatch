@@ -35,7 +35,7 @@ import {
 import type { Platform, Run, RunResult } from './run';
 import {
   addPeers,
-  dockerArgv,
+  dockerArgvFor,
   establishedArgv,
   iptablesArgv,
   journalArgv,
@@ -91,6 +91,10 @@ export interface CollectOptions {
   platform?: Platform;
   /** Reads local interfaces. `hostInterfaces` unless set (tests pass a fake). */
   interfaces?: () => AgentReport['interfaces'];
+  /** Ask docker for each Compose project's folder too (`inventory.compose_dirs`). */
+  composeDirs?: boolean;
+  /** The inventory to carry (see `InventorySchedule.attach`), if any. */
+  inventory?: AgentReport['inventory'];
 }
 
 type Skip = { source: Source; reason: string };
@@ -124,8 +128,8 @@ const safe =
     }
   };
 
-async function containers(run: Run): Read<Container[]> {
-  const docker = await run(dockerArgv);
+async function containers(run: Run, composeDirs?: boolean): Read<Container[]> {
+  const docker = await run(dockerArgvFor(composeDirs));
   return ran(docker) ? parseDocker(docker.stdout) : reason(docker);
 }
 
@@ -226,7 +230,7 @@ export async function collect(unsafeRun: Run, options: CollectOptions): Promise<
   const sources = options.platform === 'darwin' ? darwin(run) : linux(run);
   const metrics = options.metrics;
   const [docker, sockets, firewall, journal, disks, usage] = await Promise.all([
-    isolate(() => containers(run)),
+    isolate(() => containers(run, options.composeDirs)),
     isolate(() => sources.sockets()),
     isolate(() => sources.firewall()),
     isolate(() => sources.journal(options.since, options.now)),
@@ -250,5 +254,6 @@ export async function collect(unsafeRun: Run, options: CollectOptions): Promise<
     disks: keep('smart', disks),
     metrics: keep<HostMetrics>('metrics', metricsSkipped) ?? hostMetrics,
     skipped: skipped.length ? skipped : undefined,
+    inventory: options.inventory,
   });
 }

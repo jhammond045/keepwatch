@@ -13,6 +13,8 @@ export interface Container {
   image?: string;
   composeProject?: string;
   composeService?: string;
+  /** The Compose project's folder (`com.docker.compose.project.working_dir`), only with `inventory.compose_dirs`. */
+  composeDir?: string;
   state: string;
   ports: { port: number; protocol: Protocol; ip?: string }[];
 }
@@ -83,6 +85,58 @@ export interface HostMetrics {
   filesystems?: Filesystem[];
 }
 
+/** A systemd service or timer (`inventory.units`). Never its command line or environment. */
+export interface Unit {
+  name: string;
+  scope: 'system' | 'user';
+  /** ActiveState: active, inactive, failed... */
+  state: string;
+  sub?: string;
+  /** UnitFileState: enabled, disabled, static... */
+  enabled?: string;
+  workingDirectory?: string;
+  /** The program path of the first ExecStart, without arguments. */
+  exec?: string;
+  /** For a timer: the unit it starts. */
+  triggers?: string;
+}
+
+/** A git repo or a folder with a `.keepwatch-app` marker under a scan root (`inventory.locations`). */
+export interface CodeLocation {
+  path: string;
+  /** The scan root it was found under. */
+  root: string;
+  git: boolean;
+  /** The app id in the folder's `.keepwatch-app`. */
+  marker?: string;
+  /** The oldest root commit: the same on every clone and copy. */
+  rootCommit?: string;
+  /** Canonical remote, `host/owner/name`, never the URL itself. */
+  remote?: string;
+  branch?: string;
+  /** ISO 8601 time of the HEAD commit. */
+  lastCommit?: string;
+  /** Tracked files differ from HEAD. */
+  dirty?: boolean;
+}
+
+export type InventorySource = 'units' | 'locations' | 'git';
+
+/**
+ * Sent every ten minutes. When nothing changed since the server last took it, only `at` and `hash` are sent. `roots`
+ * are the scan roots, so the server can tell which folders are covered.
+ */
+export interface Inventory {
+  at: string;
+  hash: string;
+  roots?: string[];
+  units?: Unit[];
+  locations?: CodeLocation[];
+  /** The scan stopped at a limit (500 locations, depth 2, the time budget). */
+  truncated?: boolean;
+  skipped?: { source: InventorySource; reason: string }[];
+}
+
 export interface AgentReport {
   hostId: string;
   hostname?: string;
@@ -97,6 +151,7 @@ export interface AgentReport {
   disks?: SmartDisk[];
   metrics?: HostMetrics;
   skipped?: { source: Source; reason: string }[];
+  inventory?: Inventory;
 }
 
 export const maxReportBytes = 256 * 1024;
@@ -120,6 +175,8 @@ export function fitReport(report: AgentReport, max = maxReportBytes - 4096): Age
       containers: next.containers?.length ?? 0,
       disks: next.disks?.length ?? 0,
       filesystems: next.metrics?.filesystems?.length ?? 0,
+      locations: next.inventory?.locations?.length ?? 0,
+      units: next.inventory?.units?.length ?? 0,
     };
     const [key, length] = Object.entries(lengths).sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
     if (length <= 1) break;
@@ -129,6 +186,10 @@ export function fitReport(report: AgentReport, max = maxReportBytes - 4096): Age
     if (key === 'listening') next.listening = half(next.listening);
     if (key === 'containers') next.containers = half(next.containers);
     if (key === 'disks') next.disks = half(next.disks);
+    if (key === 'locations' && next.inventory)
+      next.inventory = { ...next.inventory, locations: half(next.inventory.locations), truncated: true };
+    if (key === 'units' && next.inventory)
+      next.inventory = { ...next.inventory, units: half(next.inventory.units), truncated: true };
     if (key === 'filesystems' && next.metrics)
       next.metrics = { ...next.metrics, filesystems: half(next.metrics.filesystems) };
   }

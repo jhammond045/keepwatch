@@ -236,6 +236,11 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     const host = watch.host(c.req.param('id'));
     return host ? c.json(host) : c.json(notFound, 404);
   });
+  // Paths and unit names: shown only behind the owner login, like the rest of the API.
+  api.get('/api/hosts/:id/inventory', (c) => {
+    const [inventory] = watch.inventory.hostInventories(c.req.param('id'));
+    return inventory ? c.json(inventory satisfies ApiRoutes['GET /api/hosts/:id/inventory']) : c.json(notFound, 404);
+  });
   api.get('/api/services', (c) => c.json(watch.read().services));
   api.get('/api/apps', (c) => c.json(watch.read().apps));
   api.post('/api/apps', async (c) => {

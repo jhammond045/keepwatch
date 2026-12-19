@@ -348,6 +348,13 @@ report under its own id wins whenever there is one. A host that only the agent k
 reports, and is dropped after ten or when its token is revoked. Use a different file than `mcp.tokens_file`. Reports are kept in memory, so after a restart a host shows up
 again on its next push.
 
+With an `inventory` block in its config, the agent also sends, every 10 minutes, its systemd units and timers
+(name, state, working directory and the first `ExecStart` program, never arguments), each Compose project's folder,
+and the git repos and `.keepwatch-app` folders under its scan roots (path, root commit, `host/owner/name` remote,
+branch, last commit time and a dirty flag). The host's **Code** tab shows them. Set the roots on every host, since
+folder names vary: see [Inventory](../apps/agent/README.md#inventory-opt-in) in the agent README. The latest
+inventory per host is kept in `inventory.db` and dropped after 30 days without a report.
+
 ## Agents
 
 Reads AI agent session logs and scheduled jobs on the machine Keepwatch runs on. It keeps metadata only (time, model,
