@@ -86,3 +86,16 @@ test('a claimed observation names the device and fills in its link', () => {
   };
   expect(machines(state, [], [], [], 'Physical')[0]).toMatchObject({ label: 'Router client', medium: 'LAN' });
 });
+
+test('the Development view keeps development applications and devices with workloads', () => {
+  const state = {
+    ...sample,
+    applications: sample.applications.map((a) => (a.id === 'db' ? { ...a, development: true } : a)),
+    workloads: [{ id: 'preview', host: 'sw', name: 'Preview', state: 'running' }],
+  };
+  const list = machines(state, [], [service], [], 'Development');
+  expect(list.map((d) => [d.id, d.groups.map((g) => g.id), d.jobs.length, d.loose.length])).toEqual([
+    ['sw', [], 1, 0],
+    ['a', ['db'], 0, 0],
+  ]);
+});

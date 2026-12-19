@@ -4,11 +4,12 @@ import type {
   FleetDevice,
   FleetInventory,
   FleetObservation,
+  FleetWorkload,
   HostSummary,
   ServiceSummary,
 } from '@keepwatch/shared';
 
-export type View = 'Physical' | 'Applications' | 'Planned';
+export type View = 'Physical' | 'Applications' | 'Development' | 'Planned';
 /** An application with the services it matched on its host, and its Keepwatch app check if any. */
 export type Group = FleetApplication & { check?: App; members: ServiceSummary[]; moved: boolean };
 /** One device on the map: its inventory entry joined with the live host, its groups and its loose services. */
@@ -19,13 +20,15 @@ export type Machine = FleetDevice & {
   live?: HostSummary;
   groups: Group[];
   loose: ServiceSummary[];
+  /** Development workloads on this device. */
+  jobs: FleetWorkload[];
 };
 /**
  * Joins the inventory with what collectors report. Reported hosts without an entry appear unplaced, Compose
  * projects nobody grouped become their own group, and in the Planned view plans and moves apply.
  */
 export function machines(
-  snapshot: FleetInventory & { observations?: FleetObservation[] },
+  snapshot: FleetInventory & { observations?: FleetObservation[]; workloads?: FleetWorkload[] },
   hosts: HostSummary[],
   services: ServiceSummary[],
   apps: App[],
@@ -91,7 +94,12 @@ export function machines(
         services: [],
         dependsOn: [],
       });
-  for (const id of [...groups.map((g) => g.host), ...services.map((s) => resolve(s.hostId))])
+  const workloads = snapshot.workloads ?? [];
+  for (const id of [
+    ...groups.map((g) => g.host),
+    ...workloads.map((w) => resolve(w.host)),
+    ...services.map((s) => resolve(s.hostId)),
+  ])
     if (!devices.has(id)) devices.set(id, { id, kind: 'host', location: [] });
   const assigned = new Set(groups.flatMap((g) => g.members));
   const result: Machine[] = [];
@@ -103,8 +111,12 @@ export function machines(
       .sort((a, b) => b.seen - a.seen);
     const via = d.via ?? observations.find((o) => o.via)?.via ?? live?.parentId;
     const parent = via ? resolve(via) : undefined;
-    const own = groups.filter((g) => (g.moved ? g.moveTo : g.host) === d.id);
+    const jobs = workloads.filter((w) => resolve(w.host) === d.id);
+    const own = groups.filter(
+      (g) => (g.moved ? g.moveTo : g.host) === d.id && (view !== 'Development' || g.development),
+    );
     const loose = services.filter((s) => resolve(s.hostId) === d.id && !assigned.has(s));
+    if (view === 'Development' && !own.length && !jobs.length) continue;
     if (view === 'Applications' && !own.length && !loose.length) continue;
     result.push({
       ...d,
@@ -115,7 +127,8 @@ export function machines(
       medium: d.medium ?? observations.find((o) => o.medium)?.medium,
       live,
       groups: own,
-      loose,
+      loose: view === 'Development' ? [] : loose,
+      jobs,
     });
   }
   return result;

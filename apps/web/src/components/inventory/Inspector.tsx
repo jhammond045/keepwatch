@@ -323,6 +323,7 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
             url: field('url'),
             note: field('note'),
             planned: flag('planned'),
+            development: flag('development'),
           };
           if (application.moveTo === hostId) throw Error('Choose another destination for the move.');
           next = withAnchors({ ...existing, applications: upsert(existing.applications, application) }, [
@@ -682,6 +683,7 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
               />
               <Field name="url" label="URL override" value={a?.url} hint={group?.check?.urls[0]?.url ?? 'https://…'} />
               <Note value={a?.note} />
+              <Check name="development" label="Development application" checked={a?.development} />
               <details open>
                 <summary>Services</summary>
                 <label>

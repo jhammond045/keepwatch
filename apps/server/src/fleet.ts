@@ -2,10 +2,11 @@
  * Fleet map inventory: the schema every revision, import and seed file must pass, plus the reference checks zod
  * can't express (unique IDs, known hosts, no uplink cycles today or in the plan).
  */
-import type { FleetInventory } from '@keepwatch/shared';
+import type { FleetInventory, FleetWorkload } from '@keepwatch/shared';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { readBoundedFile } from './files';
+import { readSmallFile } from './store/discovery';
 
 const label = z.string().trim().min(1).max(180);
 const id = label.regex(/^[\w.:@/-]+$/);
@@ -40,6 +41,7 @@ const application = z.strictObject({
   moveTo: id.optional(),
   services: z.array(label).default([]),
   dependsOn: z.array(id).default([]),
+  development: z.boolean().optional(),
   planned: z.boolean().optional(),
   url: z
     .httpUrl()
@@ -118,5 +120,27 @@ export async function readSeed(path?: string): Promise<{ inventory?: FleetInvent
   } catch {
     // Never echo the path or the parse error: both can name private files.
     return { warnings: ['Inventory file unavailable or invalid.'] };
+  }
+}
+
+const developmentFeed = z.strictObject({
+  updated: z.iso.datetime(),
+  workloads: z.array(z.strictObject({ id: label, host: id, name: label, state: label })).max(1000),
+});
+/** A feed older than this hides its workloads: a dead producer must not leave previews looking alive. */
+export const developmentMaxAgeMs = 3 * 60 * 1000;
+
+/** The development feed (`fleet.development`). Never throws: a problem becomes a short warning without the path. */
+export async function readDevelopment(
+  path: string,
+  now = Date.now(),
+): Promise<{ workloads: FleetWorkload[]; warning?: string }> {
+  try {
+    const data = developmentFeed.parse(JSON.parse(await readSmallFile(path, 1024 * 1024)));
+    if (Math.abs(now - Date.parse(data.updated)) > developmentMaxAgeMs)
+      return { workloads: [], warning: 'Development feed is stale. Workloads hidden.' };
+    return { workloads: data.workloads };
+  } catch {
+    return { workloads: [], warning: 'Development feed unavailable or invalid.' };
   }
 }

@@ -48,6 +48,8 @@ export interface FleetApplication {
   moveTo?: string;
   services: string[];
   dependsOn: string[];
+  /** Shown in the Development view. */
+  development?: boolean;
   planned?: boolean;
   url?: string;
   note?: string;
@@ -97,6 +99,15 @@ export interface FleetObservation {
   expires?: number;
 }
 
+/** A running development workload from the development feed, e.g. a preview build. */
+export interface FleetWorkload {
+  id: string;
+  /** Keepwatch host ID. */
+  host: string;
+  name: string;
+  state: string;
+}
+
 export interface InventoryRevision {
   revision: number;
   /** ISO 8601. */
@@ -115,6 +126,8 @@ export interface InventoryState extends FleetInventory {
   editable: boolean;
   /** Everything discovery saw in the last 90 days, claimed or not. */
   observations: FleetObservation[];
+  /** From the development feed; empty when it is off, stale or invalid. */
+  workloads: FleetWorkload[];
   /** Services and apps from the discovery feed, shown on the map beside the collectors' own. */
   discoveredServices?: import('./types').ServiceSummary[];
   discoveredApps?: import('./types').App[];

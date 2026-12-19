@@ -11,6 +11,8 @@ lab.
   or use **Arrange** to pin its order. **Wiring** draws each device's uplink and any extra connections, and traces a
   device's path when you focus it. **List** shows the same devices as cards with their applications.
 - **Applications** shows only devices that run something, with their application groups and other services.
+- **Development** shows applications marked `development: true` and running workloads from the development feed
+  (see below), by device.
 - **Planned** shows the inventory as it will be: future devices, moved applications, new connections and changed
   uplinks or locations, in purple. **Changes only** hides everything else. **Compare & apply** lists the whole plan;
   select items, review them, and apply them as one saved revision. Applying never deploys, rewires or restarts
@@ -25,6 +27,25 @@ A [discovery feed](discovery.md) adds network observations, services and apps fr
 observations wait in **Inbox**, where you associate each with a device, add it as a new device or ignore it. A device
 can own several observations through its `sources`. Prefer an agent host ID or a Compose project over copying
 observed properties: addresses and reported names change.
+
+## Development feed
+
+A local program of yours can list running development workloads, such as preview builds or test runs, in a JSON file
+that it replaces atomically. Point `fleet.development` at it and restart Keepwatch:
+
+```yaml
+fleet:
+  development: ~/.local/state/keepwatch/development.json
+```
+
+```json
+{"updated":"2026-01-01T12:00:00Z","workloads":[{"id":"run-42","host":"studio","name":"Docs preview","state":"running"}]}
+```
+
+Give each workload a unique `id`, its Keepwatch host ID, a display `name` and a short `state`. Use a UTC `updated`
+time and refresh at least once a minute; workloads more than three minutes old are hidden with a warning. Write an
+empty `workloads` list when nothing runs. Unknown fields make the file invalid, so environment variables, command lines
+or logs can't slip in.
 
 ## Wi-Fi associations
 

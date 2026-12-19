@@ -51,6 +51,12 @@ export function Directory({
                     <Icon name="chev" size={14} />
                   </button>
                   {d.note && <p>{d.note}</p>}
+                  {d.jobs.map((j) => (
+                    <div key={j.id} className="fm-row">
+                      {j.name}
+                      <small>{j.state}</small>
+                    </div>
+                  ))}
                   {d.groups.map((g) => (
                     <details
                       key={g.id}
