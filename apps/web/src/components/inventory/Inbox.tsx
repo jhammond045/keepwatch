@@ -19,7 +19,7 @@ export function Inbox({ state, list, save }: { state: InventoryState; list: Mach
       <p>Match interfaces to equipment. A name match is a suggestion only.</p>
       {pending.map((o) => {
         const guess = list.find((d) =>
-          [o.name].some(
+          [o.wyze?.name, o.name].some(
             (name) => name && [d.label, d.id, d.live?.name].some((n) => n?.toLowerCase() === name.toLowerCase()),
           ),
         );
@@ -35,6 +35,13 @@ export function Inbox({ state, list, save }: { state: InventoryState; list: Mach
           >
             <b>{o.name || o.model || o.id}</b>
             <small>{[o.source, o.ip, o.mac, o.medium, o.model].filter(Boolean).join(' · ')}</small>
+            {o.wyze && (
+              <small>
+                {['Wyze', o.wyze.name, o.wyze.model, o.wyze.status, ...(o.wyze.groups ?? [])]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </small>
+            )}
             <small>Last seen {new Date(o.seen).toLocaleString()}</small>
             <select required name="device" aria-label="Associate with" defaultValue={guess?.id ?? ''}>
               <option value="">Choose a device…</option>

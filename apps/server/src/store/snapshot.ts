@@ -11,6 +11,7 @@ import {
   fleet as demoFleet,
   fleetProposal as demoFleetProposal,
   workloads as demoWorkloads,
+  wyze as demoWyze,
 } from '@keepwatch/fixtures/fleet';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
@@ -244,9 +245,11 @@ export class Keepwatch {
       seed: config.fleet.inventory,
       discovery: config.fleet.discovery,
       development: config.fleet.development,
+      wyze: config.fleet.wyze,
       demo: config.mode === 'demo' ? demoFleet : undefined,
       demoDiscovery: config.mode === 'demo' ? demoDiscovery() : undefined,
       demoWorkloads: config.mode === 'demo' ? demoWorkloads : undefined,
+      demoWyze: config.mode === 'demo' ? () => demoWyze() : undefined,
     });
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory, history.log_lines, history.logs / DAY);

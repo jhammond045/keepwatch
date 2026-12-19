@@ -56,3 +56,32 @@ brings them back). A name match is only a suggestion. Leave uncertain identities
 observations, but each observation belongs to one device. **Merge devices** folds one device into another, moving its
 sources, links, uplinks and applications. A claimed observation fills in the device's name, connection and model when
 the inventory leaves them blank, and its details show in the inspector.
+
+## Wyze inventory
+
+`fleet.wyze` points at a JSON export of Wyze account devices, written by a program of your own. Keepwatch doesn't talk
+to Wyze. It joins each device to the LAN observation with the same MAC (from the Deco collector or the discovery feed)
+when the map loads, so the inbox and inspector show the Wyze name, model, firmware, status and groups next to what the
+LAN saw. A device with no LAN address (a hub accessory) needs a stable `sourceId` instead and shows as a Wyze-only
+observation.
+
+```yaml
+fleet:
+  wyze: ~/.local/state/keepwatch/wyze/inventory.json
+```
+
+```json
+{
+  "updated": 1767268800000,
+  "devices": [
+    { "mac": "02:00:5E:10:00:61", "name": "Garage camera", "model": "WYZE_CAKP2JFUS", "product": "Cam v3",
+      "firmware": "4.36.11", "groups": ["Garage"], "status": "online" },
+    { "sourceId": "wyze:<64 hex characters>", "name": "Side door lock", "product": "Lock", "status": "offline" }
+  ]
+}
+```
+
+Each device has exactly one of `mac` (upper case, colon separated) or `sourceId` (`wyze:` and a SHA-256 hex digest),
+and no identity may appear twice. `updated` is epoch milliseconds; after 20 minutes without a fresh export the map
+hides the Wyze details and shows a warning. Only the fields above are read. Keep account tokens away from this file
+and from anything the Keepwatch server can read.

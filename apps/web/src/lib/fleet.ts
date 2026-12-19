@@ -121,7 +121,12 @@ export function machines(
     result.push({
       ...d,
       plan: plan ? d.plan : undefined,
-      label: d.name || live?.name || observations.find((o) => o.name)?.name || d.id,
+      label:
+        d.name ||
+        live?.name ||
+        observations.find((o) => o.wyze?.name)?.wyze?.name ||
+        observations.find((o) => o.name)?.name ||
+        d.id,
       observations,
       via: parent !== d.id ? parent : undefined,
       medium: d.medium ?? observations.find((o) => o.medium)?.medium,

@@ -369,7 +369,12 @@ const configSchema = z
      * feed (docs/discovery.md) and an optional development feed (docs/fleet-map.md).
      */
     fleet: z
-      .strictObject({ inventory: path.optional(), discovery: path.optional(), development: path.optional() })
+      .strictObject({
+        inventory: path.optional(),
+        discovery: path.optional(),
+        development: path.optional(),
+        wyze: path.optional(),
+      })
       .prefault({}),
     apps: z.array(appInput).default([]),
     /** Findings or hosts to keep out of Needs you and alerts. */

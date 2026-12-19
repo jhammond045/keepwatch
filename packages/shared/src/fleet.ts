@@ -97,6 +97,19 @@ export interface FleetObservation {
   seen: number;
   /** Epoch ms after which `via` no longer holds (a Wi-Fi client roams). */
   expires?: number;
+  /** Details from the Wyze inventory file, joined by MAC. */
+  wyze?: FleetWyzeDetails;
+}
+
+export interface FleetWyzeDetails {
+  name?: string;
+  model?: string;
+  product?: string;
+  firmware?: string;
+  groups?: string[];
+  status?: 'online' | 'offline';
+  /** Epoch ms of the Wyze export. */
+  seen: number;
 }
 
 /** A running development workload from the development feed, e.g. a preview build. */

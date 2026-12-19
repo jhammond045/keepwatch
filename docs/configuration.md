@@ -428,6 +428,7 @@ The [Fleet map](fleet-map.md) keeps its inventory in `inventory.db` in the data 
 | --- | --- | --- | --- |
 | `fleet.inventory` | path | none | YAML or JSON inventory that fills the map until its first save. After that the saved revisions win. |
 | `fleet.development` | path | none | JSON list of running development workloads for the map's Development view. See [fleet-map.md](fleet-map.md#development-feed). |
+| `fleet.wyze` | path | none | JSON export of Wyze devices, joined to LAN observations by MAC. See [discovery.md](discovery.md#wyze-inventory). |
 | `fleet.discovery` | path | none | JSON [discovery feed](discovery.md) from a local producer: network observations, services and apps. |
 
 ```yaml

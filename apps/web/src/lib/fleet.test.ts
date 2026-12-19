@@ -99,3 +99,12 @@ test('the Development view keeps development applications and devices with workl
     ['a', ['db'], 0, 0],
   ]);
 });
+
+test('a Wyze name wins over the LAN name of the same device', () => {
+  const state = {
+    devices: [{ id: 'cam', kind: 'device' as const, location: [], sources: ['lan:aa'] }],
+    applications: [],
+    observations: [{ id: 'lan:aa', name: 'WYZEC3', source: 'Deco', seen: 1, wyze: { name: 'Garage camera', seen: 1 } }],
+  };
+  expect(machines(state, [], [], [], 'Physical')[0]?.label).toBe('Garage camera');
+});
