@@ -64,8 +64,8 @@ the inventory leaves them blank, and its details show in the inspector.
 ## Wyze inventory
 
 `fleet.wyze` points at a JSON export of Wyze account devices, written by a program of your own. Keepwatch doesn't talk
-to Wyze. It joins each device to the LAN observation with the same MAC (from the Deco collector or the discovery feed)
-when the map loads, so the inbox and inspector show the Wyze name, model, firmware, status and groups next to what the
+to Wyze. It joins each device to every observation with the same MAC, whatever its ID (`lan:…` from the Deco collector,
+`interface:…` or anything else from the discovery feed), when the map loads, so the inbox and inspector show the Wyze name, model, firmware, status and groups next to what the
 LAN saw. A device with no LAN address (a hub accessory) needs a stable `sourceId` instead and shows as a Wyze-only
 observation.
 
@@ -87,5 +87,7 @@ fleet:
 
 Each device has exactly one of `mac` (upper case, colon separated) or `sourceId` (`wyze:` and a SHA-256 hex digest),
 and no identity may appear twice. `updated` is epoch milliseconds; after 20 minutes without a fresh export the map
-hides the Wyze details and shows a warning. Only the fields above are read. Keep account tokens away from this file
+hides the Wyze details and shows a warning. Only the fields above are read. Like the feed, the file must be a regular file (not a symlink), under 4 MB, and is
+parsed again only when it changed. MCP's `inventory.list` includes observations, and so Wyze details, only with
+`observations: true`. Keep account tokens away from this file
 and from anything the Keepwatch server can read.

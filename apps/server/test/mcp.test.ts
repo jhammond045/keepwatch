@@ -138,6 +138,7 @@ test('inventory proposals are opt-in and reviewed against the exact revision', a
     watch.inventory.observe([{ id: 'mdns:tv', source: 'mdns', ip: '192.0.2.9', seen: Date.now() }]);
     // Observations hold local names, addresses and MACs: only on request.
     expect((await call('inventory.list')).observations).toBeUndefined();
+    expect(JSON.stringify(await call('inventory.list'))).not.toContain('192.0.2.9');
     expect((await call('inventory.list', { observations: true })).observations).toHaveLength(1);
     expect(await call('plans.diff')).toMatchObject({ devices: [{ id: 'a', after: { name: 'New' } }] });
     expect(await call('inventory.propose', args)).toContain('switched off');

@@ -17,8 +17,10 @@ import {
   readSeed,
   validateInventory,
 } from '../fleet';
-import { type DiscoveryFeed, feedMaxAgeMs, fresh, maxFeedBytes, parseFeed, readSmallFile } from './discovery';
-import { withWyze } from './wyze';
+import { type DiscoveryFeed, feedMaxAgeMs, fresh, maxFeedBytes, parseFeed } from './discovery';
+import { parseWyze, withWyze } from './wyze';
+
+const maxWyzeBytes = 4 * 1024 * 1024;
 
 /** A save that started from an older revision than the latest. */
 export class InventoryConflict extends Error {}
@@ -56,6 +58,8 @@ export class InventoryStore {
   /** The last discovery feed read, and the file it came from. */
   private feed?: { fingerprint: FileFingerprint; feed?: DiscoveryFeed & { updated: number } };
   private prunedAt = 0;
+  /** The last Wyze file read, and the file it came from. */
+  private wyze?: { fingerprint: FileFingerprint; data?: unknown };
   /** The last development feed read, and the file it came from. */
   private development?: {
     fingerprint: FileFingerprint;
@@ -243,10 +247,17 @@ export class InventoryStore {
     }
   }
 
+  /** The Wyze file, parsed again only when it changed. */
   private async readWyze(warnings: string[]): Promise<unknown> {
     if (!this.options.wyze) return;
     try {
-      return JSON.parse(await readSmallFile(this.options.wyze, 4 * 1024 * 1024));
+      const read = await readBoundedFile(this.options.wyze, maxWyzeBytes, { unchanged: this.wyze?.fingerprint });
+      if (read.text !== undefined) {
+        this.wyze = { fingerprint: read.fingerprint };
+        this.wyze.data = parseWyze(JSON.parse(read.text));
+      }
+      if (!this.wyze?.data) throw Error('Invalid Wyze file');
+      return this.wyze.data;
     } catch {
       warnings.push('Wyze inventory missing, invalid or over 20 minutes old.');
     }

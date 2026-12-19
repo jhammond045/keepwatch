@@ -34,32 +34,50 @@ const wyzeFeed = z.object({
     .max(5000),
 });
 
+/** `AA-BB-…` or `aa:bb:…` → `aa:bb:…`; undefined unless it is a MAC. */
+export function normalMac(mac?: string) {
+  const m = mac?.toLowerCase().replaceAll('-', ':');
+  return m && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(m) ? m : undefined;
+}
+
+/** Validates a Wyze file. Throws when it is invalid. */
+export const parseWyze = (input: unknown) => wyzeFeed.parse(input);
+
 /**
- * Adds Wyze details to the observation with the same MAC, or a Wyze-only observation when no LAN source saw it.
- * Throws when the file is invalid, stale, or names one identity twice; nothing else is copied from it.
+ * Adds Wyze details to every observation with the same MAC, whatever its ID (`lan:<mac>` from the Deco,
+ * `interface:…` from a discovery feed), or a Wyze-only observation when no source saw it. Throws when the file is
+ * invalid, stale, or names one identity twice; nothing else is copied from it.
  */
 export function withWyze(observations: FleetObservation[], input: unknown, now = Date.now()): FleetObservation[] {
-  const { updated, devices } = wyzeFeed.parse(input);
+  const { updated, devices } = parseWyze(input);
   if (Math.abs(now - updated) > wyzeMaxAgeMs) throw Error('Stale Wyze feed');
   const result = new Map(observations.map((o) => [o.id, o]));
+  const byMac = new Map<string, FleetObservation[]>();
+  for (const o of observations) {
+    const mac = normalMac(o.mac);
+    if (mac) byMac.set(mac, [...(byMac.get(mac) ?? []), o]);
+  }
   const used = new Set<string>();
   for (const { mac, sourceId, ...metadata } of devices) {
     if (!!mac === !!sourceId) throw Error('Expected one Wyze identity');
     const id = sourceId ?? `lan:${mac?.toLowerCase()}`;
     if (used.has(id)) throw Error('Ambiguous Wyze identity');
     used.add(id);
-    const lan = result.get(id);
-    if (lan && lan.mac?.toUpperCase() !== mac) continue;
+    const wyze = { ...metadata, seen: updated };
+    const seen = mac ? (byMac.get(mac.toLowerCase()) ?? []) : [];
+    for (const o of seen)
+      result.set(o.id, { ...o, name: o.name ?? metadata.name, model: o.model ?? metadata.model, wyze });
+    // An observation that has this ID but another MAC is not the same device: leave it, add nothing.
+    if (seen.length || result.has(id)) continue;
     result.set(id, {
       id,
       mac,
       source: 'Wyze',
       seen: updated,
       kind: 'device',
-      ...lan,
-      name: lan?.name ?? metadata.name,
-      model: lan?.model ?? metadata.model,
-      wyze: { ...metadata, seen: updated },
+      name: metadata.name,
+      model: metadata.model,
+      wyze,
     });
   }
   return [...result.values()];

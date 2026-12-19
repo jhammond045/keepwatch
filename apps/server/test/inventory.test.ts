@@ -217,6 +217,10 @@ test('demo mode never reads the live inventory files, even with every path set',
       join(dir, 'development.json'),
       JSON.stringify({ updated, workloads: [{ id: 'live-run', host: 'h', name: 'Live', state: 'running' }] }),
     ],
+    wyze: [
+      join(dir, 'wyze.json'),
+      JSON.stringify({ updated: Date.now(), devices: [{ mac: 'AA:BB:00:00:00:77', name: 'live-lamp' }] }),
+    ],
   } as const;
   for (const [path, body] of Object.values(files)) await writeFile(path, body);
   const paths = Object.entries(files)
@@ -229,6 +233,7 @@ test('demo mode never reads the live inventory files, even with every path set',
     expect(text).not.toContain('live-seed');
     expect(text).not.toContain('mdns:live');
     expect(text).not.toContain('live-run');
+    expect(text).not.toContain('live-lamp');
     expect(state.workloads.length).toBeGreaterThan(0);
     expect(state.warnings).toEqual([]);
   } finally {

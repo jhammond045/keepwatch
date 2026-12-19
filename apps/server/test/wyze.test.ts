@@ -32,9 +32,11 @@ test('the store joins the Wyze file on read and warns, without its path, when it
   const file = join(dir, 'inventory.json');
   const store = new InventoryStore('', true, { wyze: file });
   try {
-    store.observe([{ id: 'lan:aa:bb:00:00:00:12', mac: device.mac, source: 'Deco', seen: 1 }]);
+    store.observe([{ id: 'lan:aa:bb:00:00:00:12', mac: device.mac, source: 'Deco', seen: Date.now() }]);
     await writeFile(file, JSON.stringify({ updated: Date.now(), devices: [device] }));
-    expect((await store.state(true)).observations[0]?.wyze?.name).toBe('Lamp');
+    const joined = await store.state(true);
+    expect(joined.observations).toHaveLength(1);
+    expect(joined.observations[0]?.wyze?.name).toBe('Lamp');
     await writeFile(file, JSON.stringify({ updated: Date.now() - 21 * 60_000, devices: [device] }));
     const stale = await store.state(true);
     expect(stale.observations[0]?.wyze).toBeUndefined();
@@ -44,4 +46,19 @@ test('the store joins the Wyze file on read and warns, without its path, when it
     store.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('Wyze joins by MAC, whatever the observation ID', () => {
+  const nic = { id: 'interface:studio:eth0', mac: 'aa-bb-00-00-00-12', source: 'interface', seen: 1 };
+  const result = withWyze([nic], feed);
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({ id: 'interface:studio:eth0', wyze: { name: 'Lamp' } });
+  // An ID collision with another MAC is not the same device.
+  const other = withWyze([{ id: 'lan:aa:bb:00:00:00:12', mac: 'AA:BB:00:00:00:99', source: 'Deco', seen: 1 }], feed);
+  expect(other).toHaveLength(1);
+  expect(other[0]?.wyze).toBeUndefined();
+  // A Wyze-only observation carries only observation fields at the top.
+  const only = withWyze([], feed)[0];
+  expect(only).not.toHaveProperty('firmware');
+  expect(only).not.toHaveProperty('status');
 });
