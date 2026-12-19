@@ -27,6 +27,7 @@ import type {
   ServiceSummary,
   T3Environment,
   T3Project,
+  T3Server,
 } from '@keepwatch/shared';
 import { stableKey } from './apps';
 
@@ -49,6 +50,8 @@ export interface LinkState {
 export interface AppStateStore {
   linkState(app: string, link: string): LinkState | undefined;
   setLinkState(app: string, link: string, state: LinkState): void;
+  /** Drops the state of every link not listed (the app or link left the inventory). */
+  pruneLinks?(keep: { app: string; link: string }[]): void;
   events(app: string): AppEvent[];
   addEvent(event: AppEvent): void;
 }
@@ -59,6 +62,8 @@ export interface AppModelInput {
   services: ServiceSummary[];
   t3Projects: T3Project[];
   t3Environments: T3Environment[];
+  /** Each T3 Code server's status: an environment only counts as fresh when its server's last read worked. */
+  t3Servers?: Pick<T3Server, 'id' | 'readAt' | 'error'>[];
   apps: App[];
   monitors: Monitor[];
   now: number;
@@ -80,6 +85,9 @@ const base = (path: string) => path.replace(/\/+$/, '').split('/').pop() ?? path
 const under = (path: string | undefined, root: string) =>
   Boolean(path) && (path === root || (path as string).startsWith(`${root.replace(/\/+$/, '')}/`));
 const where = (hostId: string | undefined, path: string) => `${hostId ?? '?'}:${path}`;
+/** The key a place is merged by: host and path, or for a T3 environment with no known host, the environment. */
+const placeKey = (hostId: string | undefined, path: string, environmentId?: string) =>
+  hostId ? `${hostId}:${path}` : `?${environmentId ?? ''}:${path}`;
 
 /** A stable key for a link as written, so its state survives edits to other links. */
 export const linkKey = (link: FleetCodeLink) =>
@@ -96,7 +104,7 @@ function places(input: AppModelInput): Place[] {
   const byWhere = new Map<string, Place>();
   for (const host of input.hosts)
     for (const l of host.locations ?? [])
-      byWhere.set(where(host.hostId, l.path), {
+      byWhere.set(placeKey(host.hostId, l.path), {
         hostId: host.hostId,
         path: l.path,
         branch: l.branch,
@@ -110,7 +118,8 @@ function places(input: AppModelInput): Place[] {
   for (const p of input.t3Projects) {
     const hostId = envHost.get(p.environmentId);
     const path = p.workspaceRoot.replace(/(.)\/+$/, '$1');
-    const at = where(hostId, path);
+    // Two environments with no known host must not merge just because their folders share a path.
+    const at = placeKey(hostId, path, p.environmentId);
     const t3 = { environmentId: p.environmentId, projectId: p.projectId, title: p.title, checkoutLink: p.checkoutLink };
     const seen = byWhere.get(at);
     byWhere.set(at, {
@@ -128,26 +137,86 @@ const fresh = (input: AppModelInput, hostId: string | undefined) => {
   return host && input.now - Date.parse(host.seen) <= freshForMs ? host : undefined;
 };
 
-/** True when the host's agent scans `path` (it is under one of its roots) and reported recently. */
+/** What the agent's walk never enters (apps/agent/src/inventory.ts), besides hidden folders. */
+const skipDirs = new Set(['node_modules', 'vendor', 'target', 'dist', 'build', '__pycache__', 'venv', 'lost+found']);
+/** How deep the agent walks below a root. */
+const scanDepth = 2;
+
+/**
+ * True only when the host's agent would have found `path` had it been there: the host reported recently, its last
+ * scan was complete (not truncated, nothing skipped), and `path` is at most two levels under a root, through no
+ * hidden or skipped folder and not inside another location (the walk never enters one). Only then does absence count.
+ */
 const covered = (input: AppModelInput, hostId: string | undefined, path: string | undefined) => {
   const host = fresh(input, hostId);
-  return Boolean(host && path && (host.roots ?? []).some((root) => under(path, root)));
+  if (!host || !path || !host.locations || host.truncated) return false;
+  if (host.skipped?.some((s) => s.source === 'locations')) return false;
+  if (host.locations.some((l) => l.path !== path && under(path, l.path))) return false;
+  return (host.roots ?? []).some((root) => {
+    if (!under(path, root)) return false;
+    const parts = path.slice(root.replace(/\/+$/, '').length).split('/').filter(Boolean);
+    return parts.length <= scanDepth && parts.every((part) => !part.startsWith('.') && !skipDirs.has(part));
+  });
 };
 
 /**
- * Finds a code link's copies, strongest identity first: T3 project id, root commit (and remote), marker, then the
- * path itself. A T3 checkout whose folder an agent covers but no longer sees doesn't count: the folder moved without
- * T3 Code knowing, and the root commit finds it.
+ * True when T3 Code's view of an environment (or, without one, of every environment) is current: read in full this
+ * time, by a server whose last read worked.
  */
-function candidates(link: FleetCodeLink, state: LinkState, all: Place[], input: AppModelInput): Place[] {
+const t3Fresh = (input: AppModelInput, environmentId?: string) => {
+  const envs = environmentId
+    ? input.t3Environments.filter((e) => e.environmentId === environmentId)
+    : input.t3Environments;
+  return (
+    envs.length > 0 &&
+    envs.every((e) => {
+      if (e.stale) return false;
+      if (!input.t3Servers) return true;
+      const server = input.t3Servers.find((s) => s.id === e.server);
+      return Boolean(server?.readAt && !server.error);
+    })
+  );
+};
+
+/**
+ * Finds a code link's copies, strongest identity first: T3 project key or id, root commit (and remote), marker, then
+ * the path itself. A T3 checkout whose folder an agent covers but no longer sees doesn't count: the folder moved
+ * without T3 Code knowing, and the root commit finds it. A root commit alone (no remote on one side) is shared by
+ * forks and copies of a template, so it only counts with more evidence: the same host or folder name as last time, or
+ * the marker. Clones it can't vouch for come back as `ambiguous`, for suggestions, never followed.
+ */
+function candidates(
+  link: FleetCodeLink,
+  state: LinkState,
+  all: Place[],
+  input: AppModelInput,
+): { found: Place[]; ambiguous: Place[] } {
   const id = state.identity ?? {};
   const agentSees = (p: Place) =>
     !covered(input, p.hostId, p.path) ||
     input.hosts.some((h) => h.hostId === p.hostId && h.locations?.some((l) => l.path === p.path));
+  let ambiguous: Place[] = [];
+  const byHistory = () => {
+    if (!id.rootCommit) return [];
+    const same = all.filter((p) => p.rootCommit === id.rootCommit);
+    const strong = same.filter((p) => id.remote && p.remote === id.remote);
+    if (strong.length) return strong;
+    const weak = same.filter((p) => !id.remote || !p.remote);
+    const lastPath = state.path ?? (link.kind === 'directory' ? link.path : undefined);
+    const lastHost = state.hostId ?? (link.kind === 'directory' ? link.host : undefined);
+    const vouched = weak.filter(
+      (p) =>
+        p.hostId === lastHost ||
+        (lastPath !== undefined && base(p.path) === base(lastPath)) ||
+        (id.marker !== undefined && p.marker === id.marker),
+    );
+    ambiguous = weak.filter((p) => !vouched.includes(p));
+    return vouched;
+  };
   const tiers: (() => Place[])[] = [
     () =>
       link.kind === 't3-project' && link.key && !(link.environmentId && link.projectId)
-        ? all.filter((p) => p.t3Key === link.key)
+        ? all.filter((p) => p.t3Key === link.key && agentSees(p))
         : [],
     () => {
       const t3 = link.kind === 't3-project' && link.environmentId && link.projectId ? link : id.t3;
@@ -156,18 +225,15 @@ function candidates(link: FleetCodeLink, state: LinkState, all: Place[], input: 
         (p) => p.t3?.environmentId === t3.environmentId && p.t3?.projectId === t3.projectId && agentSees(p),
       );
     },
-    () =>
-      id.rootCommit
-        ? all.filter((p) => p.rootCommit === id.rootCommit && (!id.remote || !p.remote || p.remote === id.remote))
-        : [],
+    byHistory,
     () => (id.marker ? all.filter((p) => p.marker === id.marker) : []),
     () => (link.kind === 'directory' ? all.filter((p) => p.hostId === link.host && p.path === link.path) : []),
   ];
   for (const tier of tiers) {
     const found = tier();
-    if (found.length) return found;
+    if (found.length) return { found, ambiguous: ambiguous.filter((p) => !found.includes(p)) };
   }
-  return [];
+  return { found: [], ambiguous };
 }
 
 /** Learns how to recognise a link from where it was found, keeping what the owner wrote. */
@@ -197,6 +263,7 @@ function resolveCode(
   all: Place[],
   input: AppModelInput,
   store: AppStateStore,
+  ambiguousOut: Place[] = [],
 ): AppCodeView {
   const key = linkKey(link);
   const before = store.linkState(app.id, key) ?? {};
@@ -209,7 +276,8 @@ function resolveCode(
       link.kind === 'directory' ? all.find((p) => p.hostId === link.host && p.path === link.path) : undefined,
     );
   const state: LinkState = { ...before, identity: seed };
-  const found = candidates(link, state, all, input);
+  const { found, ambiguous } = candidates(link, state, all, input);
+  ambiguousOut.push(...ambiguous);
   const authored =
     link.kind === 'directory'
       ? { hostId: link.host, path: link.path }
@@ -226,12 +294,18 @@ function resolveCode(
     copies: [],
   };
   if (!found.length) {
+    // Absence only counts when it is confirmed now, by a complete scan that would have found the code, or by a
+    // current T3 Code read of its environment. Otherwise the clock restarts: an offline host never ages a link.
+    const t3Env = link.kind === 't3-project' ? (link.environmentId ?? state.identity?.t3?.environmentId) : undefined;
     const watched =
-      covered(input, last.hostId, last.path) || (link.kind === 't3-project' && input.t3Projects.length > 0);
+      !ambiguous.length &&
+      (link.kind === 't3-project' && !before.hostId
+        ? t3Fresh(input, t3Env)
+        : covered(input, last.hostId, last.path) && (link.kind !== 't3-project' || t3Fresh(input, t3Env)));
     if (watched && (state.identity?.rootCommit || state.identity?.marker || state.identity?.t3 || before.hostId)) {
       state.goneSince = before.goneSince ?? input.now;
       if (!before.goneSince) event('missing', `${link.role} not found at ${where(last.hostId, last.path)}`);
-    }
+    } else state.goneSince = undefined;
     view.state = state.goneSince && input.now - state.goneSince > missingAfterMs ? 'missing' : 'unknown';
     view.goneSince = state.goneSince ? new Date(state.goneSince).toISOString() : undefined;
   } else {
@@ -276,11 +350,48 @@ const unitNames = (name: string) => (/\.(service|timer)$/.test(name) ? [name] : 
 const namesOf = (app: FleetApplication) =>
   new Set([app.id, app.name, ...(app.aliases ?? [])].map(norm).filter((n) => n.length >= 3));
 
-/** A unit named after the app (`<name>.service`, `<name>-worker.timer`). */
-const unitNamed = (unit: HostUnit, names: Set<string>) => {
-  const stem = unit.name.replace(/\.(service|timer)$/, '');
-  return names.has(norm(stem)) || [...names].some((n) => norm(stem.split(/[-_@]/)[0] ?? '') === n);
-};
+/** `Site Builder`, `site_builder` → `site-builder`: words joined by one separator, for boundary matches. */
+const words = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+
+/**
+ * Which app a unit, container or Compose project name belongs to by name. A name matches an app's id, name or alias
+ * in full (`site-builder.service`) or as its leading words at a separator (`site-builder-worker.timer`), never part
+ * of a word (`site` is not `site-builder`). The longest matching name wins; a tie between two apps is ambiguous.
+ * `prefix` false allows only full matches (containers, whose names carry suffixes like `-db-1`).
+ */
+export function nameOwner(
+  applications: FleetApplication[],
+  name: string,
+  prefix = true,
+): { appId?: string; ambiguous?: string[] } {
+  const stem = words(name.replace(/\.(service|timer)$/, ''));
+  const exact = norm(name.replace(/\.(service|timer)$/, ''));
+  let best = 0;
+  let owners = new Set<string>();
+  for (const app of applications) {
+    for (const alias of [app.id, app.name, ...(app.aliases ?? [])]) {
+      const w = words(alias);
+      if (w.length < 3) continue;
+      const hit = norm(alias) === exact || stem === w || (prefix && stem.startsWith(`${w}-`));
+      if (!hit) continue;
+      if (w.length > best) {
+        best = w.length;
+        owners = new Set([app.id]);
+      } else if (w.length === best) owners.add(app.id);
+      break;
+    }
+  }
+  if (owners.size > 1) return { ambiguous: [...owners].sort() };
+  return { appId: [...owners][0] };
+}
+
+/** Whether `app.exclude` names this unit, container or Compose project: it never joins the app by inference. */
+const excludes = (app: FleetApplication, ...names: (string | undefined)[]) =>
+  names.some((n) => n && (app.exclude ?? []).some((x) => x === n || x === n.replace(/\.(service|timer)$/, '')));
 
 interface Runtime {
   units: (HostUnit & { hostId: string })[];
@@ -331,26 +442,32 @@ const componentId = (c: Pick<AppComponentView, 'kind' | 'hostId' | 'name' | 'pat
 
 /**
  * Units and containers that belong to the app without being written in it: running from one of its code folders
- * (or deploy and data folders), or named after it. Plus the legacy single-host `project` and `services`.
+ * (or deploy and data folders), or named after it. Plus the legacy single-host `project` and `services`. What the app
+ * excludes is left out first; a name several apps answer to equally joins none of them (see `nameOwner`).
  */
-function matched(app: FleetApplication, folders: { hostId: string; path: string }[], rt: Runtime): AppComponentView[] {
+function matched(
+  app: FleetApplication,
+  folders: { hostId: string; path: string }[],
+  rt: Runtime,
+  applications: FleetApplication[],
+): AppComponentView[] {
   const out: AppComponentView[] = [];
-  const names = namesOf(app);
   for (const u of rt.units) {
+    if (excludes(app, u.name)) continue;
     const byPath = folders.some(
       (f) => f.hostId === u.hostId && (under(u.workingDirectory, f.path) || under(u.exec, f.path)),
     );
-    if (byPath || unitNamed(u, names))
+    if (byPath || nameOwner(applications, u.name).appId === app.id)
       out.push({ kind: 'unit', hostId: u.hostId, name: u.name, state: u.state, match: byPath ? 'path' : 'name' });
   }
   const projects = new Map<string, ServiceSummary[]>();
   for (const s of rt.services) {
     const legacy =
-      s.hostId === app.host &&
-      (app.services.includes(s.name) ||
-        (app.project && app.project === s.composeProject && !app.exclude?.includes(s.name)));
+      s.hostId === app.host && (app.services.includes(s.name) || (app.project && app.project === s.composeProject));
+    // Authored service lists stand; exclusions cut everything else, inferred or by project.
+    if (!app.services.includes(s.name) && excludes(app, s.name, s.composeProject)) continue;
     const byPath = folders.some((f) => f.hostId === s.hostId && under(s.composeDir, f.path));
-    const byName = names.has(norm(s.composeProject ?? s.name));
+    const byName = nameOwner(applications, s.composeProject ?? s.name, false).appId === app.id;
     if (!legacy && !byPath && !byName) continue;
     const match: AppComponentView['match'] = legacy ? 'authored' : byPath ? 'path' : 'name';
     if (s.composeProject) {
@@ -392,8 +509,14 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
   const claimedUnits = new Set<string>();
   const claimedServices = new Set<string>();
   const claimedFolders: { hostId?: string; path: string; appId: string }[] = [];
+  const ambiguous: { appId: string; place: Place }[] = [];
   const views: FleetAppView[] = input.inventory.applications.map((app) => {
-    const code = (app.code ?? []).map((link, i) => resolveCode(app, link, i, all, input, store));
+    const code = (app.code ?? []).map((link, i) => {
+      const unsure: Place[] = [];
+      const view = resolveCode(app, link, i, all, input, store, unsure);
+      for (const place of unsure) ambiguous.push({ appId: app.id, place });
+      return view;
+    });
     const folders = [
       ...code.flatMap((c) =>
         c.copies.flatMap((copy) => (copy.hostId ? [{ hostId: copy.hostId, path: copy.path }] : [])),
@@ -426,7 +549,7 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
         add(deployments[i] as AppDeploymentView, view);
       }
     });
-    for (const c of matched(app, folders, rt)) {
+    for (const c of matched(app, folders, rt, input.inventory.applications)) {
       if (seen.has(componentId(c))) continue;
       seen.add(componentId(c));
       const target =
@@ -491,9 +614,14 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
       events: store.events(app.id),
     };
   });
+  store.pruneLinks?.(
+    input.inventory.applications.flatMap((app) =>
+      (app.code ?? []).map((link) => ({ app: app.id, link: linkKey(link) })),
+    ),
+  );
   return {
     apps: views,
-    suggestions: suggest(input, all, rt, views, claimedUnits, claimedServices, claimedFolders),
+    suggestions: suggest(input, all, rt, views, claimedUnits, claimedServices, claimedFolders, ambiguous),
     unattributed: input.hosts.map((h) => ({
       hostId: h.hostId,
       units: (h.units ?? []).filter((u) => !claimedUnits.has(`${h.hostId}|${u.name}`)).map((u) => u.name),
@@ -519,6 +647,7 @@ function suggest(
   claimedUnits: Set<string>,
   claimedServices: Set<string>,
   claimedFolders: { hostId?: string; path: string; appId: string }[],
+  ambiguous: { appId: string; place: Place }[] = [],
 ): AppSuggestionLink[] {
   const ignored = new Set(input.inventory.ignored ?? []);
   const out = new Map<string, AppSuggestionLink>();
@@ -527,9 +656,41 @@ function suggest(
   };
   const byName = (name: string | undefined) => {
     if (!name) return;
-    const n = norm(name);
-    return input.inventory.applications.find((a) => n.length >= 3 && namesOf(a).has(n));
+    const owner = nameOwner(input.inventory.applications, name, false).appId;
+    return input.inventory.applications.find((a) => a.id === owner);
   };
+  // A unit several apps answer to by name joins none: suggest it, for the owner to place.
+  for (const u of rt.units) {
+    if (claimedUnits.has(`${u.hostId}|${u.name}`)) continue;
+    const tie = nameOwner(input.inventory.applications, u.name).ambiguous;
+    if (tie)
+      push({
+        id: `suggest:${stableKey(`unit|${u.hostId}|${u.name}`)}`,
+        kind: 'component',
+        component: { kind: 'unit', host: u.hostId, name: u.name },
+        reason: `${u.name} matches ${tie.join(', ')}`,
+      });
+  }
+  // Clones that share a link's history but that nothing else vouches for: offered, never followed.
+  for (const { appId, place } of ambiguous) {
+    if (!place.hostId) continue;
+    push({
+      id: `suggest:${stableKey(`code|${appId}|${where(place.hostId, place.path)}`)}`,
+      appId,
+      kind: 'code',
+      code: {
+        role: 'source',
+        kind: 'directory',
+        host: place.hostId,
+        path: place.path,
+        rootCommit: place.rootCommit,
+        remote: place.remote,
+        marker: place.marker,
+      },
+      title: base(place.path),
+      reason: `Same history as this app's code, at ${where(place.hostId, place.path)}`,
+    });
+  }
   const folderOf = (hostId: string, path: string | undefined) =>
     path ? all.find((p) => p.hostId === hostId && under(path, p.path)) : undefined;
   for (const u of rt.units) {
@@ -611,6 +772,10 @@ export class MemoryAppState implements AppStateStore {
   }
   setLinkState(app: string, link: string, state: LinkState) {
     this.links.set(`${app}\n${link}`, state);
+  }
+  pruneLinks(keep: { app: string; link: string }[]) {
+    const wanted = new Set(keep.map((k) => `${k.app}\n${k.link}`));
+    for (const key of this.links.keys()) if (!wanted.has(key)) this.links.delete(key);
   }
   events(app: string) {
     return this.log

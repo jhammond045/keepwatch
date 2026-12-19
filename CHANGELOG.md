@@ -10,8 +10,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Apps across hosts: Fleet map applications take `aliases`, a `description`, `deployments` (units, containers,
   Compose projects, deploy and data folders on any hosts, and endpoints marked public, tailnet or LAN) and `code`
   links to folders and T3 Code projects. Units and containers join an app by folder and by name. Code is recognised
-  by T3 project id, root commit, marker, then path, and followed when it moves (info finding for a day); code gone
-  for over an hour is a warning. Suggestions for unclaimed units under known folders and for matching repos. Served
+  by T3 project id, root commit, marker, then path, and followed when it moves (info finding for a day); a clone
+  that shares only the root commit is suggested, never followed. Code gone for over an hour, confirmed by a complete
+  scan (or a full T3 Code read) on every run of that hour, is a warning; an offline host or environment is just
+  unknown. Names match whole aliases at word boundaries, longest first, and `exclude` applies before any inference. Suggestions for unclaimed units under known folders and for matching repos. Served
   at `GET /api/fleet/apps`; state is kept in `inventory.db`, with no `keepwatch.db` migration.
 - T3 Code connector (`t3code`): reads environments and projects (never threads) from one or more T3 Code servers
   over their MCP with a read-only token, groups them as T3 Code does, and links to each project. Findings 30 days

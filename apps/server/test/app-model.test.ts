@@ -229,6 +229,224 @@ test('code on a host whose agent is silent or does not scan there is unknown, ne
   expect(view.code[0]?.state).toBe('unknown');
 });
 
+test('absence only counts from a complete scan that would have found the folder', () => {
+  const late = now + 3 * missingAfterMs;
+  const check = (path: string, extra: Partial<HostInventory> = {}, locations: Partial<HostLocation>[] = []) => {
+    const store = new MemoryAppState();
+    const link = { ...dirLink, path };
+    const inventory = { devices: [], applications: [app({ code: [link] })] };
+    resolveApps(input({ inventory, hosts: [host('alpha', [{ path, rootCommit: root }])] }), store);
+    let view: FleetAppView | undefined;
+    for (const at of [now + 1, late])
+      view = only(
+        resolveApps(
+          input({ inventory, hosts: [host('alpha', locations, { seen: iso(at), ...extra })], now: at }),
+          store,
+        ),
+      );
+    return view?.code[0]?.state;
+  };
+  // A complete scan that would have found it: missing.
+  expect(check('/home/dev/src/shop')).toBe('missing');
+  // A cut-off scan, a skipped walk, or a scan with no locations at all says nothing.
+  expect(check('/home/dev/src/shop', { truncated: true })).toBe('unknown');
+  expect(check('/home/dev/src/shop', { skipped: [{ source: 'locations', reason: 'timeout' }] })).toBe('unknown');
+  expect(check('/home/dev/src/shop', { locations: undefined })).toBe('unknown');
+  // Deeper than the walk goes, or behind a hidden or skipped folder, or inside another repo: never looked.
+  expect(check('/home/dev/src/a/b/shop')).toBe('unknown');
+  expect(check('/home/dev/src/.cache/shop')).toBe('unknown');
+  expect(check('/home/dev/src/node_modules/shop')).toBe('unknown');
+  expect(check('/home/dev/src/mono/shop', {}, [{ path: '/home/dev/src/mono', rootCommit: 'c'.repeat(40) }])).toBe(
+    'unknown',
+  );
+});
+
+test('an offline host restarts the missing clock: only absence confirmed now ages a link', () => {
+  const store = new MemoryAppState();
+  const inventory = { devices: [], applications: [app({ code: [dirLink] })] };
+  resolveApps(input({ inventory, hosts: [host('alpha', [{ path: '/home/dev/src/shop', rootCommit: root }])] }), store);
+  // Seen gone once, then the agent goes quiet for hours.
+  resolveApps(input({ inventory, hosts: [host('alpha', [], { seen: iso(now + 1) })], now: now + 1 }), store);
+  const quiet = now + 5 * missingAfterMs;
+  const offline = only(
+    resolveApps(input({ inventory, hosts: [host('alpha', [], { seen: iso(now + 1) })], now: quiet }), store),
+  );
+  expect(offline.code[0]?.state).toBe('unknown');
+  expect(offline.code[0]?.goneSince).toBeUndefined();
+  // Back online and still gone: the hour starts again, it is not missing at once.
+  const back = only(
+    resolveApps(input({ inventory, hosts: [host('alpha', [], { seen: iso(quiet + 1) })], now: quiet + 1 }), store),
+  );
+  expect(back.code[0]?.state).toBe('unknown');
+  expect(back.code[0]?.goneSince).toBe(iso(quiet + 1));
+});
+
+test('a T3 link is missing only while its own environment is read in full by a working server', () => {
+  const link = { role: 'source' as const, kind: 't3-project' as const, environmentId: 'env-c', projectId: 'p9' };
+  const inventory = { devices: [], applications: [app({ code: [link] })] };
+  const env = { server: 't3', environmentId: 'env-c', local: false, projects: 1 };
+  const project = t3({ environmentId: 'env-c', projectId: 'p9', workspaceRoot: '/work/shop' });
+  const late = now + 3 * missingAfterMs;
+  const run = (environments: AppModelInput['t3Environments'], servers?: AppModelInput['t3Servers']) => {
+    const store = new MemoryAppState();
+    resolveApps(input({ inventory, t3Projects: [project], t3Environments: [env] }), store);
+    let view: FleetAppView | undefined;
+    for (const at of [now + 1, late])
+      view = only(resolveApps(input({ inventory, t3Environments: environments, t3Servers: servers, now: at }), store));
+    return view?.code[0]?.state;
+  };
+  expect(run([env])).toBe('missing');
+  // Its environment unreachable (stale), gone from the read, or its server failing: unknown, however long.
+  expect(run([{ ...env, stale: true }])).toBe('unknown');
+  expect(run([{ ...envs[0], environmentId: 'env-a' } as AppModelInput['t3Environments'][number]])).toBe('unknown');
+  expect(run([env], [{ id: 't3', readAt: iso(late), error: 'T3 Code unreachable' }])).toBe('unknown');
+  // Another environment being stale doesn't matter.
+  expect(run([env, { ...env, environmentId: 'env-d', stale: true }], [{ id: 't3', readAt: iso(late) }])).toBe(
+    'missing',
+  );
+});
+
+test('two environments with no known host keep their own checkouts, even at the same path', () => {
+  const store = new MemoryAppState();
+  const environments = [
+    { server: 't3', environmentId: 'env-x', local: false, projects: 1 },
+    { server: 't3', environmentId: 'env-y', local: false, projects: 1 },
+  ];
+  const projects = [
+    t3({ environmentId: 'env-x', projectId: 'px', workspaceRoot: '/work/shop', title: 'shop-x' }),
+    t3({
+      environmentId: 'env-y',
+      projectId: 'py',
+      workspaceRoot: '/work/shop',
+      title: 'shop-y',
+      key: 'git.example.test/team/other',
+    }),
+  ];
+  const link = (environmentId: string, projectId: string) => ({
+    role: 'source' as const,
+    kind: 't3-project' as const,
+    environmentId,
+    projectId,
+  });
+  const inventory = { devices: [], applications: [app({ code: [link('env-y', 'py'), link('env-x', 'px')] })] };
+  const view = only(resolveApps(input({ inventory, t3Projects: projects, t3Environments: environments }), store));
+  expect(view.code[1]?.copies).toEqual([
+    expect.objectContaining({ t3: expect.objectContaining({ environmentId: 'env-x', projectId: 'px' }) }),
+  ]);
+  expect(view.code[0]?.copies).toEqual([
+    expect.objectContaining({
+      path: '/work/shop',
+      t3: expect.objectContaining({ environmentId: 'env-y', projectId: 'py' }),
+    }),
+  ]);
+});
+
+test('a T3 key never follows a checkout the agent covers but no longer sees', () => {
+  const store = new MemoryAppState();
+  const link = { role: 'source' as const, kind: 't3-project' as const, key: 'git.example.test/team/shop' };
+  const inventory = { devices: [], applications: [app({ code: [link] })] };
+  // T3 Code still lists /home/dev/src/shop, but alpha's complete scan of that root doesn't have it.
+  const hosts = [host('alpha', [{ path: '/home/dev/src/other', rootCommit: 'd'.repeat(40) }])];
+  const view = only(resolveApps(input({ inventory, hosts, t3Projects: [t3()], t3Environments: envs }), store));
+  expect(view.code[0]?.copies).toEqual([]);
+  expect(view.code[0]?.state).not.toBe('ok');
+});
+
+test('a clone sharing only the root commit is suggested, not followed, and keeps the link from going missing', () => {
+  const store = new MemoryAppState();
+  const inventory = { devices: [], applications: [app({ code: [dirLink] })] };
+  resolveApps(input({ inventory, hosts: [host('alpha', [{ path: '/home/dev/src/shop', rootCommit: root }])] }), store);
+  // The folder is gone from alpha; a template copy with the same first commit appears on beta, under another name.
+  const hosts = (at: number) => [
+    host('alpha', [], { seen: iso(at) }),
+    host('beta', [{ path: '/srv/landing', rootCommit: root }], { seen: iso(at) }),
+  ];
+  let result = resolveApps(input({ inventory, hosts: hosts(now + 1), now: now + 1 }), store);
+  const late = now + 3 * missingAfterMs;
+  result = resolveApps(input({ inventory, hosts: hosts(late), now: late }), store);
+  expect(only(result).code[0]).toMatchObject({ state: 'unknown', copies: [] });
+  expect(result.findings).toEqual([]);
+  expect(result.suggestions).toContainEqual(
+    expect.objectContaining({
+      kind: 'code',
+      appId: 'shop',
+      code: expect.objectContaining({ host: 'beta', path: '/srv/landing' }),
+    }),
+  );
+  // The same name on another host still vouches for it (a move), and a matching remote always does.
+  const moved = new MemoryAppState();
+  resolveApps(input({ inventory, hosts: [host('alpha', [{ path: '/home/dev/src/shop', rootCommit: root }])] }), moved);
+  const there = [host('alpha', []), host('beta', [{ path: '/srv/shop', rootCommit: root }])];
+  expect(only(resolveApps(input({ inventory, hosts: there, now: now + 1 }), moved)).code[0]?.state).toBe('moved');
+});
+
+test('names match whole aliases at word boundaries, longest first; a tie joins neither and is suggested', () => {
+  const store = new MemoryAppState();
+  const hosts = [
+    host('alpha', [], {
+      units: [
+        { name: 'site-builder-worker.timer', scope: 'system', state: 'active' },
+        { name: 'site.service', scope: 'system', state: 'active' },
+        { name: 'website.service', scope: 'system', state: 'active' },
+        { name: 'notes-sync.service', scope: 'system', state: 'active' },
+      ],
+    }),
+  ];
+  const inventory = {
+    devices: [],
+    applications: [
+      app({ id: 'site-builder', name: 'Site builder' }),
+      app({ id: 'site', name: 'Site' }),
+      app({ id: 'notes', name: 'Notes' }),
+      app({ id: 'jotter', name: 'Jotter', aliases: ['notes'] }),
+    ],
+  };
+  const result = resolveApps(input({ inventory, hosts }), store);
+  const units = (id: string) =>
+    only(result, id).deployments.flatMap((d) => d.hosts.flatMap((h) => h.components.map((c) => c.name)));
+  expect(units('site-builder')).toEqual(['site-builder-worker.timer']);
+  expect(units('site')).toEqual(['site.service']);
+  expect(units('notes')).toEqual([]);
+  expect(units('jotter')).toEqual([]);
+  expect(result.unattributed[0]?.units).toEqual(['website.service', 'notes-sync.service']);
+  expect(result.suggestions).toContainEqual(
+    expect.objectContaining({
+      kind: 'component',
+      component: { kind: 'unit', host: 'alpha', name: 'notes-sync.service' },
+    }),
+  );
+});
+
+test('what an app excludes never joins it, by folder or by name', () => {
+  const store = new MemoryAppState();
+  const hosts = [
+    host('alpha', [{ path: '/home/dev/src/shop', rootCommit: root }], {
+      units: [
+        { name: 'shop-dev.service', scope: 'system', state: 'active', workingDirectory: '/home/dev/src/shop' },
+        { name: 'shop-worker.service', scope: 'system', state: 'active' },
+      ],
+    }),
+  ];
+  const services: ServiceSummary[] = [
+    {
+      id: 'alpha-db',
+      hostId: 'alpha',
+      name: 'db',
+      composeProject: 'shop',
+      composeDir: '/home/dev/src/shop',
+      state: 'running',
+      ports: [],
+      source: 'agent',
+    },
+  ];
+  const inventory = {
+    devices: [],
+    applications: [app({ code: [dirLink], exclude: ['shop-dev.service', 'shop-worker', 'shop'] })],
+  };
+  const view = only(resolveApps(input({ inventory, hosts, services }), store));
+  expect(view.deployments.flatMap((d) => d.hosts.flatMap((h) => h.components))).toEqual([]);
+});
+
 test('units and containers join the app by folder and by name, on any host', () => {
   const store = new MemoryAppState();
   const hosts = [
@@ -368,6 +586,10 @@ test('InventoryStore keeps link state and events', () => {
     store.addEvent({ at: iso(Date.now()), appId: 'shop', kind: 'moved', text: 'source moved' });
     expect(store.events('shop')).toHaveLength(1);
     expect(store.events('other')).toEqual([]);
+    store.setLinkState('gone', 'k', { hostId: 'alpha', path: '/z' });
+    store.pruneLinks([{ app: 'shop', link: 'k' }]);
+    expect(store.linkState('gone', 'k')).toBeUndefined();
+    expect(store.linkState('shop', 'k')).toBeDefined();
   } finally {
     store.close();
   }

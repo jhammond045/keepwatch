@@ -41,7 +41,12 @@ Each deployment has a unique `name` and lists `components` and `endpoints`.
 
 Keepwatch also adds components nobody wrote down: units and containers that run from one of the app's code, deploy
 or data folders (by working directory, `ExecStart` or Compose folder), and units, containers and Compose projects
-named after the app's id, name or an alias (`site-builder.service`, `site-builder-worker.timer`). They join the
+named after the app's id, name or an alias (`site-builder.service`, `site-builder-worker.timer`). A name matches a
+whole id, name or alias, alone or followed by more words after a `-`, `_` or `.` separator, never part of a word:
+`site` doesn't match `website.service`, and `site-builder-worker.timer` goes to `site-builder`, not `site`, because
+the longest match wins. Containers must match in full (`shop`, not `shop-db-1`). When two apps match equally, the unit
+joins neither and is suggested instead. Anything in the app's `exclude` list never joins it by inference, whether by
+folder, by name or by Compose project; services the app lists by name still do. They join the
 deployment that already runs on their host. The app's launcher URLs become endpoints of the first deployment.
 
 ## Code links
@@ -58,15 +63,23 @@ host). Each copy shows its branch, last commit and whether it has uncommitted ch
 
 ### Identity and moves
 
-Keepwatch recognises code by, in order: the T3 Code project id, the repo's root commit (with its remote), the folder's
-`.keepwatch-app` marker, then the path. So when a repo is moved or re-cloned somewhere the agent scans, on the same
+Keepwatch recognises code by, in order: the T3 Code project key or id, the repo's root commit (with its remote), the
+folder's `.keepwatch-app` marker, then the path. A root commit without a matching remote is shared by forks and copies
+of a template, so on its own it only follows a clone on the host the link was last on, with the same folder name, or
+with the same marker; any other clone with that history is suggested for the app, never followed. So when a repo is moved or re-cloned somewhere the agent scans, on the same
 host or another, the link follows it. The app shows a moved badge, an event and an info finding for 24 hours; update
-the path when convenient. A T3 checkout whose folder the agent covers but no longer sees is found by its root commit
-instead.
+the path when convenient. A T3 checkout (by key or id) whose folder the agent covers but no longer sees is found by its root
+commit instead. Checkouts in T3 Code environments that match no Keepwatch host are kept apart per environment, even
+at the same path.
 
-When code isn't found anywhere for over an hour on a host whose agent scans that folder and reported recently, the
-app gets a warning finding. The link stays; it resolves again when the code comes back. On a host that doesn't
-report, or a folder outside the agent's roots, the state is just unknown.
+When code isn't found anywhere for over an hour, the app gets a warning finding. Absence only counts when it is
+confirmed on every run of that hour: the host's agent reported recently with a complete scan (not cut off at the
+limits, no walk skipped), and the folder is one the walk would have found: at most two levels under a root, through no
+hidden or skipped folder (`node_modules`, `vendor`, `target`, `dist`, `build`, …) and not inside another location.
+For a T3 Code link with no host, its environment must have been read in full by a server whose last read worked. Any
+run that can't confirm it restarts the hour, so a host or environment that goes offline never makes a link missing,
+and the state is just unknown. The link stays; it resolves again when the code comes back. Link state for apps and
+links removed from the document is dropped.
 
 ## Suggestions
 

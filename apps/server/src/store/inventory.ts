@@ -6,7 +6,7 @@
  * history, and so a save never waits on collector writes. Every table is created on open, so no migration is needed.
  */
 import { Database } from 'bun:sqlite';
-import { closeSync, fchmodSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   AppEvent,
@@ -26,7 +26,6 @@ import {
   maxDevelopmentBytes,
   maxInventoryBytes,
   parseDevelopment,
-  parseFleet,
   readSeed,
   validateInventory,
 } from '../fleet';
@@ -159,6 +158,15 @@ export class InventoryStore {
     ]);
   }
 
+  /** Drops link state for apps and links the inventory no longer has, so a renamed link starts fresh. */
+  pruneLinks(keep: { app: string; link: string }[]) {
+    const wanted = new Set(keep.map((k) => `${k.app}\n${k.link}`));
+    const rows = this.db.query<{ app: string; link: string }, []>('SELECT app, link FROM code_links').all();
+    for (const row of rows)
+      if (!wanted.has(`${row.app}\n${row.link}`))
+        this.db.run('DELETE FROM code_links WHERE app=? AND link=?', [row.app, row.link]);
+  }
+
   /** The app's last 20 events, newest first. Events older than 90 days are dropped. */
   events(app: string): AppEvent[] {
     return this.db
@@ -177,20 +185,15 @@ export class InventoryStore {
    * The current document without the feeds, synchronously: the latest revision, else the demo, else the seed file
    * (read once).
    */
+  /**
+   * The current document: the latest revision, else the demo document, else empty. Never reads the seed file here
+   * (that is `seed()`, bounded and async, run at startup and before every save), so a snapshot can't block on it.
+   */
   document(): FleetInventory {
     const current = this.latest();
     if (current) return JSON.parse(current.body) as FleetInventory;
-    if (this.options.demo) return this.options.demo;
-    if (this.seeded === undefined) {
-      try {
-        this.seeded = this.options.seed ? parseFleet(readFileSync(this.options.seed, 'utf8')) : null;
-      } catch {
-        this.seeded = null;
-      }
-    }
-    return this.seeded ?? { devices: [], applications: [] };
+    return this.options.demo ?? { devices: [], applications: [] };
   }
-  private seeded?: FleetInventory | null;
 
   /** The last good read of each T3 Code server (see collectors/t3code.ts). Never thread content. */
   t3Reads(): T3Read[] {

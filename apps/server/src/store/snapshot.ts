@@ -270,6 +270,8 @@ export class Keepwatch {
             wyze: config.fleet.wyze,
           },
     );
+    // Import the seed (bounded, async) at startup; snapshots read only stored revisions.
+    void this.inventory.seed().catch(() => undefined);
     this.sessions = this.history;
     const inventory = this.inventory;
     this.t3 =
@@ -502,6 +504,7 @@ export class Keepwatch {
           hosts: this.inventory.hostInventories(),
           t3Projects: this.t3.projects(),
           t3Environments: this.t3.environments(details),
+          t3Servers: this.t3.serverStatus(),
           now: now.getTime(),
         },
         this.inventory,

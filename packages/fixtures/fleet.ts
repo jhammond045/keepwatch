@@ -33,6 +33,7 @@ export const fleet: FleetInventory = {
     { id: 'media', kind: 'host', location: rack },
     { id: 'home', kind: 'host', location: rack },
     { id: 'devbox', kind: 'host', location: rack },
+    { id: 'edge', kind: 'host', location: rack },
     {
       id: 'cams',
       kind: 'device',
