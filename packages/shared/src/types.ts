@@ -475,6 +475,9 @@ export interface ApiRoutes {
   'GET /api/inventory/history/:revision': import('./fleet').FleetInventory;
   'POST /api/inventory/import': import('./fleet').FleetInventory;
   'POST /api/inventory': import('./fleet').InventoryState;
+  'GET /api/inventory/proposals': { proposals: import('./fleet').InventoryProposal[] };
+  'POST /api/inventory/proposals/:id/approve': { ok: true };
+  'POST /api/inventory/proposals/:id/dismiss': { ok: true };
   'DELETE /api/mutes/:id': { ok: true };
   'GET /api/collectors': CollectorStatus[];
   'GET /api/health': {
