@@ -80,6 +80,8 @@ export function findingNextStep(
       return { kind: 'page', to: id ? `/monitors?check=${id}` : '/monitors', label: 'Open Monitors' };
     case 'app':
       return { kind: 'page', to: id ? `/apps?app=${id}` : '/apps', label: 'Open Apps' };
+    case 'application':
+      return { kind: 'page', to: id ? `/applications/${id}` : '/applications', label: 'Open app' };
   }
   const target = link?.page === 'host' ? (link.id ?? hostId) : hostId;
   return target

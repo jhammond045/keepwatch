@@ -589,7 +589,7 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
           source: 'rule',
           basedOn: [`from ${c.moved.from}`, `to ${c.moved.to}`],
           since: c.moved.at,
-          link: { page: 'app', id: app.id },
+          link: { page: 'application', id: app.id },
         });
       if (c.state === 'missing')
         findings.push({
@@ -599,7 +599,7 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
           source: 'rule',
           basedOn: [c.label, `gone since ${c.goneSince}`],
           since: c.goneSince,
-          link: { page: 'app', id: app.id },
+          link: { page: 'application', id: app.id },
         });
     }
     return {

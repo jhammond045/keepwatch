@@ -358,4 +358,6 @@ export interface FleetAppsState {
   suggestions: AppSuggestionLink[];
   /** Units and containers on hosts with an agent that no app claims, by host. */
   unattributed: { hostId: string; units: string[]; services: string[] }[];
+  /** `fleet.editor_url`: opens a folder in an editor, with `{host}` and `{path}`. Unset: the web app's default. */
+  editorUrl?: string;
 }

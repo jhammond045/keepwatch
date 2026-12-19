@@ -356,7 +356,8 @@ export interface Finding {
   /** A specific drift that supports this finding, when available. */
   driftId?: string;
   /** Page + id the UI opens for it. */
-  link?: { page: 'host' | 'app' | 'backups' | 'monitors' | 'network' | 'security'; id?: string };
+  /** `application`: a Fleet map application's page (`/applications/:id`); `app`: the launcher. */
+  link?: { page: 'host' | 'app' | 'application' | 'backups' | 'monitors' | 'network' | 'security'; id?: string };
 }
 
 /* ---------------------------------------------------------------- mutes */

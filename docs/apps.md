@@ -81,9 +81,36 @@ run that can't confirm it restarts the hour, so a host or environment that goes 
 and the state is just unknown. The link stays; it resolves again when the code comes back. Link state for apps and
 links removed from the document is dropped.
 
+## The app page
+
+**Apps → App map** (`/applications`) lists every application; search matches names, aliases, unit and container
+names, folders and T3 Code project titles, and so does **Find anything**. **Not in any app** lists the units and
+containers on hosts with an inventory that no app claims; the Services page and each host's **Code** tab have the same
+filter, and show app chips next to what belongs to an app.
+
+An app's page shows its code (each copy with branch, last commit, a dot for uncommitted changes and a moved badge),
+then each deployment by host with its components and endpoints (network badges and monitor status), suggestions and
+recent activity. **Edit** changes aliases, description, code links and deployments, and saves a new Fleet map
+revision (it needs an owner login, like the map). Info and warning findings about an app link to its page.
+
+### Opening code
+
+Each copy of the code has:
+
+- **T3**: opens that checkout in T3 Code, and **Open in T3 Code** opens the project.
+- **Editor**: `fleet.editor_url`, by default `vscode://vscode-remote/ssh-remote+{host}{path}`, with the Keepwatch host
+  id as `{host}`. Use an SSH alias as the host id, or another template such as `cursor://…` or `zed://…`.
+- **Folder**: a `file://` link, only when this browser runs on that host.
+- **Path** and **SSH** copy the folder and `ssh -t host 'cd path; exec $SHELL'`.
+
+**Links** on the app page sets this browser's own editor URL and the host it runs on; they stay in the browser.
+
+The in-browser demo (GitHub Pages) has no server to resolve apps, so its App map is empty; run Keepwatch in demo mode
+to try it.
+
 ## Suggestions
 
-The app list suggests, without changing anything until you accept:
+The App map and each app page suggest, without changing anything until you accept:
 
 - a unit or Compose project that runs from a folder an agent found and that no app claims, for the app whose name the
   folder matches, or for a new app;

@@ -22,6 +22,7 @@ describe('findingNextStep', () => {
       ['backups', '/backups?item='],
       ['network', '/network?tab=exposure&forward='],
       ['app', '/apps?app='],
+      ['application', '/applications/'],
     ] as const) {
       const f = finding({ title: page === 'backups' ? 'Never backed up' : 'Alert', link: { page, id: 'a/b&c' } });
       expect(findingNextStep(f, name, none)).toMatchObject({ to: `${url}a%2Fb%26c` });

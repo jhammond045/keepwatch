@@ -137,6 +137,7 @@ collectors:
 #   discovery: ~/.local/state/keepwatch/discovery.json   # see docs/discovery.md
 #   development: ~/.local/state/keepwatch/development.json
 #   wyze: ~/.local/state/keepwatch/wyze/inventory.json   # see docs/discovery.md
+#   editor_url: vscode://vscode-remote/ssh-remote+{host}{path}   # opens app code (docs/apps.md)
 
 # T3 Code projects and environments, read-only over its MCP (docs/t3code.md). Mint the token with
 # `t3 auth session issue --scope orchestration:read --subject mcp-client --label keepwatch --ttl 365d --json`.
