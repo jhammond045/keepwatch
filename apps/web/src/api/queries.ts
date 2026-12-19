@@ -9,7 +9,7 @@ import type {
 } from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { documentOf } from '../lib/inventory';
+import { inventoryEdit } from '../lib/inventory';
 import { scheduleMuteRefresh } from '../lib/mutes';
 import { isRunActive, runPollInterval } from '../lib/runFlow';
 import { throttle } from '../lib/throttle';
@@ -263,22 +263,28 @@ export function useInventory(enabled = true) {
 }
 
 /**
- * Edits the Fleet map document from outside the map: reads the latest revision, applies `change`, and saves it as a
- * new revision. The server refuses it when someone saved in between; read again and retry.
+ * Edits the Fleet map document from outside the map and saves it as a new revision. With `base` (an editor, which
+ * shows the document as it opened it), the change applies to that revision, so a save made meanwhile is a conflict
+ * rather than silently overwritten; without it (a one-click change), to the latest. Either way the server refuses
+ * it when someone saved in between; read again and retry.
  */
 export function useEditInventory() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ change, message }: { change: (doc: FleetInventory) => FleetInventory; message: string }) => {
-      const current = await fetchJson<InventoryState>('/api/inventory');
+    mutationFn: async ({
+      change,
+      message,
+      base,
+    }: {
+      change: (doc: FleetInventory) => FleetInventory;
+      message: string;
+      base?: InventoryState;
+    }) => {
+      const current = base ?? (await fetchJson<InventoryState>('/api/inventory'));
       if (!current.editable) throw Error('Configure an owner login to edit inventory.');
       return fetchJson<InventoryState>('/api/inventory', {
         method: 'POST',
-        body: JSON.stringify({
-          inventory: documentOf(change(documentOf(current))),
-          message: message.slice(0, 180),
-          revision: current.revision,
-        }),
+        body: JSON.stringify(inventoryEdit(current, change, message)),
       });
     },
     onSuccess: (result) => {

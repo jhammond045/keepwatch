@@ -10,7 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - App map (`/applications`) and app pages: code with branch, last commit, uncommitted-changes dot and moved badge;
   deployments by host with components and endpoints; suggestions to accept or ignore; activity. Open code in T3 Code,
   an editor (`fleet.editor_url`, VS Code over SSH by default), a `file://` link on the same host, or copy the path and
-  an SSH command. An editor for aliases, code links and deployments. Search covers aliases, units, folders and T3
+  an SSH command (`ssh -t -- host …`, refused for a host id that could read as an option). An editor for aliases,
+  code links and deployments that saves against the revision it opened (a save made meanwhile is a conflict) and
+  keeps the fields it doesn't show. Search covers aliases, units, folders and T3
   titles; Services and host pages show app chips and a "Not in any app" filter.
 - Apps across hosts: Fleet map applications take `aliases`, a `description`, `deployments` (units, containers,
   Compose projects, deploy and data folders on any hosts, and endpoints marked public, tailnet or LAN) and `code`

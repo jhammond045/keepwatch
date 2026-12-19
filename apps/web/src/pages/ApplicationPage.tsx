@@ -406,8 +406,14 @@ export function ApplicationPage() {
         </section>
       </div>
       {editing &&
-        (authored ? (
-          <AppEditor app={authored} hosts={hosts} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />
+        (authored && inventory.data ? (
+          <AppEditor
+            app={authored}
+            base={inventory.data}
+            hosts={hosts}
+            onClose={() => setEditing(false)}
+            onSaved={() => setEditing(false)}
+          />
         ) : (
           <EditUnavailable loading={inventory.isLoading} onClose={() => setEditing(false)} />
         ))}

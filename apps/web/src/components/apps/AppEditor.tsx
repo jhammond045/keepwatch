@@ -1,4 +1,4 @@
-import type { FleetApplication, HostSummary } from '@keepwatch/shared';
+import type { FleetApplication, HostSummary, InventoryState } from '@keepwatch/shared';
 import { useState } from 'react';
 import { ApiError } from '../../api/client';
 import { useEditInventory } from '../../api/queries';
@@ -67,15 +67,20 @@ function Remove({ onClick, label }: { onClick: () => void; label: string }) {
 /** Edits an app's aliases, description, code links and deployments, and saves them as a new inventory revision. */
 export function AppEditor({
   app,
+  base,
   hosts,
   onClose,
   onSaved,
 }: {
   app: FleetApplication;
+  /** The inventory revision `app` was read from. Saves apply to it, so a save made meanwhile is a conflict. */
+  base: InventoryState;
   hosts: HostSummary[];
   onClose: () => void;
   onSaved: () => void;
 }) {
+  // Kept as opened: a background refetch must not move the revision this draft is based on.
+  const [opened] = useState(base);
   const [draft, setDraft] = useState<AppDraft>(() => toDraft(app));
   const [error, setError] = useState('');
   const edit = useEditInventory();
@@ -91,6 +96,7 @@ export function AppEditor({
     edit.mutate(
       {
         message: `Edit ${app.name} code and deployments`,
+        base: opened,
         change: (doc) => {
           if (!doc.applications.some((a) => a.id === app.id)) throw Error(`${app.name} is no longer in the inventory.`);
           return {
@@ -102,7 +108,15 @@ export function AppEditor({
       {
         onSuccess: onSaved,
         onError: (e) =>
-          setError(e instanceof ApiError && e.detail ? e.detail : e instanceof Error ? e.message : 'Could not save.'),
+          setError(
+            e instanceof ApiError && e.status === 409
+              ? 'Someone saved the inventory while you were editing. Close and open the editor again to see their change.'
+              : e instanceof ApiError && e.detail
+                ? e.detail
+                : e instanceof Error
+                  ? e.message
+                  : 'Could not save.',
+          ),
       },
     );
   };

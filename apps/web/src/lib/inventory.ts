@@ -124,3 +124,15 @@ export function randomId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+/**
+ * The save request for an edit: `change` applied to `base`, submitted against `base`'s revision, so the server
+ * refuses it (409) when anyone saved since `base` was read.
+ */
+export function inventoryEdit(base: InventoryState, change: (doc: FleetInventory) => FleetInventory, message: string) {
+  return {
+    inventory: documentOf(change(documentOf(base))),
+    message: message.slice(0, 180),
+    revision: base.revision,
+  };
+}

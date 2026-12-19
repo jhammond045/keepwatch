@@ -42,6 +42,17 @@ test('editor links fill host and path, and refuse unsafe templates', () => {
   expect(editorLink('javascript:alert({path})', 'a', '/x')).toBeNull();
   expect(editorLink('file://{path}', 'a', '/x')).toBeNull();
   expect(editorLink('vscode://no-path', 'a', '/x')).toBeNull();
+  // Placeholders only in the path, query or fragment: never where the link goes.
+  expect(editorLink('https://{host}/open?p={path}', 'evil.example', '/x')).toBeNull();
+  expect(editorLink('vscode://{host}{path}', 'a', '/x')).toBeNull();
+  expect(editorLink('https://ide.example.test/open?host={host}&path={path}', 'a&b', '/x y')).toBe(
+    'https://ide.example.test/open?host=a%26b&path=/x%20y',
+  );
+  expect(editorLink('jetbrains://idea/navigate/reference?path={path}', 'a', '/x')).toBe(
+    'jetbrains://idea/navigate/reference?path=/x',
+  );
+  for (const scheme of ['data:text/html,{path}', 'blob:{path}', 'JavaScript:{path}', 'about:{path}'])
+    expect(editorLink(scheme, 'a', '/x')).toBeNull();
   expect(editorTemplate({ editorUrl: 'zed://{path}' }, {})).toBe('zed://{path}');
   expect(editorTemplate({ editorUrl: 'zed://{path}' }, { editorUrl: 'cursor://{path}' })).toBe('cursor://{path}');
   expect(editorTemplate(undefined, {})).toBe(defaultEditorUrl);
@@ -53,15 +64,61 @@ test('file links only on the host this browser runs on', () => {
   expect(fileLink('/srv/app', 'alpha', undefined)).toBeNull();
   const links = copyLinks({ hostId: 'alpha', path: '/srv/app' }, defaultEditorUrl, 'alpha');
   expect(links.file).toBe('file:///srv/app');
-  expect(links.ssh).toBe(`ssh -t 'alpha' 'cd '\\''/srv/app'\\''; exec $SHELL'`);
+  expect(links.ssh).toBe(`ssh -t -- 'alpha' 'cd '\\''/srv/app'\\'' && exec "$SHELL" -l'`);
+  expect(copyLinks({ hostId: '-oProxyCommand=x', path: '/srv/app' }, defaultEditorUrl).ssh).toBeUndefined();
 });
 
 test('the SSH command survives quotes and spaces in a path', () => {
   expect(shellQuote("it's")).toBe(`'it'\\''s'`);
-  const cmd = sshCommand('alpha', "/srv/it's here");
-  // What the remote shell runs once ssh joins its arguments: cd '/srv/it'\''s here'; exec $SHELL
-  expect(cmd.startsWith("ssh -t 'alpha' 'cd ")).toBe(true);
-  expect(cmd.endsWith("; exec $SHELL'")).toBe(true);
+  const cmd = sshCommand('alpha', "/srv/it's here") ?? '';
+  // What the remote shell runs once ssh joins its arguments: cd '/srv/it'\''s here' && exec "$SHELL" -l
+  expect(cmd.startsWith("ssh -t -- 'alpha' 'cd ")).toBe(true);
+  expect(cmd.endsWith(` && exec "$SHELL" -l'`)).toBe(true);
+});
+
+test('drafts keep the fields the form does not show', () => {
+  const original = app({
+    deployments: [
+      {
+        name: 'prod',
+        components: [
+          { kind: 'unit', host: 'beta', name: 'shop.service', path: '/srv/shop' },
+          { kind: 'data', host: 'beta', path: '/srv/data', name: 'uploads' },
+        ],
+        endpoints: [
+          { url: 'https://shop.example.test', host: 'beta', port: 8080, network: 'public', monitor: 'shop' },
+          { host: 'beta', port: 9000, network: 'lan', proxy: 'admin' },
+        ],
+      },
+    ],
+  });
+  const draft = toDraft(original);
+  const same = fromDraft(draft);
+  expect(same.ok && same.patch.deployments).toEqual([
+    expect.objectContaining({
+      components: original.deployments?.[0]?.components,
+      endpoints: [
+        expect.objectContaining({ url: 'https://shop.example.test', host: 'beta', port: 8080, monitor: 'shop' }),
+        expect.objectContaining({ host: 'beta', port: 9000, proxy: 'admin' }),
+      ],
+    }),
+  ]);
+  // Editing the shown field replaces only it.
+  const [d] = draft.deployments;
+  if (!d) throw Error('no deployment');
+  const edited = fromDraft({
+    ...draft,
+    deployments: [
+      {
+        ...d,
+        components: d.components.map((c, i) => (i === 0 ? { ...c, value: 'shop-web.service' } : c)),
+        endpoints: d.endpoints.map((e, i) => (i === 0 ? { ...e, address: 'https://www.example.test' } : e)),
+      },
+    ],
+  });
+  const dep = edited.ok ? edited.patch.deployments?.[0] : undefined;
+  expect(dep?.components[0]).toEqual({ kind: 'unit', host: 'beta', name: 'shop-web.service', path: '/srv/shop' });
+  expect(dep?.endpoints[0]).toMatchObject({ url: 'https://www.example.test', host: 'beta', port: 8080 });
 });
 
 test('search finds apps by alias, unit, folder and T3 Code title', () => {

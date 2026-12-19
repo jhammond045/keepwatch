@@ -6,35 +6,46 @@ import type {
   FleetAppView,
   FleetCodeLink,
   FleetComponent,
+  FleetEndpoint,
   FleetInventory,
 } from '@keepwatch/shared';
+import { shellQuote, sshCommand } from '@keepwatch/shared';
+
+export { shellQuote, sshCommand };
 
 /** Opens a folder over SSH in VS Code. Keepwatch's `fleet.editor_url` or this browser's own setting replace it. */
 export const defaultEditorUrl = 'vscode://vscode-remote/ssh-remote+{host}{path}';
 const editorKey = 'keepwatch.editorUrl';
 const viewerKey = 'keepwatch.viewerHost';
 
-const safeScheme = (url: string) => /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^(javascript|data|vbscript):/i.test(url);
+/** Schemes an editor template may never use: they run script, inline content, or open local files from a link. */
+const refusedSchemes = /^(javascript|data|vbscript|blob|file|about|filesystem):/i;
 
-/** Fills `{host}` and `{path}`, each URL-encoded except the path's slashes. Null for a template that isn't safe. */
+/**
+ * Fills `{host}` and `{path}`, each URL-encoded except the path's slashes. The template is trusted configuration
+ * (`fleet.editor_url`, or this browser's own setting), so any editor scheme works (`vscode:`, `cursor:`, `zed:`,
+ * `jetbrains:`, `https:` …) except those in `refusedSchemes`. The placeholders may only sit in the URL's path, query
+ * or fragment, never in its scheme or authority, so a host or path can't change where the link goes. Null for a
+ * template that isn't safe.
+ */
 export function editorLink(template: string, host: string, path: string): string | null {
-  if (!safeScheme(template) || /^file:/i.test(template) || !template.includes('{path}')) return null;
+  const scheme = /^[a-z][a-z0-9+.-]*:/i.exec(template)?.[0];
+  if (!scheme || refusedSchemes.test(template) || !template.includes('{path}')) return null;
+  const rest = template.slice(scheme.length);
+  const authority = rest.startsWith('//') ? (/^\/\/[^/?#]*/.exec(rest)?.[0] ?? '') : '';
+  if (authority.includes('{')) return null;
   const encPath = path.split('/').map(encodeURIComponent).join('/');
-  return template.replaceAll('{host}', encodeURIComponent(host)).replaceAll('{path}', encPath);
+  const tail = rest
+    .slice(authority.length)
+    .replaceAll('{host}', encodeURIComponent(host))
+    .replaceAll('{path}', encPath);
+  return scheme + authority + tail;
 }
 
 /** A `file://` link, only when this browser runs on the host that has the folder. */
 export function fileLink(path: string, hostId: string | undefined, viewerHost: string | undefined): string | null {
   if (!hostId || !viewerHost || hostId !== viewerHost || !path.startsWith('/')) return null;
   return `file://${path.split('/').map(encodeURIComponent).join('/')}`;
-}
-
-/** Single-quotes a word for a POSIX shell. */
-export const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-
-/** `ssh -t host 'cd path; exec $SHELL'`, safe for any path. */
-export function sshCommand(host: string, path: string): string {
-  return `ssh -t ${shellQuote(host)} ${shellQuote(`cd ${shellQuote(path)}; exec $SHELL`)}`;
 }
 
 const read = (key: string) => {
@@ -74,7 +85,7 @@ export function copyLinks(copy: AppCodeCopy, template: string, viewerHost?: stri
     t3: copy.t3?.checkoutLink,
     file: fileLink(copy.path, host, viewerHost),
     editor: host ? editorLink(template, host, copy.path) : null,
-    ssh: host ? sshCommand(host, copy.path) : undefined,
+    ssh: sshCommand(host, copy.path) ?? undefined,
   };
 }
 
@@ -205,12 +216,16 @@ export interface ComponentDraft {
   kind: FleetComponent['kind'];
   host: string;
   value: string;
+  /** The component as written, so fields the form doesn't show survive a save. */
+  original?: FleetComponent;
 }
 export interface EndpointDraft {
   address: string;
   network: 'public' | 'tailnet' | 'lan';
   monitor: string;
   proxy: string;
+  /** The endpoint as written: a URL and a host:port both survive, whichever the form shows. */
+  original?: FleetEndpoint;
 }
 export interface DeploymentDraft {
   name: string;
@@ -258,18 +273,28 @@ export function toDraft(app: FleetApplication): AppDraft {
         kind: c.kind,
         host: c.host,
         value: (byPath(c.kind) ? c.path : c.name) ?? '',
+        original: c,
       })),
       endpoints: d.endpoints.map((e) => ({
-        address: e.url ?? (e.host && e.port ? `${e.host}:${e.port}` : ''),
+        address: endpointAddress(e),
         network: e.network,
         monitor: e.monitor ?? '',
         proxy: e.proxy ?? '',
+        original: e,
       })),
     })),
   };
 }
 
 const opt = (s: string) => s.trim() || undefined;
+const endpointAddress = (e: FleetEndpoint) => e.url ?? (e.host && e.port ? `${e.host}:${e.port}` : '');
+
+/** A component from its row: what the row edits replaces the original's field; the rest of the original stays. */
+function componentOf(c: ComponentDraft, value: string): FleetComponent {
+  const field = byPath(c.kind) ? 'path' : 'name';
+  const keep = c.original && byPath(c.original.kind) === byPath(c.kind) ? c.original : { kind: c.kind, host: c.host };
+  return { ...keep, kind: c.kind, host: c.host, [field]: value };
+}
 
 /** Turns form rows back into the document's shape. Rows left blank are dropped; the rest must be complete. */
 export function fromDraft(
@@ -309,19 +334,20 @@ export function fromDraft(
       if (!value || !c.host)
         return { ok: false, error: `Give each component in ${name || 'a deployment'} a host and a name or folder.` };
       if (byPath(c.kind) && !value.startsWith('/')) return { ok: false, error: `${value} is not an absolute folder.` };
-      components.push(
-        byPath(c.kind) ? { kind: c.kind, host: c.host, path: value } : { kind: c.kind, host: c.host, name: value },
-      );
+      components.push(componentOf(c, value));
     }
     const endpoints = [];
     for (const e of d.endpoints) {
       const address = e.address.trim();
       if (!address) continue;
       const port = /^([a-z0-9][a-z0-9._-]*):(\d{1,5})$/i.exec(address);
-      const base = { network: e.network, monitor: opt(e.monitor), proxy: opt(e.proxy) };
-      if (/^https?:\/\//i.test(address)) endpoints.push({ url: address, ...base });
+      // The original's other address (a host:port behind a URL, say) stays unless this row replaces it.
+      const was = e.original ?? { network: e.network };
+      const base = { ...was, network: e.network, monitor: opt(e.monitor), proxy: opt(e.proxy) };
+      if (e.original && address === endpointAddress(e.original)) endpoints.push(base);
+      else if (/^https?:\/\//i.test(address)) endpoints.push({ ...base, url: address });
       else if (port && Number(port[2]) > 0 && Number(port[2]) < 65536)
-        endpoints.push({ host: port[1], port: Number(port[2]), ...base });
+        endpoints.push({ ...base, url: undefined, host: port[1], port: Number(port[2]) });
       else return { ok: false, error: `${address}: use a URL, or host:port.` };
     }
     if (!name && !components.length && !endpoints.length) continue;

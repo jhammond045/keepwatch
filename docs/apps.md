@@ -91,7 +91,10 @@ filter, and show app chips next to what belongs to an app.
 An app's page shows its code (each copy with branch, last commit, a dot for uncommitted changes and a moved badge),
 then each deployment by host with its components and endpoints (network badges and monitor status), suggestions and
 recent activity. **Edit** changes aliases, description, code links and deployments, and saves a new Fleet map
-revision (it needs an owner login, like the map). Info and warning findings about an app link to its page.
+revision (it needs an owner login, like the map). The editor saves against the revision it opened: when someone
+saved the map meanwhile, the save is refused with a conflict rather than overwriting their change, so reopen the
+editor. Fields the form doesn't show (a component's folder beside its unit name, a host and port behind an endpoint
+URL) are kept. Info and warning findings about an app link to its page.
 
 ### Opening code
 
@@ -99,9 +102,15 @@ Each copy of the code has:
 
 - **T3**: opens that checkout in T3 Code, and **Open in T3 Code** opens the project.
 - **Editor**: `fleet.editor_url`, by default `vscode://vscode-remote/ssh-remote+{host}{path}`, with the Keepwatch host
-  id as `{host}`. Use an SSH alias as the host id, or another template such as `cursor://…` or `zed://…`.
+  id as `{host}`. Use an SSH alias as the host id, or another template such as `cursor://…` or `zed://…`. The
+  template is trusted configuration, so any editor scheme works except `javascript:`, `data:`, `vbscript:`, `blob:`,
+  `file:`, `about:` and `filesystem:`. `{host}` and `{path}` are URL-encoded and may only appear in the path, query
+  or fragment, never in the scheme or after `//` before the first `/`, so a host or folder name can't change which
+  site or app the link opens.
 - **Folder**: a `file://` link, only when this browser runs on that host.
-- **Path** and **SSH** copy the folder and `ssh -t host 'cd path; exec $SHELL'`.
+- **Path** and **SSH** copy the folder and `ssh -t -- 'host' 'cd '\''path'\'' && exec "$SHELL" -l'`, a login
+  shell in the folder, quoted for any path. There is no SSH command for a host id that starts with `-` or holds
+  spaces, quotes or control characters.
 
 **Links** on the app page sets this browser's own editor URL and the host it runs on; they stay in the browser.
 
