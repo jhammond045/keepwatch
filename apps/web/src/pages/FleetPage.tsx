@@ -1,4 +1,4 @@
-import { discovery as demoDiscovery, fleet as demoFleet } from '@keepwatch/fixtures/fleet';
+import { discovery as demoDiscovery, fleet as demoFleet, workloads as demoWorkloads } from '@keepwatch/fixtures/fleet';
 import type { FleetInventory, InventoryState } from '@keepwatch/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
@@ -27,6 +27,7 @@ const fallback: InventoryState = {
   revision: 0,
   editable: false,
   observations: [],
+  workloads: [],
 };
 /** The browser demo has no server to save to, so it shows the fixture read-only. */
 const browserDemo = (): InventoryState => {
@@ -35,6 +36,7 @@ const browserDemo = (): InventoryState => {
     ...fallback,
     ...demoFleet,
     observations: feed.observations,
+    workloads: demoWorkloads,
     discoveredServices: feed.services,
     discoveredApps: feed.apps,
   };
@@ -175,6 +177,7 @@ export function FleetPage() {
           ...g.members.flatMap((s) => [s.name, state.serviceNames?.[s.id]]),
         ]),
         ...d.loose.flatMap((s) => [s.name, state.serviceNames?.[s.id]]),
+        ...d.jobs.map((j) => j.name),
       ]
         .join(' ')
         .toLowerCase()
@@ -200,7 +203,7 @@ export function FleetPage() {
   }
   const tabs = (
     <div className="seg">
-      {(['Physical', 'Applications', 'Planned'] as const).map((v) => (
+      {(['Physical', 'Applications', 'Development', 'Planned'] as const).map((v) => (
         <button
           key={v}
           type="button"
@@ -361,7 +364,7 @@ export function FleetPage() {
             ) : list.length ? (
               <Directory list={list} state={state} open={open} save={save} />
             ) : (
-              <p>No matching devices.</p>
+              <p>No matching devices or workloads.</p>
             )}
           </div>
           {panel && (

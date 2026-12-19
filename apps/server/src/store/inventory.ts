@@ -6,8 +6,8 @@
 import { Database } from 'bun:sqlite';
 import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FleetInventory, FleetObservation, InventoryState } from '@keepwatch/shared';
-import { readSeed, validateInventory } from '../fleet';
+import type { FleetInventory, FleetObservation, FleetWorkload, InventoryState } from '@keepwatch/shared';
+import { readDevelopment, readSeed, validateInventory } from '../fleet';
 import { type DiscoveryFeed, readDiscovery } from './discovery';
 
 /** A save that started from an older revision than the latest. */
@@ -23,10 +23,14 @@ export interface InventoryOptions {
   seed?: string;
   /** JSON discovery feed, read on each request (`fleet.discovery`). */
   discovery?: string;
+  /** JSON development feed, read on each request (`fleet.development`). */
+  development?: string;
   /** In demo mode: the fixture document, used the same way. */
   demo?: FleetInventory;
   /** In demo mode: a fixture discovery feed, in place of the file. */
   demoDiscovery?: DiscoveryFeed;
+  /** In demo mode: fixture workloads, in place of the development feed. */
+  demoWorkloads?: FleetWorkload[];
 }
 
 export class InventoryStore {
@@ -152,6 +156,12 @@ export class InventoryStore {
       .all()
       .map((row) => ({ ...row, at: new Date(row.at).toISOString() }));
     const feed = await this.discovered(warnings);
+    let workloads = this.options.demoWorkloads ?? [];
+    if (this.options.development) {
+      const development = await readDevelopment(this.options.development);
+      workloads = development.workloads;
+      if (development.warning) warnings.push(development.warning);
+    }
     return {
       ...document,
       revision: current?.revision ?? 0,
@@ -159,6 +169,7 @@ export class InventoryStore {
       warnings,
       editable,
       observations: this.observations(),
+      workloads,
       discoveredServices: feed?.services,
       discoveredApps: feed?.apps,
     };

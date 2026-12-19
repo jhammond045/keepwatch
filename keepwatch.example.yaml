@@ -135,6 +135,7 @@ collectors:
 # fleet:
 #   inventory: ~/.config/keepwatch/inventory.yaml
 #   discovery: ~/.local/state/keepwatch/discovery.json   # see docs/discovery.md
+#   development: ~/.local/state/keepwatch/development.json
 
 # Allow Keepwatch to change the lab. Off by default; every run still needs your approval.
 # actions:

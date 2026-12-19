@@ -2,7 +2,7 @@
  * The demo lab's fleet map inventory: places, wiring, application groups and a small plan. Invented data only; the
  * device IDs are the demo lab's host IDs, plus equipment no collector sees.
  */
-import type { App, FleetInventory, FleetObservation, ServiceSummary } from '@keepwatch/shared';
+import type { App, FleetInventory, FleetObservation, FleetWorkload, ServiceSummary } from '@keepwatch/shared';
 
 const office = ['Home', 'Office'];
 const rack = ['Home', 'Garage', 'Rack'];
@@ -94,7 +94,15 @@ export const fleet: FleetInventory = {
       dependsOn: [],
       url: 'https://home.example.test',
     },
-    { id: 'dev-stack', name: 'Dev stack', host: 'devbox', project: 'devstack', services: [], dependsOn: [] },
+    {
+      id: 'dev-stack',
+      name: 'Dev stack',
+      host: 'devbox',
+      project: 'devstack',
+      services: [],
+      dependsOn: [],
+      development: true,
+    },
   ],
   serviceNames: { 'media-plex': 'Plex' },
 };
@@ -206,3 +214,10 @@ export function discovery(now = Date.now()): {
     ],
   };
 }
+
+/** Development workloads, as a local producer would report them. */
+export const workloads: FleetWorkload[] = [
+  { id: 'preview-a', host: 'devbox', name: 'Preview · riverside-cafe', state: 'running' },
+  { id: 'preview-b', host: 'devbox', name: 'Preview · harbour-physio', state: 'running' },
+  { id: 'e2e', host: 'devbox', name: 'Browser tests', state: 'queued' },
+];

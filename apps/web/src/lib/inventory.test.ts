@@ -10,6 +10,7 @@ const state: InventoryState = {
   history: [],
   warnings: [],
   observations: [],
+  workloads: [],
   devices: [
     { id: 'x', kind: 'device', location: ['R'] },
     { id: 'y', kind: 'device', location: [], via: 'x' },

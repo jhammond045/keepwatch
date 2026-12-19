@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseFleet, readSeed } from '../src/fleet';
+import { developmentMaxAgeMs, parseFleet, readDevelopment, readSeed } from '../src/fleet';
 
 test('unmanaged equipment, paths and moves need no collector', () => {
   const config = parseFleet(`devices:
@@ -56,6 +56,30 @@ test('a seed file that is missing or invalid gives a warning without its path', 
     await writeFile(file, 'devices: [{id: a}]');
     expect((await readSeed(file)).inventory?.devices[0]?.id).toBe('a');
     expect(await readSeed()).toEqual({ warnings: [] });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the development feed hides stale or invalid data and never names its path', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-dev-'));
+  try {
+    const file = join(dir, 'development.json');
+    const now = Date.parse('2026-12-01T12:00:00Z');
+    const workloads = [{ id: 'run-42', host: 'studio', name: 'Docs preview', state: 'running' }];
+    await writeFile(file, JSON.stringify({ updated: '2026-12-01T11:59:00Z', workloads }));
+    expect(await readDevelopment(file, now)).toEqual({ workloads });
+    expect(await readDevelopment(file, now + developmentMaxAgeMs)).toMatchObject({
+      workloads: [],
+      warning: expect.any(String),
+    });
+    await writeFile(
+      file,
+      JSON.stringify({ updated: '2026-12-01T11:59:00Z', workloads: [{ ...workloads[0], env: 'X=1' }] }),
+    );
+    const invalid = await readDevelopment(file, now);
+    expect(invalid.workloads).toEqual([]);
+    expect(JSON.stringify(await readDevelopment(join(dir, 'missing.json'), now))).not.toContain(dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
