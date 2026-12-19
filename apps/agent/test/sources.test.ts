@@ -25,7 +25,7 @@ import {
   smartSdaOut,
 } from './fakes';
 
-test('docker: names, images, states and published ports; never asks for command, labels or env', () => {
+test('docker: names, images, states and published ports; never asks for command, full labels or env', () => {
   const template = dockerArgv.at(-1) ?? '';
   for (const field of ['.Command', '.Labels', '.Mounts', '.Env']) expect(template).not.toContain(field);
   const containers = parseDocker(dockerOut);
@@ -204,4 +204,18 @@ test('no secrets in free text: Authorization values in full, URL credentials, se
     }),
   );
   expect(docker).toEqual([{ id: 'aaaaaaaaaaaa', name: 'web', image: 'nginx', state: 'running', ports: [] }]);
+});
+
+test('docker accepts only the two Compose identity labels and drops malformed names', () => {
+  const template = dockerArgv.at(-1) ?? '';
+  expect([...template.matchAll(/\.Label "([^"]+)"/g)].map((m) => m[1])).toEqual([
+    'com.docker.compose.project',
+    'com.docker.compose.service',
+  ]);
+  const row = { id: 'abc', name: 'sample-web-1', composeProject: 'sample', composeService: 'web' };
+  expect(parseDocker(JSON.stringify(row))[0]).toMatchObject(row);
+  expect(parseDocker(JSON.stringify({ ...row, composeProject: '', composeService: 'bad value' }))[0]).toMatchObject({
+    composeProject: undefined,
+    composeService: undefined,
+  });
 });

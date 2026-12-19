@@ -447,3 +447,17 @@ test('a disk figure the agent fills in is judged on rules.disk, and only makes t
   // A host with its own disk figure is not judged on the agent's.
   expect(withAgent({ ...guest, disk: { used: 10, total: 100 } }, agent)).toMatchObject({ status: 'ok' });
 });
+
+test('interface addresses and Compose identity reach the inventory', async () => {
+  const interfaces = [{ name: 'en0', ip: '192.0.2.9', mac: '00:11:22:33:44:AB' }];
+  const labels = { composeProject: 'sample', composeService: 'api' };
+  const report = agentReport.parse({
+    ...(await sample()),
+    interfaces,
+    containers: [{ ...labels, id: '1', name: 'custom', ports: [], state: 'running' }],
+  });
+  const part = mapAgentReports([{ report, receivedAt: now }], [], now);
+  expect(part.hosts?.[0]?.interfaces).toEqual(interfaces);
+  expect(part.services?.find((s) => s.name === 'custom')).toMatchObject(labels);
+  expect(agentReport.safeParse({ ...report, interfaces: [{ name: 'en0', ip: 'invalid' }] }).success).toBe(false);
+});

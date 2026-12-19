@@ -30,6 +30,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   key it resolved to, and runs only with the key in `actions.ssh.identity_file` and the known_hosts file in
   `actions.ssh.known_hosts_file`. Planning on SSH hosts needs an owner password (from MCP too), and read-only checks
   are capped per host and overall.
+- keepwatch-agent reports local interface names, addresses and MACs (from the OS, without running a command) and
+  each container's Docker Compose project and service. Only those two labels are read; other labels stay out.
 - TP-Link Deco collector: reads the mesh, LAN clients, WAN address and UPnP mappings over the Deco's local web
   API. Read-only.
 - Mute a finding or a whole host, for 1, 7 or 30 days or until unmuted, with an optional note. Muted findings leave
