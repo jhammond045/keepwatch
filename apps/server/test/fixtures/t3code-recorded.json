@@ -1,0 +1,1271 @@
+{
+  "note": "Recorded from a real T3 Code server (orchestration:read token, revoked after), then scrubbed: ids, names, paths, keys and dates are replaced; enums and shape are as recorded.",
+  "calls": [
+    {
+      "tool": "t3_environment_links",
+      "arguments": {},
+      "result": {
+        "environmentId": "e0000000-0000-4000-8000-000000000001",
+        "links": [
+          {
+            "environmentId": "e0000000-0000-4000-8000-000000000002",
+            "label": "studio",
+            "status": "reachable",
+            "access": "full-access",
+            "expiresAt": "2027-01-01T00:00:00.000Z",
+            "lastError": null
+          },
+          {
+            "environmentId": "e0000000-0000-4000-8000-000000000003",
+            "label": "laptop",
+            "status": "reachable",
+            "access": "full-access",
+            "expiresAt": "2027-01-01T00:00:00.000Z",
+            "lastError": null
+          }
+        ],
+        "notListed": "Environments this token cannot read are not listed."
+      }
+    },
+    {
+      "tool": "t3_environment_read",
+      "arguments": {},
+      "result": {
+        "environmentId": "e0000000-0000-4000-8000-000000000001",
+        "label": "server",
+        "serverVersion": "0.0.0",
+        "platform": {
+          "os": "linux",
+          "arch": "x64",
+          "machine": "machine-1"
+        },
+        "preferences": {
+          "newWorktreesStartFromOrigin": true,
+          "enableProviderUpdateChecks": true,
+          "backgroundActivity": {
+            "profile": "balanced"
+          },
+          "sourceControlWritingStyle": {
+            "mode": "repo_conventions",
+            "followChangeRequestTemplates": true,
+            "customInstructions": "customInstructions-1",
+            "truncated": false
+          }
+        },
+        "machine": {
+          "pressure": {
+            "memory": "none",
+            "cpu": "none",
+            "io": "none",
+            "disk": "none"
+          },
+          "cpuCount": 8,
+          "cpuUsedPercent": 12,
+          "memoryAvailableGb": 12.5,
+          "memoryTotalGb": 32.0,
+          "diskFreeGb": 200.0
+        }
+      }
+    },
+    {
+      "tool": "t3_project_list",
+      "arguments": {
+        "environmentId": "e0000000-0000-4000-8000-000000000001",
+        "limit": 200
+      },
+      "result": {
+        "projects": [
+          {
+            "id": "p0000000-0000-4000-8000-000000000001",
+            "title": "project-1",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-3/dir-4",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:01:00.000Z",
+            "updatedAt": "2026-03-01T00:01:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000002",
+            "title": "project-2",
+            "workspaceRoot": "/home/dev/dir-5",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-1",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-1.git"
+              },
+              "rootPath": "/home/dev/dir-5",
+              "displayName": "lab/repo-1",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-1"
+            },
+            "faviconPath": null,
+            "projectIcon": {
+              "kind": "emoji",
+              "emoji": "📦"
+            },
+            "defaultModelSelection": {
+              "instanceId": "instanceId-1",
+              "model": "model-1",
+              "options": [
+                {
+                  "id": "id-1",
+                  "value": "value-1"
+                },
+                {
+                  "id": "id-2",
+                  "value": "value-2"
+                },
+                {
+                  "id": "id-3",
+                  "value": "value-3"
+                }
+              ]
+            },
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [
+              {
+                "path": "/home/dev/dir-5/dir-6/dir-7",
+                "name": "name-2",
+                "discovered": true
+              }
+            ],
+            "pinnedAt": "2026-03-01T00:02:00.000Z",
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:03:00.000Z",
+            "updatedAt": "2026-03-01T00:04:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000003",
+            "title": "project-2",
+            "workspaceRoot": "/home/dev/dir-8/dir-9/dir-10/dir-5",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-1",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-1.git"
+              },
+              "rootPath": "/home/dev/dir-8/dir-9/dir-10/dir-5",
+              "displayName": "lab/repo-1",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-1"
+            },
+            "faviconPath": null,
+            "projectIcon": {
+              "kind": "emoji",
+              "emoji": "📦"
+            },
+            "defaultModelSelection": {
+              "instanceId": "instanceId-1",
+              "model": "model-1",
+              "options": [
+                {
+                  "id": "id-1",
+                  "value": "value-1"
+                },
+                {
+                  "id": "id-2",
+                  "value": "value-2"
+                },
+                {
+                  "id": "id-3",
+                  "value": "value-3"
+                }
+              ]
+            },
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [
+              {
+                "path": "/home/dev/dir-8/dir-9/dir-10/dir-5/dir-6/dir-11",
+                "name": "name-3",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-8/dir-9/dir-10/dir-5/dir-6/dir-12",
+                "name": "name-4",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-8/dir-9/dir-10/dir-5/dir-6/dir-13",
+                "name": "name-5",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-8/dir-9/dir-10/dir-5/dir-6/dir-14",
+                "name": "name-6",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-8/dir-9/dir-10/dir-5/dir-6/dir-15",
+                "name": "name-7",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-8/dir-9/dir-10/dir-5/dir-6/dir-16",
+                "name": "name-8",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-8/dir-9/dir-10/dir-5/dir-6/dir-17",
+                "name": "name-9",
+                "discovered": true
+              }
+            ],
+            "pinnedAt": "2026-03-01T00:05:00.000Z",
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:06:00.000Z",
+            "updatedAt": "2026-03-01T00:07:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000004",
+            "title": "project-2",
+            "workspaceRoot": "/home/dev/dir-8/dir-9/dir-18/dir-5",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-1",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-1.git"
+              },
+              "rootPath": "/home/dev/dir-8/dir-9/dir-18/dir-5",
+              "displayName": "lab/repo-1",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-1"
+            },
+            "faviconPath": null,
+            "projectIcon": {
+              "kind": "emoji",
+              "emoji": "📦"
+            },
+            "defaultModelSelection": {
+              "instanceId": "instanceId-1",
+              "model": "model-1",
+              "options": [
+                {
+                  "id": "id-1",
+                  "value": "value-1"
+                },
+                {
+                  "id": "id-2",
+                  "value": "value-2"
+                },
+                {
+                  "id": "id-3",
+                  "value": "value-3"
+                }
+              ]
+            },
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [
+              {
+                "path": "/home/dev/dir-8/dir-9/dir-18/dir-5/dir-6/dir-19",
+                "name": "name-10",
+                "discovered": true
+              }
+            ],
+            "pinnedAt": "2026-03-01T00:08:00.000Z",
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:09:00.000Z",
+            "updatedAt": "2026-03-01T00:08:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000005",
+            "title": "project-2",
+            "workspaceRoot": "/home/dev/dir-8/dir-9/dir-20/dir-5",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-1",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-1.git"
+              },
+              "rootPath": "/home/dev/dir-8/dir-9/dir-20/dir-5",
+              "displayName": "lab/repo-1",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-1"
+            },
+            "faviconPath": null,
+            "projectIcon": {
+              "kind": "emoji",
+              "emoji": "📦"
+            },
+            "defaultModelSelection": {
+              "instanceId": "instanceId-1",
+              "model": "model-1",
+              "options": [
+                {
+                  "id": "id-1",
+                  "value": "value-1"
+                },
+                {
+                  "id": "id-2",
+                  "value": "value-2"
+                },
+                {
+                  "id": "id-3",
+                  "value": "value-3"
+                }
+              ]
+            },
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": "2026-03-01T00:10:00.000Z",
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:11:00.000Z",
+            "updatedAt": "2026-03-01T00:10:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000006",
+            "title": "project-3",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-21/dir-22",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-2",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-2.git"
+              },
+              "rootPath": "/home/dev/dir-1/dir-2/dir-21/dir-22",
+              "displayName": "lab/repo-2",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-2"
+            },
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:12:00.000Z",
+            "updatedAt": "2026-03-01T00:12:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000007",
+            "title": "project-4",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-3/dir-23",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-3",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-3.git"
+              },
+              "rootPath": "/home/dev/dir-1/dir-2/dir-3/dir-23",
+              "displayName": "lab/repo-3",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-3"
+            },
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:13:00.000Z",
+            "updatedAt": "2026-03-01T00:13:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000008",
+            "title": "project-5",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-24",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-4",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-4.git"
+              },
+              "rootPath": "/home/dev/dir-1/dir-2/dir-24",
+              "displayName": "lab/repo-4",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-4"
+            },
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:14:00.000Z",
+            "updatedAt": "2026-03-01T00:14:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000009",
+            "title": "project-6",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-21/dir-16",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-5",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-5.git"
+              },
+              "rootPath": "/home/dev/dir-1/dir-2/dir-21/dir-16",
+              "displayName": "lab/repo-5",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-5"
+            },
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:15:00.000Z",
+            "updatedAt": "2026-03-01T00:15:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000010",
+            "title": "project-7",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-21/dir-25",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-6",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-6.git"
+              },
+              "rootPath": "/home/dev/dir-1/dir-2/dir-21/dir-25",
+              "displayName": "lab/repo-6",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-6"
+            },
+            "faviconPath": "favicon.svg",
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:16:00.000Z",
+            "updatedAt": "2026-03-01T00:16:00.000Z",
+            "deletedAt": null
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    {
+      "tool": "t3_environment_read",
+      "arguments": {
+        "environmentId": "e0000000-0000-4000-8000-000000000002"
+      },
+      "result": {
+        "environmentId": "e0000000-0000-4000-8000-000000000002",
+        "label": "studio",
+        "serverVersion": "0.0.0",
+        "platform": {
+          "os": "darwin",
+          "arch": "arm64",
+          "machine": "machine-1"
+        },
+        "preferences": {
+          "newWorktreesStartFromOrigin": true,
+          "enableProviderUpdateChecks": true,
+          "backgroundActivity": {
+            "profile": "balanced"
+          },
+          "sourceControlWritingStyle": {
+            "mode": "repo_conventions",
+            "followChangeRequestTemplates": true,
+            "customInstructions": "customInstructions-1",
+            "truncated": false
+          }
+        },
+        "machine": {
+          "pressure": {
+            "memory": "none",
+            "cpu": "none",
+            "io": "none",
+            "disk": "none"
+          },
+          "cpuCount": 8,
+          "cpuUsedPercent": 12,
+          "memoryAvailableGb": 12.5,
+          "memoryTotalGb": 32.0,
+          "diskFreeGb": 200.0
+        }
+      }
+    },
+    {
+      "tool": "t3_project_list",
+      "arguments": {
+        "environmentId": "e0000000-0000-4000-8000-000000000002",
+        "limit": 200
+      },
+      "result": {
+        "projects": [
+          {
+            "id": "p0000000-0000-4000-8000-000000000028",
+            "title": "project-24",
+            "workspaceRoot": "/dir-42/dir-43/dir-44/home/dir-6/dir-45",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:37:00.000Z",
+            "updatedAt": "2026-03-01T00:37:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000029",
+            "title": "project-25",
+            "workspaceRoot": "/dir-42/dir-43/dir-44/dir-46",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:38:00.000Z",
+            "updatedAt": "2026-03-01T00:39:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000030",
+            "title": "project-24",
+            "workspaceRoot": "/dir-42/dir-43/dir-44/dir-46/dir-6/dir-45",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:40:00.000Z",
+            "updatedAt": "2026-03-01T00:40:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000031",
+            "title": "project-26",
+            "workspaceRoot": "/Users/dev/dir-8/dir-47/dir-18/dir-5",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-1",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-1.git"
+              },
+              "rootPath": "/Users/dev/dir-8/dir-47/dir-18/dir-5",
+              "displayName": "lab/repo-1",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-1"
+            },
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [
+              {
+                "path": "/Users/dev/dir-8/dir-47/dir-18/dir-5/dir-6/dir-19",
+                "name": "name-10",
+                "discovered": true
+              }
+            ],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:41:00.000Z",
+            "updatedAt": "2026-03-01T00:41:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000032",
+            "title": "project-27",
+            "workspaceRoot": "/dir-42/dir-43/dir-44/home/dir-6/dir-48",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:42:00.000Z",
+            "updatedAt": "2026-03-01T00:42:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000033",
+            "title": "project-28",
+            "workspaceRoot": "/dir-42/dir-43/dir-44/dir-49",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:43:00.000Z",
+            "updatedAt": "2026-03-01T00:44:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000034",
+            "title": "project-10",
+            "workspaceRoot": "/Users/dev/dir-1/dir-2/dir-26",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:45:00.000Z",
+            "updatedAt": "2026-03-01T00:45:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000035",
+            "title": "project-29",
+            "workspaceRoot": "/Users/dev/dir-1/dir-2/dir-3/dir-50",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [
+              {
+                "path": "/Users/dev/dir-1/dir-2/dir-3/dir-50/dir-51",
+                "name": "name-26",
+                "discovered": true
+              }
+            ],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:46:00.000Z",
+            "updatedAt": "2026-03-01T00:46:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000036",
+            "title": "project-30",
+            "workspaceRoot": "/Users/dev/.t3/dir-6/dir-52",
+            "repositoryIdentity": null,
+            "faviconPath": "favicon.svg",
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:47:00.000Z",
+            "updatedAt": "2026-03-01T00:47:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000037",
+            "title": "project-31",
+            "workspaceRoot": "/Users/dev/dir-53",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-15",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-15.git"
+              },
+              "rootPath": "/Users/dev/dir-53",
+              "displayName": "lab/repo-15",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-15"
+            },
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:48:00.000Z",
+            "updatedAt": "2026-03-01T00:48:00.000Z",
+            "deletedAt": null
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    {
+      "tool": "t3_environment_read",
+      "arguments": {
+        "environmentId": "e0000000-0000-4000-8000-000000000003"
+      },
+      "result": {
+        "environmentId": "e0000000-0000-4000-8000-000000000003",
+        "label": "laptop",
+        "serverVersion": "0.0.0",
+        "platform": {
+          "os": "linux",
+          "arch": "x64",
+          "machine": "machine-1"
+        },
+        "preferences": {
+          "newWorktreesStartFromOrigin": true,
+          "enableProviderUpdateChecks": true,
+          "backgroundActivity": {
+            "profile": "balanced"
+          },
+          "sourceControlWritingStyle": {
+            "mode": "repo_conventions",
+            "followChangeRequestTemplates": true,
+            "customInstructions": "customInstructions-1",
+            "truncated": false
+          }
+        },
+        "machine": {
+          "pressure": {
+            "memory": "none",
+            "cpu": "none",
+            "io": "none",
+            "disk": "none"
+          },
+          "cpuCount": 8,
+          "cpuUsedPercent": 12,
+          "memoryAvailableGb": 12.5,
+          "memoryTotalGb": 32.0,
+          "diskFreeGb": 200.0
+        }
+      }
+    },
+    {
+      "tool": "t3_project_list",
+      "arguments": {
+        "environmentId": "e0000000-0000-4000-8000-000000000003",
+        "limit": 200
+      },
+      "result": {
+        "projects": [
+          {
+            "id": "p0000000-0000-4000-8000-000000000045",
+            "title": "project-38",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-75",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:58:00.000Z",
+            "updatedAt": "2026-03-01T00:58:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000046",
+            "title": "project-39",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-3/dir-23",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-3",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-3.git"
+              },
+              "rootPath": "/home/dev/dir-1/dir-2/dir-3/dir-23",
+              "displayName": "lab/repo-3",
+              "provider": "github",
+              "owner": "lab",
+              "name": "repo-3"
+            },
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T00:59:00.000Z",
+            "updatedAt": "2026-03-01T00:59:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000047",
+            "title": "project-40",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-76",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-77",
+                "name": "name-49",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-78",
+                "name": "name-50",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-79",
+                "name": "name-51",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-80",
+                "name": "name-52",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-81/dir-82",
+                "name": "name-53",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-83",
+                "name": "name-54",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-82",
+                "name": "name-53",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-84/dir-85",
+                "name": "name-55",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-86",
+                "name": "name-56",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-87",
+                "name": "name-57",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-76",
+                "name": "name-58",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-88",
+                "name": "name-59",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-89",
+                "name": "name-60",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-90",
+                "name": "name-61",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-91",
+                "name": "name-62",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-92",
+                "name": "name-63",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-93",
+                "name": "name-64",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-94",
+                "name": "name-65",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-95",
+                "name": "name-66",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-96",
+                "name": "name-67",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-97",
+                "name": "name-68",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-98",
+                "name": "name-69",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-99",
+                "name": "name-70",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-100",
+                "name": "name-71",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-101",
+                "name": "name-72",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-102",
+                "name": "name-73",
+                "discovered": true
+              }
+            ],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T01:00:00.000Z",
+            "updatedAt": "2026-03-01T01:01:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000048",
+            "title": "project-11",
+            "workspaceRoot": "/home/dev/.t3/dir-27",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": {
+              "kind": "lucide",
+              "name": "name-15",
+              "color": "gray"
+            },
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T01:02:00.000Z",
+            "updatedAt": "2026-03-01T01:03:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000049",
+            "title": "project-41",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-76/dir-87",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-19",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-19.git"
+              },
+              "rootPath": "/home/dev/dir-1/dir-2/dir-76/dir-87",
+              "displayName": "lab/repo-19",
+              "provider": "unknown",
+              "owner": "lab",
+              "name": "repo-19"
+            },
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T01:04:00.000Z",
+            "updatedAt": "2026-03-01T01:04:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000050",
+            "title": "project-21",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-3/dir-39",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T01:05:00.000Z",
+            "updatedAt": "2026-03-01T01:05:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000051",
+            "title": "project-42",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-3/dir-58",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T01:06:00.000Z",
+            "updatedAt": "2026-03-01T01:06:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000052",
+            "title": "project-32",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-3",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-50",
+                "name": "name-28",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-54/dir-55",
+                "name": "name-29",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-56",
+                "name": "name-31",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-57",
+                "name": "name-32",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-58",
+                "name": "name-33",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-23",
+                "name": "name-12",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-59",
+                "name": "name-34",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-60",
+                "name": "name-35",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-61",
+                "name": "name-36",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-63",
+                "name": "name-38",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-64",
+                "name": "name-39",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-65",
+                "name": "name-40",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-66",
+                "name": "name-41",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-67",
+                "name": "name-42",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-68",
+                "name": "name-43",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-69",
+                "name": "name-44",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-70",
+                "name": "name-45",
+                "discovered": true
+              },
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-3/dir-71",
+                "name": "name-46",
+                "discovered": true
+              }
+            ],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T01:07:00.000Z",
+            "updatedAt": "2026-03-01T01:07:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000053",
+            "title": "project-43",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-76/dir-101",
+            "repositoryIdentity": {
+              "canonicalKey": "git.example.test/lab/repo-20",
+              "locator": {
+                "source": "git-remote",
+                "remoteName": "origin",
+                "remoteUrl": "https://git.example.test/lab/repo-20.git"
+              },
+              "rootPath": "/home/dev/dir-1/dir-2/dir-76/dir-101",
+              "displayName": "lab/repo-20",
+              "provider": "unknown",
+              "owner": "lab",
+              "name": "repo-20"
+            },
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T01:08:00.000Z",
+            "updatedAt": "2026-03-01T01:08:00.000Z",
+            "deletedAt": null
+          },
+          {
+            "id": "p0000000-0000-4000-8000-000000000054",
+            "title": "project-44",
+            "workspaceRoot": "/home/dev/dir-1/dir-2/dir-76/dir-84",
+            "repositoryIdentity": null,
+            "faviconPath": null,
+            "projectIcon": null,
+            "defaultModelSelection": null,
+            "defaultThreadEnvMode": null,
+            "autoPull": false,
+            "scripts": [],
+            "trackedFolders": [
+              {
+                "path": "/home/dev/dir-1/dir-2/dir-76/dir-84/dir-85",
+                "name": "name-55",
+                "discovered": true
+              }
+            ],
+            "pinnedAt": null,
+            "archivedAt": null,
+            "createdAt": "2026-03-01T01:09:00.000Z",
+            "updatedAt": "2026-03-01T01:09:00.000Z",
+            "deletedAt": null
+          }
+        ],
+        "nextCursor": null
+      }
+    }
+  ]
+}

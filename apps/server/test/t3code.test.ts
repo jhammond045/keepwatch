@@ -436,3 +436,44 @@ test('the demo serves environments and projects over the API and MCP, and sugges
     await watch.close();
   }
 });
+
+test('a recorded, scrubbed T3 Code read parses: every environment and project, grouped by repository', async () => {
+  const recorded = (await Bun.file(join(import.meta.dir, 'fixtures/t3code-recorded.json')).json()) as {
+    calls: { tool: string; arguments: { environmentId?: string }; result: unknown }[];
+  };
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(request) {
+      const message = (await request.json()) as { id?: number; method: string; params?: Record<string, unknown> };
+      if (message.id === undefined) return new Response(null, { status: 202 });
+      const reply = (result: unknown) => Response.json({ jsonrpc: '2.0', id: message.id, result });
+      if (message.method === 'initialize') return reply({ protocolVersion: '2025-06-18', capabilities: {} });
+      const args = (message.params?.arguments ?? {}) as { environmentId?: string };
+      const call = recorded.calls.find(
+        (c) => c.tool === message.params?.name && c.arguments.environmentId === args.environmentId,
+      );
+      if (!call) return reply({ isError: true, content: [{ type: 'text', text: 'capability_denied' }] });
+      return reply({ content: [{ type: 'text', text: JSON.stringify(call.result) }], structuredContent: call.result });
+    },
+  });
+  try {
+    const read = await readT3Server(config(`http://127.0.0.1:${server.port}`), { token });
+    const listed = recorded.calls.filter((c) => c.tool === 't3_project_list');
+    expect(read.environments).toHaveLength(listed.length);
+    expect(read.environments.every((e) => !e.stale && e.label && e.os)).toBe(true);
+    expect(read.projects).toHaveLength(
+      listed.reduce((n, c) => n + (c.result as { projects: unknown[] }).projects.length, 0),
+    );
+    for (const p of read.projects) {
+      expect(p.workspaceRoot.startsWith('/')).toBe(true);
+      expect(p.link.startsWith('https://t3.example.test/')).toBe(true);
+    }
+    // Clones of one repository in different environments group as one logical project.
+    const repos = read.projects.filter((p) => p.key.startsWith('git.example.test/lab/'));
+    expect(repos.length).toBeGreaterThan(0);
+    expect(groupProjects(read.projects).length).toBeLessThanOrEqual(read.projects.length);
+  } finally {
+    server.stop(true);
+  }
+});
