@@ -475,6 +475,8 @@ export interface ApiRoutes {
   'GET /api/mutes': MutesView;
   'POST /api/mutes': Mute;
   'GET /api/inventory': import('./fleet').InventoryState;
+  'GET /api/fleet/apps': import('./fleet').FleetAppsState;
+  'GET /api/fleet/apps/:id': import('./fleet').FleetAppView;
   'GET /api/t3/environments': Pick<import('./t3').T3View, 'servers' | 'environments'>;
   'GET /api/t3/projects': Pick<import('./t3').T3View, 'projects'>;
   'GET /api/inventory/history/:revision': import('./fleet').FleetInventory;

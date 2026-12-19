@@ -122,11 +122,12 @@ applications:
   every prefix is a filter; leave it empty when unknown. `via` names one primary upstream device and `medium` labels
   that link. Don't infer physical links from reachability. `sources` lists other IDs for the same device, such as a
   second collector's host ID; an ID belongs to one device only.
-- **Applications.** Each has a unique `id`, a `name` and a `host`. Services match only on that host. Set `project` to
-  follow a Compose project (keepwatch-agent reports it), `exclude` for exceptions and `services` for other members by
-  name. `dependsOn` lists the application IDs it needs. An existing Keepwatch app matches by ID or by name on the same
-  host; `appId` picks one explicitly and `url` overrides its address. Split distributed parts into separate
-  applications joined by `dependsOn`.
+- **Applications.** Each has a unique `id`, a `name` and a `host` (its home). Set `project` to follow a Compose
+  project on that host (keepwatch-agent reports it), `exclude` for exceptions and `services` for other members by
+  name. `dependsOn` lists the application IDs it needs. An existing Keepwatch app matches by ID or by name; `appId`
+  picks one explicitly and `url` overrides its address. An app can span hosts: `deployments` lists where it runs
+  (units, containers, Compose projects, deploy and data folders on any host, plus its endpoints), and `code` links its
+  repos and T3 Code projects. `aliases` and `description` help search. See [Apps](apps.md).
 - **Links** are extra named connections (`from`, `to`, `label`), such as a backup path or a VPN.
 - **Locations** lists places that have no device yet.
 - **Plans.** `planned: true` marks a future device, application or link. For an existing device, `plan` overrides only

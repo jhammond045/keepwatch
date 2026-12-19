@@ -230,6 +230,7 @@ header. Codex, stdio, tokens and the full tool list are in [docs/mcp.md](docs/mc
 - [Daily security scans](docs/security-scans.md) cover Linux hosts, app dependencies and running Docker images.
 - [Securing Keepwatch](docs/security.md) covers login, sessions, tokens and approvals.
 - [Fleet map](docs/fleet-map.md): locations, wiring, application groups and plans.
+- [Apps](docs/apps.md): apps across hosts, their code, deployments and endpoints.
 - [MCP](docs/mcp.md): connect Claude or Codex.
 - [keepwatch-agent](apps/agent/README.md): the optional agent for Linux and macOS hosts. Running it as root from an
   earlier release? See [Upgrading a root install](apps/agent/README.md#upgrading-a-root-install-from-010) first.

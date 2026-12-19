@@ -35,9 +35,50 @@ export interface FleetDevice {
   note?: string;
 }
 
+/** A runtime piece of an app on one host. `name` names a Compose project, unit or container; `path` a folder. */
+export interface FleetComponent {
+  kind: 'compose' | 'unit' | 'container' | 'deploy' | 'data';
+  host: string;
+  name?: string;
+  path?: string;
+}
+
+/** Where an app answers: a URL, or a port on a host, on one network. */
+export interface FleetEndpoint {
+  url?: string;
+  host?: string;
+  port?: number;
+  network: 'public' | 'tailnet' | 'lan';
+  /** The launcher app or uptime monitor that checks it (its id). */
+  monitor?: string;
+  /** The reverse-proxy route that serves it, e.g. its virtual host. */
+  proxy?: string;
+}
+
+/** One running copy of an app: `prod`, `staging`, `dev`. Its components may sit on any number of hosts. */
+export interface FleetDeployment {
+  name: string;
+  components: FleetComponent[];
+  endpoints: FleetEndpoint[];
+}
+
+/**
+ * Where an app's code lives. A T3 Code project by its logical key (all checkouts) or by environment and project id
+ * (one checkout), or a folder on a host. The identity fields let Keepwatch follow a folder when it moves; they are
+ * filled in when the link is first resolved or accepted from a suggestion.
+ */
+export type FleetCodeLink = { role: 'source' | 'deploy' | 'data' } & (
+  | { kind: 't3-project'; key?: string; environmentId?: string; projectId?: string }
+  | { kind: 'directory'; host: string; path: string; rootCommit?: string; remote?: string; marker?: string }
+);
+
 export interface FleetApplication {
   id: string;
   name: string;
+  /** Other names people and agents use for it, matched by search and suggestions. */
+  aliases?: string[];
+  description?: string;
+  /** Where it runs when it has no deployments, and where single-host services are matched. */
   host: string;
   /** Follow this Compose project on the host; `exclude` lists exceptions and `services` adds others. */
   project?: string;
@@ -53,6 +94,8 @@ export interface FleetApplication {
   planned?: boolean;
   url?: string;
   note?: string;
+  deployments?: FleetDeployment[];
+  code?: FleetCodeLink[];
 }
 
 /** A named connection that isn't a device's primary uplink (a backup link, a VPN). */
@@ -211,4 +254,107 @@ export interface HostInventory {
    * the current roots. Only with the `t3code` connector.
    */
   suggestedRoots?: string[];
+}
+
+/** One place an app's code was found: a folder an agent reported, or a T3 Code checkout, or both. */
+export interface AppCodeCopy {
+  hostId?: string;
+  path: string;
+  /** The copy the link follows when there are several. */
+  primary?: boolean;
+  branch?: string;
+  lastCommit?: string;
+  dirty?: boolean;
+  rootCommit?: string;
+  remote?: string;
+  marker?: string;
+  /** The T3 Code checkout at this folder, if any. */
+  t3?: { environmentId: string; projectId: string; title: string; checkoutLink: string };
+}
+
+export interface AppCodeView {
+  /** Position in the application's `code` list. */
+  index: number;
+  role: 'source' | 'deploy' | 'data';
+  kind: 't3-project' | 'directory';
+  /**
+   * `ok`: found where expected. `moved`: followed to a new folder or host. `copies`: found in several places.
+   * `missing`: gone everywhere for over an hour. `unknown`: no agent or T3 Code read covers it.
+   */
+  state: 'ok' | 'moved' | 'copies' | 'missing' | 'unknown';
+  /** What the owner wrote: folder and host, or the T3 Code key. */
+  label: string;
+  copies: AppCodeCopy[];
+  /** The T3 Code logical project, when there is one. */
+  t3?: { key: string; title: string; link: string };
+  /** The last move, for 24 h. */
+  moved?: { from: string; to: string; at: string };
+  /** ISO 8601: since when it is gone. */
+  goneSince?: string;
+}
+
+export interface AppComponentView {
+  kind: FleetComponent['kind'];
+  hostId: string;
+  name?: string;
+  path?: string;
+  /** Running, active, failed, missing... `missing`: an agent reports the host and doesn't see it. */
+  state?: string;
+  /** How it was found: written in the app, or matched by folder or name. */
+  match: 'authored' | 'path' | 'name';
+  /** Service ids (Services page) it matched. */
+  services?: string[];
+}
+
+export interface AppEndpointView extends FleetEndpoint {
+  /** The monitor's or launcher app's status. */
+  status?: import('./types').Status;
+  monitorName?: string;
+}
+
+export interface AppDeploymentView {
+  name: string;
+  hosts: { hostId: string; components: AppComponentView[] }[];
+  endpoints: AppEndpointView[];
+}
+
+export interface AppEvent {
+  at: string;
+  appId: string;
+  kind: 'moved' | 'missing' | 'found';
+  /** Short text: "source moved from devbox:/src/a to devbox:/src/b". */
+  text: string;
+}
+
+/** `GET /api/fleet/apps`: a fleet application with its code, deployments and monitors resolved. */
+export interface FleetAppView {
+  id: string;
+  name: string;
+  aliases: string[];
+  description?: string;
+  code: AppCodeView[];
+  deployments: AppDeploymentView[];
+  /** The launcher app linked to it (by `appId`, id or name), with its URLs and status. */
+  appId?: string;
+  status?: import('./types').Status;
+  events: AppEvent[];
+}
+
+/**
+ * A link Keepwatch thinks belongs to an app: a unit or container under a code folder, or a T3 Code project or repo
+ * whose name matches an app or alias. Accepting it adds it to the inventory; ignoring it lists its id in `ignored`.
+ */
+export type AppSuggestionLink = {
+  /** Stable: `suggest:<hash>`. */
+  id: string;
+  /** The app it would join; unset for "new app". */
+  appId?: string;
+  reason: string;
+} & ({ kind: 'component'; component: FleetComponent } | { kind: 'code'; code: FleetCodeLink; title: string });
+
+export interface FleetAppsState {
+  apps: FleetAppView[];
+  suggestions: AppSuggestionLink[];
+  /** Units and containers on hosts with an agent that no app claims, by host. */
+  unattributed: { hostId: string; units: string[]; services: string[] }[];
 }

@@ -8,7 +8,10 @@ import { InventoryConflict } from './store/inventory';
 import type { Keepwatch } from './store/snapshot';
 
 /** Mounted behind the owner session and request origin checks, never on MCP. `editable` as for inventory saves. */
-export function inventoryReviews(watch: Pick<Keepwatch, 'assistantStore' | 'inventory'>, editable: boolean) {
+export function inventoryReviews(
+  watch: Pick<Keepwatch, 'assistantStore' | 'inventory'> & { inventoryChanged?: () => void },
+  editable: boolean,
+) {
   const api = new Hono();
   const assistant = watch.assistantStore;
   api.use('*', async (c, next) => {
@@ -32,6 +35,7 @@ export function inventoryReviews(watch: Pick<Keepwatch, 'assistantStore' | 'inve
       return c.json({ error: 'Could not apply proposal' }, 400);
     }
     assistant.dismissInventory(proposal.id);
+    watch.inventoryChanged?.();
     return c.json({ ok: true });
   });
   return api;
