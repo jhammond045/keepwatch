@@ -238,8 +238,23 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   });
   // Paths and unit names: shown only behind the owner login, like the rest of the API.
   api.get('/api/hosts/:id/inventory', (c) => {
-    const [inventory] = watch.inventory.hostInventories(c.req.param('id'));
+    const inventory = watch.hostInventory(c.req.param('id'));
     return inventory ? c.json(inventory satisfies ApiRoutes['GET /api/hosts/:id/inventory']) : c.json(notFound, 404);
+  });
+  // T3 Code inventory: environments and projects only, never threads.
+  api.get('/api/t3/environments', (c) =>
+    c.json({
+      servers: watch.t3.serverStatus(),
+      environments: watch.t3.environments(watch.read().details),
+    } satisfies ApiRoutes['GET /api/t3/environments']),
+  );
+  api.get('/api/t3/projects', (c) => {
+    const env = c.req.query('environment');
+    const projects = watch.t3
+      .logical()
+      .map((p) => ({ ...p, checkouts: p.checkouts.filter((x) => !env || x.environmentId === env) }))
+      .filter((p) => p.checkouts.length);
+    return c.json({ projects } satisfies ApiRoutes['GET /api/t3/projects']);
   });
   api.get('/api/services', (c) => c.json(watch.read().services));
   api.get('/api/apps', (c) => c.json(watch.read().apps));

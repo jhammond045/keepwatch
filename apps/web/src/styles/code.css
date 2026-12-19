@@ -19,6 +19,11 @@
   text-align: right;
   overflow-wrap: anywhere;
 }
+.kw-roots-line {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 .kw-dirty {
   display: inline-block;
   width: 7px;

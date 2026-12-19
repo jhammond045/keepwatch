@@ -33,6 +33,8 @@ export const mcpTools = {
   'hosts.get': 'read',
   'metrics.query': 'read',
   'apps.search': 'read',
+  't3.environments': 'read',
+  't3.projects': 'read',
   'monitors.list': 'read',
   'backups.list': 'read',
   'findings.list': 'read',

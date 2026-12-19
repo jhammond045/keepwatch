@@ -11,6 +11,7 @@ import {
   fleet as demoFleet,
   fleetProposal as demoFleetProposal,
   hostInventories as demoHostInventories,
+  t3Read as demoT3Read,
   workloads as demoWorkloads,
   wyze as demoWyze,
 } from '@keepwatch/fixtures/fleet';
@@ -62,6 +63,7 @@ import { proxmoxFirewallCollector } from '../collectors/proxmox-firewall';
 import { proxmoxLogsCollector } from '../collectors/proxmox-logs';
 import { Scheduler } from '../collectors/scheduler';
 import { synologyCollector } from '../collectors/synology';
+import { suggestedRoots, T3State, t3codeCollector } from '../collectors/t3code';
 import { tplinkCollector } from '../collectors/tplink';
 import type { Collection, Collector } from '../collectors/types';
 import type { AppInput, AppPatch, Config } from '../config';
@@ -230,6 +232,8 @@ export class Keepwatch {
   private readonly notifies: boolean;
   /** Latest keepwatch-agent report per host, filled by `POST /api/agent/report`. */
   readonly agentInbox: AgentInbox;
+  /** T3 Code environments and projects (`t3code`), the last good read per server. */
+  readonly t3: T3State;
 
   constructor(
     readonly config: Config,
@@ -263,6 +267,20 @@ export class Keepwatch {
           },
     );
     this.sessions = this.history;
+    const inventory = this.inventory;
+    this.t3 =
+      config.mode === 'demo'
+        ? new T3State(
+            [{ id: 't3', url: 'https://t3.example.test', token_file: '', hosts: {}, grouping: 'repository' }],
+            {
+              load: () => [demoT3Read()],
+              save: () => {},
+            },
+          )
+        : new T3State(config.t3code.servers, {
+            load: () => inventory.t3Reads(),
+            save: (read) => inventory.saveT3Read(read),
+          });
     this.logStore = new LogStore(dataDir, option.memory, history.log_lines, history.logs / DAY);
     // One report per half server interval per host.
     this.agentInbox = new AgentInbox(config.collectors.keepwatch_agent.interval * 500, (host, inventory, at) =>
@@ -382,6 +400,8 @@ export class Keepwatch {
         );
       }
       if (probe.enabled) enabled.push(probeCollector(probe));
+      if (config.t3code.servers.length)
+        enabled.push(t3codeCollector(config.t3code.servers, this.t3, { intervalSeconds: config.t3code.interval }));
       if (agents.enabled) enabled.push(agentsCollector(agents));
       if (keepwatch_agent.enabled)
         enabled.push(
@@ -406,6 +426,7 @@ export class Keepwatch {
         ['probe', 'Outside probe', probe],
         ['agents', 'Agents', agents],
         ['agent', 'Keepwatch agents', keepwatch_agent],
+        ['t3code', 'T3 Code', { enabled: config.t3code.servers.length > 0, interval: config.t3code.interval }],
       ] as const) {
         this.statuses.set(id, {
           id,
@@ -460,6 +481,29 @@ export class Keepwatch {
 
   host(id: string) {
     return this.snapshot.details.find((host) => host.id === id);
+  }
+
+  /**
+   * A host's agent inventory, with the folders to add to its scan roots so it finds the T3 Code projects there
+   * (when an environment matches the host).
+   */
+  hostInventory(id: string) {
+    const [inventory] = this.inventory.hostInventories(id);
+    if (!inventory) return;
+    const envs = new Set(
+      this.t3
+        .environments(this.snapshot.details)
+        .filter((env) => env.hostId === id)
+        .map((env) => env.environmentId),
+    );
+    const roots = suggestedRoots(
+      inventory.roots,
+      this.t3
+        .projects()
+        .filter((p) => envs.has(p.environmentId))
+        .map((p) => p.workspaceRoot),
+    );
+    return roots.length && inventory.roots ? { ...inventory, suggestedRoots: roots } : inventory;
   }
 
   network(): NetworkView {
@@ -1067,6 +1111,7 @@ export class Keepwatch {
             series: (id, metric, step, count) => this.liveSeries(metricSources(id, links), metric, step, count, at),
           }),
           ...networkFindings(network, this.blockedBaseline(network, at)),
+          ...this.t3.findings(now.getTime()),
         ],
         generatedAt,
         collected,

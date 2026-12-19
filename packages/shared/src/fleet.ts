@@ -207,4 +207,9 @@ export interface HostInventory {
   locations?: HostLocation[];
   truncated?: boolean;
   skipped?: { source: 'units' | 'locations' | 'git'; reason: string }[];
+  /**
+   * Folders to add to the agent's `inventory.locations.roots`: where T3 Code projects on this host live outside
+   * the current roots. Only with the `t3code` connector.
+   */
+  suggestedRoots?: string[];
 }
