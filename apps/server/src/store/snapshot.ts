@@ -27,6 +27,7 @@ import type {
   BackupsView,
   CollectorStatus,
   Drift,
+  FleetAppsState,
   HistoryMetric,
   HistoryRange,
   HostDetail,
@@ -46,6 +47,7 @@ import { ActionEngine } from '../actions/engine';
 import { runbooks } from '../actions/runbooks';
 import { cloudRunbooks, formatBytes } from '../actions/runbooks/cloud';
 import { powerScheduleRunbook } from '../actions/runbooks/power';
+import { type AppModelInput, resolveApps } from '../app-model';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
 import { Assistant } from '../assistant';
 import { CloudBackup } from '../cloud';
@@ -119,6 +121,8 @@ type Snapshot = {
   findings: ApiRoutes['GET /api/findings'];
   collectors: CollectorStatus[];
   mutes: MutesView;
+  /** Fleet applications with their code, deployments and suggestions resolved (app-model.ts). */
+  fleetApps: FleetAppsState;
   metricIds?: Map<string, string>;
   /** Host id → the other ids paired with it (a Beszel system's for a Proxmox guest), for its agent history. */
   aliases?: Map<string, string[]>;
@@ -483,6 +487,31 @@ export class Keepwatch {
     return this.snapshot.details.find((host) => host.id === id);
   }
 
+  /** A saved inventory revision changes apps: rebuild now rather than on the next collector run. */
+  inventoryChanged() {
+    this.publish(new Date());
+  }
+
+  /** Resolves apps against agent inventories and T3 Code; link state and move events go to inventory.db. */
+  private resolveApps(input: Pick<AppModelInput, 'services' | 'apps' | 'monitors'>, details: HostDetail[], now: Date) {
+    try {
+      return resolveApps(
+        {
+          ...input,
+          inventory: this.inventory.document(),
+          hosts: this.inventory.hostInventories(),
+          t3Projects: this.t3.projects(),
+          t3Environments: this.t3.environments(details),
+          now: now.getTime(),
+        },
+        this.inventory,
+      );
+    } catch {
+      // A bad stored row must never stop the snapshot.
+      return { apps: [], suggestions: [], unattributed: [], findings: [] };
+    }
+  }
+
   /**
    * A host's agent inventory, with the folders to add to its scan roots so it finds the T3 Code projects there
    * (when an environment matches the host).
@@ -811,6 +840,7 @@ export class Keepwatch {
       if (area === 'hosts') return differs('details');
       // Mutes travel with findings: a mute on a cleared finding or a quiet host changes no finding.
       if (area === 'findings') return differs('findings') || differs('mutes');
+      if (area === 'apps') return differs('apps') || differs('fleetApps');
       return differs(area);
     });
     this.snapshot = after;
@@ -933,6 +963,7 @@ export class Keepwatch {
         collectors,
       } = demoSnapshot(this.set);
       const apps = mergeApps(this.configured, fixture, this.history, []);
+      const { findings: _appFindings, ...fleetApps } = this.resolveApps({ services, apps, monitors }, details, now);
       const { on, jobs } = this.demoCloud;
       const withCloud = (item: BackupItem): BackupItem => ({ ...item, cloud: on.get(item.id) ?? item.cloud });
       const items = backups.items.map(withCloud);
@@ -952,6 +983,7 @@ export class Keepwatch {
         findings,
         collectors,
         mutes: { mutes: [], findings: [] },
+        fleetApps,
       };
     }
 
@@ -1084,9 +1116,11 @@ export class Keepwatch {
         return known.length && known.length === gaps.length ? [[item.id, Math.min(...known)]] : [];
       }),
     );
+    const { findings: appFindings, ...fleetApps } = this.resolveApps({ services, apps, monitors }, details, now);
     const findings = this.history
       .dateFindings(
         [
+          ...appFindings,
           ...ruleFindings(details, monitors, backups.items, this.config.rules.disk),
           ...(this.securityChecks?.findings(hosts, now) ?? []),
           // Rising bad sectors compare against the daily value about a week ago.
@@ -1145,6 +1179,7 @@ export class Keepwatch {
       findings,
       collectors: [...this.statuses.values()],
       mutes: { mutes: [], findings: [] },
+      fleetApps,
       metricIds,
       aliases,
     };

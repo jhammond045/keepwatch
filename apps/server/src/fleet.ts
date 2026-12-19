@@ -31,9 +31,71 @@ const mappedDevice = device.extend({
     .extend({ location: z.array(label).max(12).optional() })
     .optional(),
 });
+const webUrl = z.httpUrl().refine((s) => {
+  const u = new URL(s);
+  return !u.username && !u.password;
+});
+/** An absolute folder: no `..`, newline or NUL. */
+const folder = z
+  .string()
+  .max(512)
+  .regex(/^\/[^\0\r\n]*$/)
+  .refine((value) => !value.split('/').includes('..'));
+const component = z
+  .strictObject({
+    kind: z.enum(['compose', 'unit', 'container', 'deploy', 'data']),
+    host: id,
+    name: label.optional(),
+    path: folder.optional(),
+  })
+  .refine(
+    (c) => (c.kind === 'deploy' || c.kind === 'data' ? c.path : c.name),
+    'Name the component, or give its folder',
+  );
+const endpoint = z
+  .strictObject({
+    url: webUrl.optional(),
+    host: id.optional(),
+    port: z.number().int().min(1).max(65535).optional(),
+    network: z.enum(['public', 'tailnet', 'lan']),
+    monitor: label.optional(),
+    proxy: label.optional(),
+  })
+  .refine((e) => e.url || (e.host && e.port), 'Give a URL, or a host and port');
+const deployment = z.strictObject({
+  name: label,
+  components: z.array(component).max(50).default([]),
+  endpoints: z.array(endpoint).max(50).default([]),
+});
+const role = z.enum(['source', 'deploy', 'data']);
+const codeLink = z.union([
+  z
+    .strictObject({
+      role,
+      kind: z.literal('t3-project'),
+      key: label.optional(),
+      environmentId: label.optional(),
+      projectId: label.optional(),
+    })
+    .refine((c) => c.key || (c.environmentId && c.projectId), 'Give a key, or an environment and project id'),
+  z.strictObject({
+    role,
+    kind: z.literal('directory'),
+    host: id,
+    path: folder,
+    rootCommit: z
+      .string()
+      .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/)
+      .optional(),
+    remote: label.optional(),
+    marker: id.optional(),
+  }),
+]);
 const application = z.strictObject({
   id,
   name: label,
+  aliases: z.array(label).max(20).optional(),
+  description: z.string().max(400).optional(),
   host: id,
   project: label.optional(),
   exclude: z.array(label).optional(),
@@ -43,14 +105,10 @@ const application = z.strictObject({
   dependsOn: z.array(id).default([]),
   development: z.boolean().optional(),
   planned: z.boolean().optional(),
-  url: z
-    .httpUrl()
-    .refine((s) => {
-      const u = new URL(s);
-      return !u.username && !u.password;
-    })
-    .optional(),
+  url: webUrl.optional(),
   note: z.string().max(800).optional(),
+  deployments: z.array(deployment).max(10).optional(),
+  code: z.array(codeLink).max(20).optional(),
 });
 const schema = z.strictObject({
   serviceNames: z.record(label, label).optional(),
@@ -105,6 +163,8 @@ export function validateInventory(value: unknown): FleetInventory {
       a.dependsOn.some((dep) => dep === a.id || !apps.has(dep))
     )
       throw Error(`Invalid reference for ${a.id}`);
+    const names = (a.deployments ?? []).map((d) => d.name);
+    if (new Set(names).size !== names.length) throw Error(`Duplicate deployment for ${a.id}`);
   }
   return inventory;
 }
