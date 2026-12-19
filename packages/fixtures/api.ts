@@ -52,6 +52,15 @@ const kindOf = (k: string): HostKind =>
 
 const series = (values: number[], stepSeconds: number) => ({ stepSeconds, values });
 
+/** What keepwatch-agent reports for the demo hosts that run it. Documentation MACs only. */
+const agentInterfaces: Record<string, HostSummary['interfaces']> = {
+  devbox: [
+    { name: 'eth0', ip: '192.168.20.81', mac: '02:00:5E:10:00:81' },
+    { name: 'tailscale0', ip: '100.64.0.81' },
+  ],
+  edge: [{ name: 'eth0', ip: '192.168.20.219', mac: '02:00:5E:10:02:19' }],
+};
+
 const hostSummary = (h: RawHost, lab: Lab): HostSummary => {
   const hist = (lab.history as Record<string, { ram: number[]; disk: number[] }>)[h.id];
   const ram = h.ram as { used: number; total: number } | undefined;
@@ -72,6 +81,7 @@ const hostSummary = (h: RawHost, lab: Lab): HostSummary => {
     status: statusOf(h.status),
     reason: typeof h.why === 'string' ? h.why : undefined,
     ip: h.ip,
+    interfaces: agentInterfaces[h.id],
     parentId: typeof h.parent === 'string' ? h.parent : undefined,
     vmid: typeof h.vmid === 'number' ? h.vmid : undefined,
     os: typeof h.os === 'string' ? h.os : undefined,
@@ -93,12 +103,23 @@ export function hosts(set: DemoSet = 'typical'): HostSummary[] {
   return (lab.hosts as RawHost[]).map((host) => hostSummary(host, lab));
 }
 
+/** Compose projects for the fleet map's application groups: by host, then service name. */
+const composeProjects: Record<string, Record<string, string>> = {
+  media: Object.fromEntries(
+    ['plex', 'sonarr', 'radarr', 'overseerr', 'tautulli', 'maintainerr'].map((n) => [n, 'media']),
+  ),
+  home: { homeassistant: 'home', 'matter-server': 'home', mosquitto: 'home' },
+  devbox: { postgres: 'devstack', redis: 'devstack', minio: 'devstack', mailpit: 'devstack' },
+};
+
 export function services(set: DemoSet = 'typical'): ServiceSummary[] {
   return demoLab[set].containers.map((c) => ({
     id: c.id,
     hostId: c.host,
     name: c.name,
     image: c.image,
+    composeProject: composeProjects[c.host]?.[c.name],
+    composeService: composeProjects[c.host]?.[c.name] && c.name,
     state: c.state === 'running' || c.state === 'exited' ? c.state : 'unknown',
     ports: c.ports.map((p) => ({ port: Number(p), protocol: 'tcp' as const })),
     cpuPct: c.cpu,

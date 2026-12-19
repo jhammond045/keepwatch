@@ -6,6 +6,7 @@ import {
   security as demoSecurity,
   mutes as demoStartMutes,
 } from '@keepwatch/fixtures/api';
+import { fleet as demoFleet } from '@keepwatch/fixtures/fleet';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
   ActionPlan,
@@ -82,6 +83,7 @@ import { PowerSchedules, parseDays } from '../schedules';
 import { SecurityChecks } from '../security';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
+import { InventoryStore } from './inventory';
 import { agentHistoryIds, agentsByHost, aliasesByHost, mergeLiveHosts, uniqueHost, withAgent } from './live-hosts';
 import { LogStore } from './logs';
 import { historyRanges, planRange } from './ranges';
@@ -184,6 +186,8 @@ function summarize(detail: HostDetail): HostSummary {
 
 export class Keepwatch {
   private readonly history: History;
+  /** Fleet map inventory, in its own `inventory.db`. */
+  readonly inventory: InventoryStore;
   readonly sessions: Pick<History, 'createSession' | 'renewSession' | 'hasSession' | 'deleteSession'>;
   private readonly scheduler: Scheduler;
   private readonly securityChecks?: SecurityChecks;
@@ -230,6 +234,11 @@ export class Keepwatch {
     this.history = new History(dataDir, option.memory, history);
     this.aliasPairs = new Map(this.history.hostAliases().map((pair) => [pair.join('\n'), pair]));
     this.hostAliases = aliasMap(this.aliasPairs.values());
+    // Demo edits last for this process only, like demo mutes.
+    this.inventory = new InventoryStore(dataDir, config.mode === 'demo' || option.memory, {
+      seed: config.fleet.inventory,
+      demo: config.mode === 'demo' ? demoFleet : undefined,
+    });
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory, history.log_lines, history.logs / DAY);
     // One report per half server interval per host.
@@ -405,6 +414,7 @@ export class Keepwatch {
     this.listeners.clear();
     this.securityChecks?.close();
     this.history.close();
+    this.inventory.close();
     this.logStore.close();
     this.assistantStore.close();
   }

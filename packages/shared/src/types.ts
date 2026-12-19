@@ -471,6 +471,10 @@ export interface ApiRoutes {
   'GET /api/findings': Finding[];
   'GET /api/mutes': MutesView;
   'POST /api/mutes': Mute;
+  'GET /api/inventory': import('./fleet').InventoryState;
+  'GET /api/inventory/history/:revision': import('./fleet').FleetInventory;
+  'POST /api/inventory/import': import('./fleet').FleetInventory;
+  'POST /api/inventory': import('./fleet').InventoryState;
   'DELETE /api/mutes/:id': { ok: true };
   'GET /api/collectors': CollectorStatus[];
   'GET /api/health': {

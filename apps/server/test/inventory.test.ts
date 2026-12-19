@@ -1,0 +1,104 @@
+import { expect, test } from 'bun:test';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApi } from '../src/api';
+import { parseConfig } from '../src/config';
+import { InventoryConflict, InventoryStore } from '../src/store/inventory';
+import { Keepwatch } from '../src/store/snapshot';
+
+test('saves are revision-checked, validated, deduplicated and kept as history', async () => {
+  const store = new InventoryStore('', true);
+  try {
+    const device = { id: 'office', sources: ['proxmox:office'] };
+    expect(store.save(0, { devices: [device] }, 'create', 'owner')).toBe(1);
+    expect(() => store.save(0, {}, 'stale', 'owner')).toThrow(InventoryConflict);
+    expect(() => store.save(1, { devices: [device, { ...device, id: 'other' }] }, 'duplicate', 'owner')).toThrow();
+    expect(store.save(1, { devices: [device] }, 'same again', 'owner')).toBe(1);
+    expect(store.save(1, {}, 'remove', 'owner')).toBe(2);
+    expect(store.version(1)?.devices[0]?.id).toBe('office');
+    expect(store.version(2)?.devices).toHaveLength(0);
+    const state = await store.state(true);
+    expect(state.history.map((h) => [h.revision, h.message])).toEqual([
+      [2, 'remove'],
+      [1, 'create'],
+    ]);
+    expect(state.history[0]?.at).toMatch(/^\d{4}-\d\d-\d\dT/);
+  } finally {
+    store.close();
+  }
+});
+
+test('only the last 100 revisions are kept', () => {
+  const store = new InventoryStore('', true);
+  try {
+    for (let i = 0; i < 105; i++) store.save(i, { devices: [{ id: `d${i}` }] }, `save ${i}`, 'owner');
+    expect(store.version(5)).toBeUndefined();
+    expect(store.version(6)?.devices[0]?.id).toBe('d5');
+    expect(store.revision()).toBe(105);
+  } finally {
+    store.close();
+  }
+});
+
+test('the seed file is read until the first save, and the database is private', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-inventory-'));
+  const seed = join(dir, 'inventory.yaml');
+  await writeFile(seed, 'devices: [{id: seeded}]');
+  const store = new InventoryStore(dir, false, { seed });
+  try {
+    expect((await store.state(true)).devices.map((d) => d.id)).toEqual(['seeded']);
+    store.save(0, { devices: [{ id: 'saved' }] }, 'first save', 'owner');
+    expect((await store.state(true)).devices.map((d) => d.id)).toEqual(['saved']);
+    expect((await stat(join(dir, 'inventory.db'))).mode & 0o777).toBe(0o600);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the editor API validates imports, detects concurrent edits and serves old revisions', async () => {
+  const watch = new Keepwatch(parseConfig(''), { memory: true });
+  try {
+    const api = createApi(watch);
+    const post = (body: unknown) =>
+      api.request('/api/inventory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const edit = { revision: 0, message: 'Map switch', inventory: { devices: [{ id: 'switch' }] } };
+    const saved = await post(edit);
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ revision: 1, devices: [{ id: 'switch' }] });
+    expect((await post(edit)).status).toBe(409);
+    expect((await post({ ...edit, revision: 1, inventory: { devices: [{ id: 'a', via: 'a' }] } })).status).toBe(400);
+    expect((await post({ revision: 1, inventory: {} })).status).toBe(400);
+    expect((await api.request('/api/inventory/history/1')).status).toBe(200);
+    expect((await api.request('/api/inventory/history/nope')).status).toBe(404);
+    const preview = await api.request('/api/inventory/import', { method: 'POST', body: 'devices: [{id: new}]' });
+    expect(await preview.json()).toMatchObject({ devices: [{ id: 'new' }] });
+    expect((await api.request('/api/inventory/import', { method: 'POST', body: '{' })).status).toBe(400);
+    expect(watch.inventory.revision()).toBe(1);
+  } finally {
+    await watch.close();
+  }
+});
+
+test('in live mode without an owner password the inventory is read-only', async () => {
+  const watch = new Keepwatch(parseConfig('mode: live'), { memory: true });
+  try {
+    const api = createApi(watch);
+    expect(await (await api.request('/api/inventory')).json()).toMatchObject({ editable: false, devices: [] });
+    const body = JSON.stringify({ revision: 0, message: 'x', inventory: { devices: [] } });
+    const saved = await api.request('/api/inventory', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    expect(saved.status).toBe(403);
+    expect((await api.request('/api/inventory/import', { method: 'POST', body: 'devices: []' })).status).toBe(403);
+  } finally {
+    await watch.close();
+  }
+});

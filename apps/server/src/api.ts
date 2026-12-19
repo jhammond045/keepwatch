@@ -28,9 +28,11 @@ import {
 } from './auth';
 import { handleAgentReport } from './collectors/agent';
 import { appInput, appPatch } from './config';
+import { parseFleet } from './fleet';
 import { handleMcpHttp } from './mcp';
 import { muteInput } from './mutes';
 import { scheduleInput } from './schedules';
+import { InventoryConflict } from './store/inventory';
 import type { Keepwatch } from './store/snapshot';
 
 const devOrigins = ['http://localhost:8763', 'http://127.0.0.1:8763', 'http://[::1]:8763'];
@@ -298,6 +300,53 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     return watch.unmute(id) ? c.json({ ok: true } satisfies ApiRoutes['DELETE /api/mutes/:id']) : c.json(notFound, 404);
   });
   api.get('/api/collectors', (c) => c.json(watch.read().collectors));
+  // Fleet map. Reads are open like the rest of the API; edits need an owner login in live mode.
+  const noInventoryOwner = (c: Context) => c.json({ error: 'Set an owner password to edit the inventory' }, 403);
+  api.get('/api/inventory', async (c) =>
+    c.json((await watch.inventory.state(!ownerless)) satisfies ApiRoutes['GET /api/inventory']),
+  );
+  api.get('/api/inventory/history/:revision', (c) => {
+    const version = watch.inventory.version(Number(c.req.param('revision')));
+    return version
+      ? c.json(version satisfies ApiRoutes['GET /api/inventory/history/:revision'])
+      : c.json(notFound, 404);
+  });
+  // Validates a file for the import preview. Saves nothing.
+  api.post('/api/inventory/import', async (c) => {
+    if (ownerless) return noInventoryOwner(c);
+    try {
+      return c.json(parseFleet(await c.req.text()) satisfies ApiRoutes['POST /api/inventory/import']);
+    } catch {
+      return c.json({ error: 'Invalid inventory. Check IDs, references and uplinks.' }, 400);
+    }
+  });
+  const inventorySave = z.strictObject({
+    revision: z.number().int().nonnegative(),
+    message: z.string().trim().min(1).max(180),
+    inventory: z.unknown(),
+  });
+  api.post('/api/inventory', async (c) => {
+    if (ownerless) return noInventoryOwner(c);
+    const input = inventorySave.safeParse(await json(c.req.raw));
+    if (!input.success) return c.json(invalid, 400);
+    try {
+      watch.inventory.save(input.data.revision, input.data.inventory, input.data.message, 'owner');
+    } catch (e) {
+      if (e instanceof InventoryConflict) return c.json({ error: e.message }, 409);
+      if (e instanceof z.ZodError)
+        return c.json(
+          {
+            error: e.issues
+              .slice(0, 3)
+              .map((i) => `${i.path.join('.')} ${i.message}`)
+              .join(', '),
+          },
+          400,
+        );
+      return c.json({ error: 'Cannot save. Check duplicate IDs, references and circular uplinks.' }, 400);
+    }
+    return c.json((await watch.inventory.state(true)) satisfies ApiRoutes['POST /api/inventory']);
+  });
   api.get('/api/network', (c) => c.json(watch.network()));
   api.post('/api/network/probe', (c) => c.json({ started: watch.probeNow() }));
   const actionError = (c: Context, error: unknown) =>

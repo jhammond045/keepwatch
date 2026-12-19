@@ -1,0 +1,249 @@
+.kw-wiring {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 360px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 13px;
+}
+.kw-wiring header,
+.kw-wiring footer,
+.kw-wiring header div,
+.wire-node {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.kw-wiring header,
+.kw-wiring footer {
+  padding: 10px 16px;
+  flex-wrap: wrap;
+  background: var(--paper);
+}
+.kw-wiring header {
+  justify-content: space-between;
+}
+.kw-wiring strong {
+  color: var(--ink);
+}
+.kw-wiring button {
+  cursor: pointer;
+}
+.kw-wiring :where(header) button {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  padding: 5px 12px;
+  border-radius: 9px;
+  font-weight: 650;
+  color: var(--ink);
+  font-size: 14px;
+}
+.kw-wiring :where(header) button:where(:hover) {
+  background: var(--wash);
+}
+.wire-scroll {
+  position: relative;
+  display: flex;
+  overflow: auto;
+  flex: 1;
+  cursor: grab;
+  user-select: none;
+  overscroll-behavior: contain;
+  background: radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 19px 19px;
+  border-block: 1px solid var(--line);
+}
+.wire-scroll:active {
+  cursor: grabbing;
+}
+.wire-scroll p {
+  margin: auto;
+  max-width: 40ch;
+  text-align: center;
+}
+.wire-world {
+  position: relative;
+  transform-origin: left top;
+}
+.wire-world > svg {
+  position: absolute;
+  inset: 0;
+}
+.wire-world > button,
+.wire-bundle {
+  position: absolute;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: var(--sh-up);
+}
+.wire-node {
+  text-align: left;
+  padding: 12px;
+  border-radius: 15px;
+  transition:
+    opacity 0.15s ease,
+    border-color 0.15s;
+}
+.wire-node i {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 11px;
+  color: var(--accent);
+  background: var(--wash);
+}
+.wire-node span {
+  min-width: 0;
+}
+.wire-node strong,
+.wire-node small,
+.wire-label {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.wire-node strong {
+  font-size: 15px;
+}
+.wire-node small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.wire-node b {
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.wire-node [data-health="ok"] {
+  background: var(--green);
+}
+.wire-node [data-health="warn"] {
+  background: var(--amber);
+}
+.wire-node :is([data-health="crit"], [data-health="down"]) {
+  background: var(--bad);
+}
+.wire-node[data-dim="true"] {
+  opacity: 0.5;
+}
+.wire-label {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 650;
+  border-radius: 9px;
+}
+.wire-world [data-plan="true"] {
+  border: 1px dashed var(--violet);
+  color: var(--violet);
+}
+.kw-wiring footer {
+  gap: 16px;
+  font-size: 12px;
+}
+.kw-wiring footer span::before {
+  content: "";
+  display: inline-block;
+  width: 20px;
+  border-top: 2px solid currentColor;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.kw-wiring footer span:nth-child(2)::before {
+  border-top-style: dotted;
+}
+.kw-wiring footer span:nth-child(3)::before {
+  border-top-style: dashed;
+  color: var(--violet);
+}
+.kw-wiring :where(footer) small {
+  margin-left: auto;
+  font-size: inherit;
+}
+.wire-bundle {
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.wire-bundle[data-dim="true"] {
+  opacity: 0.5;
+}
+.wire-disclose {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 18px;
+  flex: none;
+  height: 56px;
+  color: var(--muted);
+  background: var(--wash);
+  font-size: 14px;
+}
+.wire-disclose strong {
+  font-size: 16px;
+}
+.wire-disclose b {
+  margin-left: auto;
+  color: var(--accent);
+}
+.wire-members {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.wire-members button {
+  text-align: left;
+  height: 46px;
+  padding: 4px 15px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+.wire-members button:nth-child(even) {
+  border-left: 1px solid var(--line);
+}
+.wire-members button:is(:hover, :focus-visible, [data-active="true"]) {
+  background: var(--wash);
+}
+.wire-members :is(strong, small) {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wire-members strong {
+  font-size: 14px;
+}
+.wire-members small {
+  font-size: 12px;
+}
+.wire-world > button:is(:hover, :focus-visible, [data-active="true"]) {
+  opacity: 1;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--wash);
+  color: var(--accent);
+}
+.wire-bundle[data-compact="true"] .wire-members {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wire-bundle[data-compact="true"] .wire-disclose {
+  padding: 0 12px;
+  gap: 6px;
+  font-size: 13px;
+}
+.wire-bundle[data-compact="true"] .wire-disclose strong {
+  font-size: 14px;
+}
+
+.kw-wiring header button[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--accent);
+  border-color: var(--accent);
+}

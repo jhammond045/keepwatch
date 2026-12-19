@@ -34,6 +34,9 @@ test('serves every typed GET route, with ISO timestamps and CORS for web dev', a
     const findings = await get(api, 'GET /api/findings');
     const collectors = await get(api, 'GET /api/collectors');
     const health = await get(api, 'GET /api/health');
+    const inventory = await get(api, 'GET /api/inventory');
+    expect(inventory).toMatchObject({ revision: 0, editable: true, warnings: [] });
+    expect(inventory.devices.length).toBeGreaterThan(0);
     expect(overview).toMatchObject({ mode: 'demo', hostSummaries: hosts, findings });
     expect(hosts[0]).toMatchObject({ id: expect.any(String), kind: expect.any(String), status: expect.any(String) });
     expect(services[0]).toMatchObject({ hostId: expect.any(String), ports: expect.any(Array) });
