@@ -29,6 +29,7 @@ export const fleet: FleetInventory = {
     {
       id: 'cams',
       kind: 'device',
+      sources: ['lan:02:00:5e:10:00:61'],
       location: ['Home', 'Garage'],
       via: 'router',
       medium: 'Wi-Fi',
@@ -133,6 +134,7 @@ const wifi = (now: number): FleetObservation[] =>
     { mac: '02:00:5E:10:00:70', name: 'Phone' },
     { mac: '02:00:5E:10:00:71', name: 'Tablet' },
     { mac: '02:00:5E:10:00:72', name: 'Laptop' },
+    { mac: '02:00:5E:10:00:61', name: 'WYZEC3' },
   ].map(({ mac, name }) => ({
     id: `lan:${mac.toLowerCase()}`,
     source: 'Deco',
@@ -226,3 +228,28 @@ export const workloads: FleetWorkload[] = [
   { id: 'preview-b', host: 'devbox', name: 'Preview · harbour-physio', state: 'running' },
   { id: 'e2e', host: 'devbox', name: 'Browser tests', state: 'queued' },
 ];
+
+/** A Wyze inventory export: the garage camera (joined to its Deco client by MAC) and a lock accessory with no LAN address. */
+export function wyze(now = Date.now()) {
+  return {
+    updated: now,
+    devices: [
+      {
+        mac: '02:00:5E:10:00:61',
+        name: 'Garage camera',
+        model: 'WYZE_CAKP2JFUS',
+        product: 'Cam v3',
+        firmware: '4.36.11',
+        groups: ['Garage'],
+        status: 'online',
+      },
+      {
+        sourceId: `wyze:${'5e'.repeat(32)}`,
+        name: 'Side door lock',
+        model: 'Lock',
+        product: 'Lock',
+        status: 'offline',
+      },
+    ],
+  };
+}

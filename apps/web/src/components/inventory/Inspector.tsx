@@ -444,6 +444,22 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
             <p>{[o.model, o.ip, o.mac, o.medium].filter(Boolean).join(' · ')}</p>
             {o.via && <p>Connected via {devices.get(o.via) ?? o.via}</p>}
             <small>Seen {new Date(o.seen).toLocaleString()}</small>
+            {o.wyze && (
+              <div>
+                <b>Wyze · {o.wyze.name ?? o.wyze.product ?? 'Device'}</b>
+                <p>
+                  {[
+                    o.wyze.model,
+                    o.wyze.status,
+                    o.wyze.firmware && `Firmware ${o.wyze.firmware}`,
+                    ...(o.wyze.groups ?? []),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+                <small>Synced {new Date(o.wyze.seen).toLocaleString()}</small>
+              </div>
+            )}
           </div>
         ))}
         <fieldset disabled={!state.editable || stale || busy}>

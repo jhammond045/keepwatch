@@ -17,7 +17,8 @@ import {
   readSeed,
   validateInventory,
 } from '../fleet';
-import { type DiscoveryFeed, feedMaxAgeMs, fresh, maxFeedBytes, parseFeed } from './discovery';
+import { type DiscoveryFeed, feedMaxAgeMs, fresh, maxFeedBytes, parseFeed, readSmallFile } from './discovery';
+import { withWyze } from './wyze';
 
 /** A save that started from an older revision than the latest. */
 export class InventoryConflict extends Error {}
@@ -36,12 +37,16 @@ export interface InventoryOptions {
   seed?: string;
   /** JSON discovery feed (`fleet.discovery`), parsed again only when the file changed. */
   discovery?: string;
+  /** Wyze inventory file (`fleet.wyze`), joined to observations by MAC, parsed again only when it changed. */
+  wyze?: string;
   /** JSON development feed (`fleet.development`), parsed again only when the file changed. */
   development?: string;
   /** In demo mode: the fixture document, imported the same way. */
   demo?: FleetInventory;
   /** In demo mode: a fixture discovery feed, in place of the file. */
   demoDiscovery?: DiscoveryFeed;
+  /** In demo mode: makes a fresh fixture Wyze file, in place of the real one. */
+  demoWyze?: () => unknown;
   /** In demo mode: fixture workloads, in place of the development feed. */
   demoWorkloads?: FleetWorkload[];
 }
@@ -238,6 +243,15 @@ export class InventoryStore {
     }
   }
 
+  private async readWyze(warnings: string[]): Promise<unknown> {
+    if (!this.options.wyze) return;
+    try {
+      return JSON.parse(await readSmallFile(this.options.wyze, 4 * 1024 * 1024));
+    } catch {
+      warnings.push('Wyze inventory missing, invalid or over 20 minutes old.');
+    }
+  }
+
   /** The stored document and its revision, importing the seed first. Reads no feed. */
   async current(): Promise<{ revision: number; inventory: FleetInventory; warnings: string[] }> {
     const warnings = await this.seed();
@@ -264,13 +278,22 @@ export class InventoryStore {
     const development = await this.workloads(now);
     if (development.warning) warnings.push(development.warning);
     const workloads = development.workloads;
+    let observations = this.observations(now);
+    const wyze = this.options.demoWyze?.() ?? (await this.readWyze(warnings));
+    if (wyze) {
+      try {
+        observations = withWyze(observations, wyze, now);
+      } catch {
+        warnings.push('Wyze inventory missing, invalid or over 20 minutes old.');
+      }
+    }
     return {
       ...document,
       revision: current?.revision ?? 0,
       history,
       warnings,
       editable,
-      observations: this.observations(now),
+      observations,
       workloads,
       discoveredServices: feed?.services,
       discoveredApps: feed?.apps,
