@@ -27,6 +27,8 @@ export interface T3Project {
   link: string;
   /** Opens this checkout; only works in a T3 client connected to its environment. */
   checkoutLink: string;
+  /** From an earlier read: its environment couldn't be read in full this time. */
+  stale?: boolean;
 }
 
 /** Projects T3 Code groups as one: the same repo on several machines, or one folder. */
@@ -44,8 +46,10 @@ export interface T3Environment {
   os?: string;
   /** The server's own environment, or one reached through its links. */
   local: boolean;
-  /** For a linked environment: reachable, unreachable or expired. */
+  /** For a linked environment: reachable, unreachable or expired; `truncated` past the page limit. */
   status?: string;
+  /** Not read in full this time: its projects are the last read's. */
+  stale?: boolean;
   /** ISO 8601, when the link expires. */
   expiresAt?: string;
   /** The Keepwatch host this environment runs on, when known. */

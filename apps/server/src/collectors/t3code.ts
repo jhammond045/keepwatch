@@ -6,9 +6,11 @@
  *
  * Calls only `t3_environment_links`, `t3_environment_read` and `t3_project_list`. One server reaches every
  * environment it is linked to. Thread lists and thread content are never read, stored or exposed. The token file
- * must be mode 0600 and holds either the bare token or the JSON above, whose `expiresAt` drives the expiry finding.
+ * must be readable by its owner only (0600 or 0400) and holds either the bare token or the JSON above, whose
+ * `expiresAt` drives the expiry finding.
  */
-import { stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import type { Finding, HostDetail, T3Environment, T3LogicalProject, T3Project, T3Server } from '@keepwatch/shared';
 import { z } from 'zod';
 import { expandHome, type T3ServerConfig } from '../config';
@@ -206,30 +208,59 @@ export interface T3Token {
   expiresAt?: number;
 }
 
+/** One open of a private file: what it is, and at most `max` bytes of it. */
+export interface PrivateRead {
+  mode: number;
+  isFile: boolean;
+  size: number;
+  text: string;
+}
+
+const maxTokenBytes = 8192;
+
+/** Opens the file once, without following a symlink, and reads its mode and contents from that one descriptor. */
+async function readOnce(path: string): Promise<PrivateRead> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return { mode: info.mode, isFile: false, size: info.size, text: '' };
+    const buffer = Buffer.alloc(maxTokenBytes + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return { mode: info.mode, isFile: true, size: bytesRead, text: buffer.subarray(0, bytesRead).toString('utf8') };
+  } finally {
+    await handle.close();
+  }
+}
+
 /**
- * Reads the token file. It must be a regular file readable by its owner only (mode 0600): it grants read access to
- * every thread on the server. Errors never name the path.
+ * Reads the token file. It must be a regular file readable by its owner only (0600 or 0400; no group or other bits):
+ * it grants read access to every thread on the server. It is opened once, without following a symlink, so the mode
+ * checked is the mode of the file read. Errors never name the path.
  */
 export async function readT3Token(
   file: string,
-  read: (path: string) => Promise<string> = (path) => Bun.file(path).text(),
-  info: (path: string) => Promise<{ mode: number; isFile(): boolean }> = stat,
+  read: (path: string) => Promise<PrivateRead> = readOnce,
 ): Promise<T3Token> {
   const path = expandHome(file);
   let text: string;
   try {
-    const st = await info(path);
-    if (!st.isFile()) throw new T3Error('T3 Code token file is not a file');
+    const st = await read(path);
+    if (!st.isFile) throw new T3Error('T3 Code token file is not a file');
     if (st.mode & 0o077) throw new T3Error('T3 Code token file must be mode 0600');
-    text = (await read(path)).trim();
+    if (st.size > maxTokenBytes) throw new T3Error('T3 Code token file has no token');
+    text = st.text.trim();
   } catch (error) {
     if (error instanceof T3Error) throw error;
     throw new T3Error('Cannot read the T3 Code token file');
   }
   if (text.startsWith('{')) {
-    const parsed = z
-      .object({ token: z.string().min(16).max(4096), expiresAt: z.string().optional() })
-      .safeParse(JSON.parse(text));
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new T3Error('T3 Code token file has no token');
+    }
+    const parsed = z.object({ token: z.string().min(16).max(4096), expiresAt: z.string().optional() }).safeParse(json);
     if (!parsed.success) throw new T3Error('T3 Code token file has no token');
     const expires = parsed.data.expiresAt ? Date.parse(parsed.data.expiresAt) : Number.NaN;
     return { token: parsed.data.token, expiresAt: Number.isFinite(expires) ? expires : undefined };
@@ -286,11 +317,13 @@ export interface T3Read {
   projects: T3Project[];
 }
 
-/** Every page of a project list (at most 20 pages of 200). */
+export const maxProjectPages = 20;
+
+/** Every page of a project list (at most 20 pages of 200). `complete` is false when pages were left. */
 async function allProjects(mcp: T3Mcp, environmentId: string) {
   const out: z.infer<typeof project>[] = [];
   let cursor: number | null | undefined = 0;
-  for (let page = 0; page < 20 && cursor !== null && cursor !== undefined; page++) {
+  for (let page = 0; page < maxProjectPages && cursor !== null && cursor !== undefined; page++) {
     const result: z.infer<typeof projectPage> = await mcp.call(
       't3_project_list',
       { environmentId, limit: 200, ...(cursor ? { cursor } : {}) },
@@ -299,7 +332,7 @@ async function allProjects(mcp: T3Mcp, environmentId: string) {
     out.push(...result.projects);
     cursor = result.nextCursor;
   }
-  return out;
+  return { list: out, complete: cursor === null || cursor === undefined };
 }
 
 /** Reads one T3 server: its environment, each linked one that is reachable, and their projects. */
@@ -318,7 +351,7 @@ export async function readT3Server(
     const info = await mcp
       .call('t3_environment_read', local ? {} : { environmentId }, environment)
       .catch(() => undefined);
-    const list = await allProjects(mcp, environmentId);
+    const { list, complete } = await allProjects(mcp, environmentId);
     const live = list.filter((p) => !p.deletedAt);
     environments.push({
       server: config.id,
@@ -326,7 +359,9 @@ export async function readT3Server(
       label: info?.label ?? link?.label ?? undefined,
       os: info?.platform?.os ?? undefined,
       local,
-      status: link?.status ?? undefined,
+      // A list cut off at the page limit is not a complete inventory: T3State keeps the last complete one.
+      status: complete ? (link?.status ?? undefined) : 'truncated',
+      stale: complete ? undefined : true,
       expiresAt: link?.expiresAt ?? undefined,
       projects: live.length,
     });
@@ -369,6 +404,7 @@ export async function readT3Server(
         label: link.label ?? undefined,
         local: false,
         status: link.status,
+        stale: true,
         expiresAt: link.expiresAt ?? undefined,
         projects: 0,
       });
@@ -382,6 +418,7 @@ export async function readT3Server(
         label: link.label ?? undefined,
         local: false,
         status: 'unreadable',
+        stale: true,
         projects: 0,
       });
     });
@@ -416,7 +453,12 @@ export class T3State {
       if (servers.some((s) => s.id === read.server.id)) this.reads.set(read.server.id, read);
   }
 
-  ok(read: T3Read) {
+  /**
+   * Takes a read. An environment it couldn't read in full (unreachable, expired, unreadable, or cut off at the page
+   * limit) keeps the projects the last read had for it, marked stale, rather than losing them.
+   */
+  ok(fresh: T3Read) {
+    const read = carryStale(fresh, this.reads.get(fresh.server.id));
     this.reads.set(read.server.id, read);
     this.failures.delete(read.server.id);
     this.persist?.save(read);
@@ -463,36 +505,59 @@ export class T3State {
     return groupProjects(this.projects());
   }
 
-  /** Token findings: expiring within 30 days (warn), expired or refused (crit), unreadable (warn). */
+  /**
+   * Token findings: expiring within 30 days (warn), expired or refused (crit); and, independently, a read that failed
+   * for another reason (warn), so an expiry warning never hides a server that can't be read.
+   */
   findings(now: number): Finding[] {
     return this.servers.flatMap((config): Finding[] => {
       const failure = this.failures.get(config.id);
       const expires = this.tokenExpiry.get(config.id);
       const base = { id: `t3code:token:${config.id}`, source: 'rule' as const };
+      const out: Finding[] = [];
       if (failure?.auth || (expires !== undefined && expires <= now))
-        return [{ ...base, severity: 'crit', title: 'T3 Code token refused', basedOn: ['t3code', config.id] }];
-      if (expires !== undefined && expires - now <= 30 * 86_400_000)
-        return [
-          {
-            ...base,
-            severity: 'warn',
-            title: 'T3 Code token expires soon',
-            basedOn: ['t3code', config.id, `expires ${new Date(expires).toISOString().slice(0, 10)}`],
-          },
-        ];
-      if (failure)
-        return [
-          {
-            ...base,
-            id: `t3code:read:${config.id}`,
-            severity: 'warn',
-            title: 'T3 Code unreadable',
-            basedOn: ['t3code', failure.error],
-          },
-        ];
-      return [];
+        out.push({ ...base, severity: 'crit', title: 'T3 Code token refused', basedOn: ['t3code', config.id] });
+      else if (expires !== undefined && expires - now <= 30 * 86_400_000)
+        out.push({
+          ...base,
+          severity: 'warn',
+          title: 'T3 Code token expires soon',
+          basedOn: ['t3code', config.id, `expires ${new Date(expires).toISOString().slice(0, 10)}`],
+        });
+      if (failure && !failure.auth)
+        out.push({
+          ...base,
+          id: `t3code:read:${config.id}`,
+          severity: 'warn',
+          title: 'T3 Code unreadable',
+          basedOn: ['t3code', failure.error],
+        });
+      return out;
     });
   }
+}
+
+/** `fresh`, with each stale environment's projects (and count) taken from `previous`, marked stale. */
+export function carryStale(fresh: T3Read, previous?: T3Read): T3Read {
+  const stale = new Set(fresh.environments.filter((e) => e.stale).map((e) => e.environmentId));
+  if (!stale.size || !previous) return fresh;
+  const kept = previous.projects.filter((p) => stale.has(p.environmentId)).map((p) => ({ ...p, stale: true }));
+  const keptEnvs = new Set(kept.map((p) => p.environmentId));
+  const before = new Map(previous.environments.map((e) => [e.environmentId, e]));
+  return {
+    ...fresh,
+    environments: fresh.environments.map((e) => {
+      if (!e.stale || !keptEnvs.has(e.environmentId)) return e;
+      const old = before.get(e.environmentId);
+      return {
+        ...e,
+        label: e.label ?? old?.label,
+        os: e.os ?? old?.os,
+        projects: kept.filter((p) => p.environmentId === e.environmentId).length,
+      };
+    }),
+    projects: [...fresh.projects.filter((p) => !keptEnvs.has(p.environmentId)), ...kept],
+  };
 }
 
 /** Groups checkouts by logical key; the title is the most common one. */
@@ -571,7 +636,12 @@ export function t3codeCollector(
       const projects = state.projects();
       const items = `${projects.length} projects in ${state.environments().length} environments`;
       if (errors.length === servers.length && servers.length) throw new CollectorError(errors[0]);
-      return { items, warning: errors[0] };
+      const truncated = state.environments().some((e) => e.status === 'truncated');
+      return {
+        items,
+        warning:
+          errors[0] ?? (truncated ? 'T3 Code project list over the page limit; last complete list kept' : undefined),
+      };
     },
   };
 }

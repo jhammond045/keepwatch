@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -10,9 +10,11 @@ import {
   environmentHost,
   groupProjects,
   logicalKey,
+  maxProjectPages,
   readT3Server,
   readT3Token,
   suggestedRoots,
+  T3Error,
   T3State,
   t3codeCollector,
   t3Links,
@@ -67,7 +69,7 @@ interface Seen {
 }
 
 /** A fake T3 Code MCP server: bearer auth, a session header, JSON or SSE replies, and pages of projects. */
-function fakeT3(options: { sse?: boolean; status?: number } = {}) {
+function fakeT3(options: { sse?: boolean; status?: number; linkedStatus?: string; endless?: boolean } = {}) {
   const seen: Seen = { tools: [], origins: [], sessions: [] };
   const server = Bun.serve({
     port: 0,
@@ -105,7 +107,12 @@ function fakeT3(options: { sse?: boolean; status?: number } = {}) {
           structuredContent: {
             environmentId: local,
             links: [
-              { environmentId: linked, label: 'laptop', status: 'reachable', access: 'full-access' },
+              {
+                environmentId: linked,
+                label: 'laptop',
+                status: options.linkedStatus ?? 'reachable',
+                access: 'full-access',
+              },
               { environmentId: expired, label: 'old', status: 'expired' },
             ],
           },
@@ -118,6 +125,9 @@ function fakeT3(options: { sse?: boolean; status?: number } = {}) {
         });
       if (name === 't3_project_list') {
         const list = projects[args.environmentId ?? local] ?? [];
+        // A linked environment whose list never ends: past the page limit.
+        if (options.endless && args.environmentId === linked)
+          return tool({ projects: list, nextCursor: (args.cursor ?? 0) + 1 });
         // Two pages for the local environment, to cover the cursor.
         if (args.environmentId === local && !args.cursor) return tool({ projects: list.slice(0, 1), nextCursor: 1 });
         return tool({ projects: args.environmentId === local ? list.slice(1) : list, nextCursor: null });
@@ -176,6 +186,7 @@ test('reads every environment over MCP, never sends an Origin, and never calls a
       label: 'old',
       local: false,
       status: 'expired',
+      stale: true,
       expiresAt: undefined,
       projects: 0,
     },
@@ -227,6 +238,77 @@ test('the token file must be 0600; it holds a bare token or the issue JSON with 
   await expect(readT3Token(file)).rejects.toThrow('has no token');
   await expect(readT3Token(join(dir, 'missing'))).rejects.toThrow('Cannot read the T3 Code token file');
   await expect(readT3Token(dir)).rejects.toThrow('not a file');
+  // 0400 is owner-only too.
+  writeFileSync(file, `${token}\n`);
+  chmodSync(file, 0o400);
+  expect(await readT3Token(file)).toEqual({ token });
+  chmodSync(file, 0o600);
+  // One open, no symlink: the mode checked is the file read.
+  symlinkSync(file, join(dir, 't3.link'));
+  await expect(readT3Token(join(dir, 't3.link'))).rejects.toThrow('Cannot read the T3 Code token file');
+  writeFileSync(file, 'x'.repeat(10_000));
+  await expect(readT3Token(file)).rejects.toThrow('has no token');
+});
+
+test('an unreachable linked environment keeps its last projects, marked stale', async () => {
+  const good = fakeT3();
+  const down = fakeT3({ linkedStatus: 'unreachable' });
+  try {
+    const state = new T3State([config(good.url)]);
+    state.ok(await readT3Server(config(good.url), { token }));
+    expect(state.projects().filter((p) => p.environmentId === linked)).toHaveLength(1);
+    state.ok(await readT3Server(config(down.url), { token }));
+    const kept = state.projects().filter((p) => p.environmentId === linked);
+    expect(kept).toMatchObject([{ projectId: 'p-tasks-2', stale: true }]);
+    expect(state.environments().find((e) => e.environmentId === linked)).toMatchObject({
+      status: 'unreachable',
+      stale: true,
+      projects: 1,
+      label: 'laptop',
+    });
+    // Back online: fresh again.
+    state.ok(await readT3Server(config(good.url), { token }));
+    expect(state.projects().find((p) => p.environmentId === linked)?.stale).toBeUndefined();
+  } finally {
+    good.server.stop(true);
+    down.server.stop(true);
+  }
+});
+
+test('a project list past the page limit is reported, and the last complete one kept', async () => {
+  const good = fakeT3();
+  const endless = fakeT3({ endless: true });
+  try {
+    const servers = [config(good.url)];
+    const state = new T3State(servers);
+    state.ok(await readT3Server(config(good.url), { token }));
+    const read = await readT3Server(config(endless.url), { token });
+    expect(read.environments.find((e) => e.environmentId === linked)).toMatchObject({
+      status: 'truncated',
+      stale: true,
+    });
+    expect(endless.seen.tools.filter((t) => t.startsWith(`t3_project_list:${linked}`))).toHaveLength(maxProjectPages);
+    state.ok(read);
+    expect(state.projects().filter((p) => p.environmentId === linked)).toMatchObject([{ stale: true }]);
+    const collector = t3codeCollector([config(endless.url)], state, {
+      intervalSeconds: 600,
+      readToken: async () => ({ token }),
+    });
+    const ctx = { now: new Date(), signal: new AbortController().signal, hosts: () => [], apps: () => [] };
+    expect((await collector.run(ctx)).warning).toContain('page limit');
+  } finally {
+    good.server.stop(true);
+    endless.server.stop(true);
+  }
+});
+
+test('an expiry warning never hides a server that cannot be read', () => {
+  const servers = [config('http://127.0.0.1:1')];
+  const state = new T3State(servers);
+  const now = Date.parse('2026-12-01T00:00:00Z');
+  state.tokenExpiry.set('home', now + 5 * 86_400_000);
+  state.failed('home', new T3Error('T3 Code returned HTTP 500'), now);
+  expect(state.findings(now).map((f) => f.title)).toEqual(['T3 Code token expires soon', 'T3 Code unreadable']);
 });
 
 test('logical keys follow the grouping setting, and links encode them', () => {

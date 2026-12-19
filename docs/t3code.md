@@ -13,8 +13,10 @@ and calls three read tools:
 - `t3_project_list`: each environment's projects (id, title, workspace root, repository identity, archived).
 
 One server reaches every environment it is linked to, so one token usually covers all your machines. A linked
-environment that is unreachable or whose link expired is listed with that status and no projects. Keepwatch keeps
-the last good read per server in `inventory.db`; a failed read keeps it and shows the error.
+environment that is unreachable, unreadable or whose link expired is listed with that status and keeps the projects
+the last read found for it, marked stale. So does one whose project list runs past 20 pages of 200 (status
+`truncated`, with a warning on Settings). Keepwatch keeps the last good read per server in `inventory.db`; a failed
+read keeps it and shows the error.
 
 It keeps, per project: the environment id, project id, title, workspace root, the repo's canonical key, display name
 and root folder, and whether it is archived. Nothing else: no threads, messages, scripts, models or settings.
@@ -37,8 +39,9 @@ t3 auth session issue --scope orchestration:read --subject mcp-client --label ke
 `--subject mcp-client` is required: T3 Code only accepts MCP client sessions on `/mcp`. The `--json` output holds
 the token and its expiry; Keepwatch reads both (a file with the bare token works too, but then the expiry is unknown).
 Note the `sessionId` it prints: `t3 auth session revoke <sessionId>` revokes it. There is no narrower scope than
-`orchestration:read`, which also lets the holder read threads, so keep the file mode 0600. Keepwatch refuses a token
-file anyone else can read, and never calls a thread tool.
+`orchestration:read`, which also lets the holder read threads, so keep the file mode 0600 (0400 works too).
+Keepwatch refuses a token file anyone else can read, a symlink, or one over 8 KB, and never calls a thread tool. It
+opens the file once and checks the mode of the file it reads.
 
 ```yaml
 t3code:
@@ -58,7 +61,8 @@ An environment whose label is a Keepwatch host's id or name matches it on its ow
 
 - **T3 Code token expires soon** (warn) from 30 days before the expiry in the token file.
 - **T3 Code token refused** (crit) once it expired, or when T3 Code answers 401 or 403.
-- **T3 Code unreadable** (warn) when the server can't be reached or answers something unexpected.
+- **T3 Code unreadable** (warn) when the server can't be reached or answers something unexpected. It shows next to
+  an expiry warning, never instead of it.
 
 Issue a new token as above to clear them. Settings shows the collector's last error.
 
