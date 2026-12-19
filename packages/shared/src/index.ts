@@ -4,6 +4,6 @@ export type * from './fleet';
 export { appWords } from './fleet';
 export type * from './network';
 export type * from './security';
-export { shellQuote, sshCommand, sshDestination } from './ssh';
+export { editorLink, shellQuote, sshCommand, sshDestination } from './ssh';
 export type * from './t3';
 export type * from './types';

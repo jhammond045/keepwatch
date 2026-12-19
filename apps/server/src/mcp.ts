@@ -220,36 +220,39 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
     'apps.search',
     {
       description:
-        "Search launcher apps by name, group, host, port or URL, and Fleet map apps by name, alias, unit or container, code folder or T3 Code title. Returns launcher apps (each with the Fleet map app it belongs to, if any) and the Fleet map apps that matched; use apps.where for one app's details.",
-      inputSchema: z.object({ query: z.string().trim().max(200).default('') }),
+        'Search launcher apps by name, group, host, port or URL. With applications: true, also search Fleet map apps by name, alias, unit or container, code folder or T3 Code title: launcher apps then carry the Fleet map app they belong to, and the Fleet map apps that matched follow with kind "application" (ids and hosts, never folders; use apps.where for one app\'s details).',
+      inputSchema: z.object({
+        query: z.string().trim().max(200).default(''),
+        applications: z.boolean().default(false),
+      }),
       annotations: annotations('apps.search'),
     },
-    guard('apps.search', ({ query }) => {
+    guard('apps.search', ({ query, applications }) => {
       const term = query.toLowerCase();
       const snapshot = watch.read();
+      const named = (app: (typeof snapshot.apps.apps)[number]) =>
+        [
+          app.name,
+          app.group,
+          app.hostId,
+          snapshot.hosts.find(({ id }) => id === app.hostId)?.name,
+          app.port?.toString(),
+          ...app.urls.map(({ url }) => url),
+        ].some((value) => value?.toLowerCase().includes(term));
+      // The original shape, for existing clients: launcher apps only, as they are.
+      if (!applications) return result(snapshot.apps.apps.filter(named));
       const fleet = snapshot.fleetApps?.apps ?? [];
       const matched = matchApps(fleet, query);
       const linked = new Set(matched.flatMap((a) => (a.appId ? [a.appId] : [])));
       const launchers = snapshot.apps.apps
-        .filter(
-          (app) =>
-            linked.has(app.id) ||
-            [
-              app.name,
-              app.group,
-              app.hostId,
-              snapshot.hosts.find(({ id }) => id === app.hostId)?.name,
-              app.port?.toString(),
-              ...app.urls.map(({ url }) => url),
-            ].some((value) => value?.toLowerCase().includes(term)),
-        )
+        .filter((app) => linked.has(app.id) || named(app))
         .map((app) => {
           const owner = fleet.find((a) => a.appId === app.id);
           return owner ? { ...app, application: owner.id } : app;
         });
-      // Kept as a list of launcher apps for existing clients; Fleet map apps are appended with `kind: "application"`.
       return result([
         ...launchers,
+        // No folders here: paths come only from apps.where and t3.projects.
         ...matched.map((a) => ({
           kind: 'application' as const,
           id: a.id,
@@ -257,7 +260,7 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
           aliases: a.aliases,
           appId: a.appId,
           hosts: [...new Set(a.deployments.flatMap((d) => d.hosts.map((h) => h.hostId)))],
-          code: a.code.flatMap((c) => c.copies.filter((p) => p.primary).map((p) => `${p.hostId ?? '?'}:${p.path}`)),
+          code: a.code.map((c) => ({ role: c.role, state: c.state })),
         })),
       ]);
     }),

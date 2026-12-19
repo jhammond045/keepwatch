@@ -1,3 +1,5 @@
+/** Ways to open a folder from a link or a terminal, for the web app and MCP alike. */
+
 /** Single-quotes a word for a POSIX shell. */
 export const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -20,4 +22,28 @@ export function sshCommand(host: string | undefined, path: string): string | nul
   const dest = sshDestination(host);
   if (!dest || !path.startsWith('/') || /[\0\n\r]/.test(path)) return null;
   return `ssh -t -- ${shellQuote(dest)} ${shellQuote(`cd ${shellQuote(path)} && exec "$SHELL" -l`)}`;
+}
+
+/** Schemes an editor template may never use: they run script, inline content, or open local files from a link. */
+const refusedSchemes = /^(javascript|data|vbscript|blob|file|about|filesystem):/i;
+
+/**
+ * Fills `{host}` and `{path}`, each URL-encoded except the path's slashes. The template is trusted configuration
+ * (`fleet.editor_url`, or this browser's own setting), so any editor scheme works (`vscode:`, `cursor:`, `zed:`,
+ * `jetbrains:`, `https:` …) except those in `refusedSchemes`. The placeholders may only sit in the URL's path, query
+ * or fragment, never in its scheme or authority, so a host or path can't change where the link goes. Null for a
+ * template that isn't safe.
+ */
+export function editorLink(template: string, host: string, path: string): string | null {
+  const scheme = /^[a-z][a-z0-9+.-]*:/i.exec(template)?.[0];
+  if (!scheme || refusedSchemes.test(template) || !template.includes('{path}')) return null;
+  const rest = template.slice(scheme.length);
+  const authority = rest.startsWith('//') ? (/^\/\/[^/?#]*/.exec(rest)?.[0] ?? '') : '';
+  if (authority.includes('{')) return null;
+  const encPath = path.split('/').map(encodeURIComponent).join('/');
+  const tail = rest
+    .slice(authority.length)
+    .replaceAll('{host}', encodeURIComponent(host))
+    .replaceAll('{path}', encPath);
+  return scheme + authority + tail;
 }

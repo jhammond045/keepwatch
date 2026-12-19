@@ -2,13 +2,10 @@
  * Read-only answers to "where is this app?" for agents (MCP `apps.where`, `apps.search`): its code with ways to open
  * it, its deployments with components and endpoints, the monitors that watch it, and where to look for its logs.
  */
-import { type App, appWords, type FleetAppView } from '@keepwatch/shared';
+import { type App, appWords, editorLink, type FleetAppView, shellQuote, sshCommand } from '@keepwatch/shared';
 
 /** The editor template the web app uses when `fleet.editor_url` is unset. */
 export const defaultEditorUrl = 'vscode://vscode-remote/ssh-remote+{host}{path}';
-
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 
 /** Apps whose words contain the query (case ignored); an empty query matches all. */
 export const matchApps = (apps: FleetAppView[], query: string) => {
@@ -21,11 +18,6 @@ export interface WhereOptions {
   publicUrl?: string;
   /** `fleet.editor_url`. */
   editorUrl?: string;
-}
-
-function editorLink(template: string, host: string, path: string) {
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(template) || /^(javascript|data|vbscript|file):/i.test(template)) return;
-  return template.replaceAll('{host}', encodeURIComponent(host)).replaceAll('{path}', encodePath(path));
 }
 
 /** Log commands for a component, to run on its host. */
@@ -66,10 +58,9 @@ export function whereApp(app: FleetAppView, launcher: App | undefined, options: 
         dirty: copy.dirty,
         remote: copy.remote,
         t3Checkout: copy.t3?.checkoutLink,
-        editor: copy.hostId ? editorLink(template, copy.hostId, copy.path) : undefined,
-        ssh: copy.hostId
-          ? `ssh -t ${shellQuote(copy.hostId)} ${shellQuote(`cd ${shellQuote(copy.path)}; exec $SHELL`)}`
-          : undefined,
+        // The same links and command the app page gives (@keepwatch/shared ssh.ts).
+        editor: (copy.hostId && editorLink(template, copy.hostId, copy.path)) || undefined,
+        ssh: sshCommand(copy.hostId, copy.path) ?? undefined,
       })),
     })),
     deployments: app.deployments.map((d) => ({

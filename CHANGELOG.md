@@ -8,8 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - MCP `apps.where`: where an app lives, for agents: code copies with links to open them (T3 Code, editor, SSH),
-  deployments with components and endpoints per host, monitors, log commands and log pages. `apps.search` also finds
-  apps by alias, unit, container, folder or T3 Code title, appended after launcher apps with `kind: "application"`.
+  deployments with components and endpoints per host, monitors, log commands and log pages. With `applications: true`,
+  `apps.search` also finds apps by alias, unit, container, folder or T3 Code title, appended after launcher apps
+  with `kind: "application"` and without folders; by default it returns launcher apps only, as before.
 - App map (`/applications`) and app pages: code with branch, last commit, uncommitted-changes dot and moved badge;
   deployments by host with components and endpoints; suggestions to accept or ignore; activity. Open code in T3 Code,
   an editor (`fleet.editor_url`, VS Code over SSH by default), a `file://` link on the same host, or copy the path and

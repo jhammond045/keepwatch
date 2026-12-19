@@ -38,7 +38,7 @@ test('apps.where finds an app by alias and says where its code, runtime, monitor
     const source = app.code[0].copies[0];
     expect(source).toMatchObject({ hostId: 'devbox', path: '/home/dev/src/site-builder', primary: true, dirty: true });
     expect(source.editor).toBe('vscode://vscode-remote/ssh-remote+devbox/home/dev/src/site-builder');
-    expect(source.ssh).toBe(`ssh -t 'devbox' 'cd '\\''/home/dev/src/site-builder'\\''; exec $SHELL'`);
+    expect(source.ssh).toBe(`ssh -t -- 'devbox' 'cd '\\''/home/dev/src/site-builder'\\'' && exec "$SHELL" -l'`);
     expect(source.t3Checkout).toContain('/settings/projects?');
     expect(app.code[0].t3.link).toContain('/projects/');
     expect(app.deployments.map((d: { name: string }) => d.name)).toEqual(['prod', 'dev']);
@@ -60,18 +60,27 @@ test('apps.where finds an app by unit or folder, and never more than five', asyn
   });
 });
 
-test('apps.search keeps launcher apps first and adds apps matched by alias, unit or folder', async () => {
+test('apps.search keeps its launcher-only shape by default, with no folders anywhere', async () => {
   await withMcp('', async (call) => {
-    const list = JSON.parse((await call('apps.search', { query: 'sites' })).text) as {
-      id: string;
-      kind?: string;
-      application?: string;
-    }[];
+    const legacy = JSON.parse((await call('apps.search', { query: 'builder' })).text) as Record<string, unknown>[];
+    expect(legacy.map((a) => a.id)).toEqual(['builder']);
+    expect(legacy.some((a) => 'kind' in a || 'application' in a)).toBe(false);
+    // Fleet map words (an app id, a folder) find nothing unless asked for.
+    expect(JSON.parse((await call('apps.search', { query: 'site-builder' })).text)).toEqual([]);
+    expect(JSON.parse((await call('apps.search', { query: '/srv/site-builder' })).text)).toEqual([]);
+  });
+});
+
+test('apps.search with applications adds apps matched by alias, unit or folder, still without folders', async () => {
+  await withMcp('', async (call) => {
+    const text = (await call('apps.search', { query: 'sites', applications: true })).text;
+    const list = JSON.parse(text) as { id: string; kind?: string; application?: string }[];
     expect(list.find((a) => a.kind === 'application')).toMatchObject({ id: 'site-builder' });
     // The launcher app linked to it comes along, marked with its application.
     expect(list.find((a) => !a.kind)).toMatchObject({ id: 'builder', application: 'site-builder' });
-    const byPath = JSON.parse((await call('apps.search', { query: '/srv/site-builder' })).text) as { kind?: string }[];
-    expect(byPath.some((a) => a.kind === 'application')).toBe(true);
+    const byPath = await call('apps.search', { query: '/srv/site-builder', applications: true });
+    expect((JSON.parse(byPath.text) as { kind?: string }[]).some((a) => a.kind === 'application')).toBe(true);
+    for (const t of [text, byPath.text]) expect(t).not.toMatch(/\/home\/dev|\/srv\//);
   });
 });
 
@@ -94,6 +103,16 @@ test('whereApp refuses unsafe editor templates and works without a public URL', 
     events: [],
   };
   expect(whereApp(app, undefined, { editorUrl: 'javascript:{path}' }).code[0]?.copies[0]?.editor).toBeUndefined();
+  expect(
+    whereApp(app, undefined, { editorUrl: 'https://{host}/x?p={path}' }).code[0]?.copies[0]?.editor,
+  ).toBeUndefined();
+  // A host id ssh would read as an option gets no command.
+  const dash = {
+    ...app,
+    code: [{ ...app.code[0], copies: [{ hostId: '-oProxyCommand=x', path: '/x' }] }],
+  } as FleetAppView;
+  expect(whereApp(dash, undefined).code[0]?.copies[0]?.ssh).toBeUndefined();
+  expect(whereApp(app, undefined).code[0]?.copies[0]?.ssh).toBe(`ssh -t -- 'h' 'cd '\\''/x'\\'' && exec "$SHELL" -l'`);
   expect(whereApp(app, undefined).page).toBe('/applications/a');
   expect(matchApps([app], '/x')).toEqual([app]);
   expect(matchApps([app], 'zzz')).toEqual([]);

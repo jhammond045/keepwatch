@@ -2,6 +2,7 @@ import {
   type AppCodeCopy,
   type AppSuggestionLink,
   appWords,
+  editorLink,
   type FleetApplication,
   type FleetAppsState,
   type FleetAppView,
@@ -13,36 +14,12 @@ import {
   sshCommand,
 } from '@keepwatch/shared';
 
-export { shellQuote, sshCommand };
+export { editorLink, shellQuote, sshCommand };
 
 /** Opens a folder over SSH in VS Code. Keepwatch's `fleet.editor_url` or this browser's own setting replace it. */
 export const defaultEditorUrl = 'vscode://vscode-remote/ssh-remote+{host}{path}';
 const editorKey = 'keepwatch.editorUrl';
 const viewerKey = 'keepwatch.viewerHost';
-
-/** Schemes an editor template may never use: they run script, inline content, or open local files from a link. */
-const refusedSchemes = /^(javascript|data|vbscript|blob|file|about|filesystem):/i;
-
-/**
- * Fills `{host}` and `{path}`, each URL-encoded except the path's slashes. The template is trusted configuration
- * (`fleet.editor_url`, or this browser's own setting), so any editor scheme works (`vscode:`, `cursor:`, `zed:`,
- * `jetbrains:`, `https:` …) except those in `refusedSchemes`. The placeholders may only sit in the URL's path, query
- * or fragment, never in its scheme or authority, so a host or path can't change where the link goes. Null for a
- * template that isn't safe.
- */
-export function editorLink(template: string, host: string, path: string): string | null {
-  const scheme = /^[a-z][a-z0-9+.-]*:/i.exec(template)?.[0];
-  if (!scheme || refusedSchemes.test(template) || !template.includes('{path}')) return null;
-  const rest = template.slice(scheme.length);
-  const authority = rest.startsWith('//') ? (/^\/\/[^/?#]*/.exec(rest)?.[0] ?? '') : '';
-  if (authority.includes('{')) return null;
-  const encPath = path.split('/').map(encodeURIComponent).join('/');
-  const tail = rest
-    .slice(authority.length)
-    .replaceAll('{host}', encodeURIComponent(host))
-    .replaceAll('{path}', encPath);
-  return scheme + authority + tail;
-}
 
 /** A `file://` link, only when this browser runs on the host that has the folder. */
 export function fileLink(path: string, hostId: string | undefined, viewerHost: string | undefined): string | null {
