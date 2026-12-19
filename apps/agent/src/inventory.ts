@@ -246,7 +246,9 @@ export const walkFs: WalkFs = {
       const entries: { name: string; isDirectory(): boolean }[] = [];
       let more = false;
       try {
-        for await (const entry of dir) {
+        // dir.read(), not for-await: breaking out of for-await closes the Dir itself, and Bun 1.3's close() then
+        // isn't a promise.
+        for (let entry = await dir.read(); entry; entry = await dir.read()) {
           if (entries.length >= max) {
             more = true;
             break;
@@ -254,7 +256,11 @@ export const walkFs: WalkFs = {
           entries.push(entry);
         }
       } finally {
-        await dir.close().catch(() => {});
+        try {
+          await dir.close();
+        } catch {
+          // Already closed.
+        }
       }
       const after = await lstat(path);
       if (after.dev !== expected.dev || after.ino !== expected.ino) throw Error('Folder changed');
