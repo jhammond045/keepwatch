@@ -4,6 +4,8 @@
  * lines, no secret values.
  */
 
+import { inventoryHash } from './inventory';
+
 export type Protocol = 'tcp' | 'udp';
 export type Source = 'docker' | 'sockets' | 'firewall' | 'journal' | 'smart' | 'metrics';
 
@@ -116,8 +118,8 @@ export interface CodeLocation {
   branch?: string;
   /** ISO 8601 time of the HEAD commit. */
   lastCommit?: string;
-  /** Tracked files differ from HEAD. */
-  dirty?: boolean;
+  /** Tracked files differ from HEAD. Null when not checked (root's own repos: `git status` can run repo filters). */
+  dirty?: boolean | null;
 }
 
 export type InventorySource = 'units' | 'locations' | 'git';
@@ -192,6 +194,11 @@ export function fitReport(report: AgentReport, max = maxReportBytes - 4096): Age
       next.inventory = { ...next.inventory, units: half(next.inventory.units), truncated: true };
     if (key === 'filesystems' && next.metrics)
       next.metrics = { ...next.metrics, filesystems: half(next.metrics.filesystems) };
+  }
+  // A trimmed inventory is hashed as sent: the server must never take a partial list under the full list's hash.
+  if (next.inventory && next.inventory !== report.inventory) {
+    const { at, hash: _hash, ...body } = next.inventory;
+    next.inventory = { at, hash: inventoryHash(body), ...body };
   }
   return next;
 }

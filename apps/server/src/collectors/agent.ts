@@ -91,7 +91,8 @@ export const agentInventory = z.object({
           .optional(),
         branch: text(120).optional(),
         lastCommit: z.iso.datetime({ offset: true }).optional(),
-        dirty: z.boolean().optional(),
+        /** Null: not checked (the agent never runs `git status` as root). */
+        dirty: z.boolean().nullable().optional(),
       }),
     )
     .max(500)

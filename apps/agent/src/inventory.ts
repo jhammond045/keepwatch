@@ -3,10 +3,11 @@
  * `.keepwatch-app` markers) under a few scan roots. Sent every ten minutes with a content hash, never with every
  * report. Never file contents, env, command lines or labels: a unit gives its name, state, working directory and the
  * path of its first `ExecStart`; a repo gives its root commit, canonical remote (host/owner/name, no credentials),
- * branch, last commit time and whether tracked files changed.
+ * branch, last commit time and whether tracked files changed (never checked as root: see `gitDetails`).
  */
 import { createHash } from 'node:crypto';
-import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { CodeLocation, Inventory, InventorySource, Unit } from './report';
@@ -27,7 +28,18 @@ export const defaultRoots: Record<Platform, string[]> = {
 
 export const inventoryEveryMs = 10 * 60_000;
 /** Bounds for one scan. */
-export const limits = { depth: 2, locations: 500, units: 400, budgetMs: 30_000, gitConcurrency: 4 };
+export const limits = {
+  depth: 2,
+  locations: 500,
+  units: 400,
+  budgetMs: 30_000,
+  gitConcurrency: 4,
+  /** Entries read from one folder: a huge folder is cut off, not enumerated. */
+  entries: 2000,
+};
+/** What the server takes for a path: at most 512 characters, absolute, no newline, NUL or `..`. */
+const reportable = (path: string) =>
+  path.length <= 512 && /^\/[^\0\r\n]*$/.test(path) && !path.split('/').includes('..');
 
 const expand = (path: string, home = homedir()) =>
   path === '~' ? home : path.startsWith('~/') ? join(home, path.slice(2)) : path;
@@ -194,27 +206,81 @@ interface Found {
   gitOwner?: number;
 }
 
+interface Stat {
+  dev: number;
+  ino: number;
+  uid: number;
+  isDirectory(): boolean;
+  isFile(): boolean;
+}
+
 /** What the walk needs from the file system. Swappable for tests. */
 export interface WalkFs {
-  lstat(path: string): Promise<{ dev: number; uid: number; isDirectory(): boolean; isFile(): boolean }>;
-  readdir(path: string): Promise<{ name: string; isDirectory(): boolean }[]>;
+  lstat(path: string): Promise<Stat>;
+  /**
+   * Up to `max` entries of the folder at `path`, which must still be the folder `expected` describes (same device and
+   * inode, not a symlink): a folder swapped for a symlink after its lstat is not read. `more` when entries were left.
+   */
+  readdir(
+    path: string,
+    expected: Pick<Stat, 'dev' | 'ino'>,
+    max: number,
+  ): Promise<{ entries: { name: string; isDirectory(): boolean }[]; more: boolean }>;
+  /** The first 256 bytes of a regular file, opened without following a symlink. */
   readMarker(path: string): Promise<string>;
   realpath(path: string): Promise<string>;
 }
 
+const noFollow = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
 export const walkFs: WalkFs = {
   lstat: (path) => lstat(path),
-  readdir: (path) => readdir(path, { withFileTypes: true }),
-  readMarker: async (path) => (await readFile(path, 'utf8')).slice(0, 256),
+  readdir: async (path, expected, max) => {
+    // Open the folder itself (never through a final symlink) and check it is the one the walk saw.
+    const handle = await open(path, noFollow | constants.O_DIRECTORY);
+    try {
+      const info = await handle.stat();
+      if (!info.isDirectory() || info.dev !== expected.dev || info.ino !== expected.ino) throw Error('Folder changed');
+      // On Linux, read the open folder through its descriptor, so a later swap of the path can't redirect the read.
+      const dir = await opendir(process.platform === 'linux' ? `/proc/self/fd/${handle.fd}` : path);
+      const entries: { name: string; isDirectory(): boolean }[] = [];
+      let more = false;
+      try {
+        for await (const entry of dir) {
+          if (entries.length >= max) {
+            more = true;
+            break;
+          }
+          entries.push(entry);
+        }
+      } finally {
+        await dir.close().catch(() => {});
+      }
+      const after = await lstat(path);
+      if (after.dev !== expected.dev || after.ino !== expected.ino) throw Error('Folder changed');
+      return { entries, more };
+    } finally {
+      await handle.close();
+    }
+  },
+  readMarker: async (path) => {
+    const handle = await open(path, noFollow);
+    try {
+      if (!(await handle.stat()).isFile()) throw Error('Not a file');
+      const buffer = Buffer.alloc(256);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      return buffer.subarray(0, bytesRead).toString('utf8');
+    } finally {
+      await handle.close();
+    }
+  },
   realpath: (path) => realpath(path),
 };
 
 async function probe(fs: WalkFs, path: string) {
   const git = await fs.lstat(join(path, '.git')).catch(() => undefined);
-  const marker = await fs
-    .lstat(join(path, markerFile))
-    .then((s) => (s.isFile() ? fs.readMarker(join(path, markerFile)) : undefined))
-    .catch(() => undefined);
+  // readMarker refuses a symlink and anything but a regular file itself; no lstat-then-read race.
+  const marker = await fs.readMarker(join(path, markerFile)).catch(() => undefined);
   const id = marker?.trim();
   return {
     git: Boolean(git && (git.isDirectory() || git.isFile())),
@@ -238,17 +304,22 @@ export async function findLocations(
   const found: Found[] = [];
   const seen = new Set<string>();
   let truncated = false;
+  const late = () => {
+    if (now() <= options.deadline) return false;
+    truncated = true;
+    return true;
+  };
   for (const root of roots) {
     const top = await fs.realpath(root).catch(() => undefined);
     const info = top ? await fs.lstat(top).catch(() => undefined) : undefined;
     if (!top || !info?.isDirectory()) continue;
-    const queue: [string, number][] = [[top, 0]];
+    const queue: [string, number, Pick<Stat, 'dev' | 'ino'>][] = [[top, 0, info]];
     while (queue.length) {
-      if (found.length >= max || now() > options.deadline) {
+      if (found.length >= max || late()) {
         truncated = true;
         break;
       }
-      const [path, level] = queue.shift() as [string, number];
+      const [path, level, stat] = queue.shift() as [string, number, Pick<Stat, 'dev' | 'ino'>];
       if (seen.has(path)) continue;
       seen.add(path);
       const here = await probe(fs, path);
@@ -257,12 +328,14 @@ export async function findLocations(
         continue;
       }
       if (level >= depth) continue;
-      const entries = await fs.readdir(path).catch(() => []);
-      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const read = await fs.readdir(path, stat, limits.entries).catch(() => ({ entries: [], more: false }));
+      if (read.more) truncated = true;
+      for (const entry of read.entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        if (late()) break;
         if (!entry.isDirectory() || entry.name.startsWith('.') || skipDirs.has(entry.name)) continue;
         const child = join(path, entry.name);
         const childInfo = await fs.lstat(child).catch(() => undefined);
-        if (childInfo?.isDirectory() && childInfo.dev === info.dev) queue.push([child, level + 1]);
+        if (childInfo?.isDirectory() && childInfo.dev === info.dev) queue.push([child, level + 1, childInfo]);
       }
     }
     if (truncated) break;
@@ -313,23 +386,57 @@ export interface GitRunner {
   /** The agent's own user id. */
   uid: number;
   platform: Platform;
+  /** A user's primary group, from the passwd database; undefined when the user can't be resolved. */
+  gidOf?: (uid: number) => number | undefined;
+}
+
+/** uid → primary gid, from `/etc/passwd` text. Users only a directory service knows are not in it. */
+export function parsePasswd(text: string): Map<number, number> {
+  const users = new Map<number, number>();
+  for (const line of text.split('\n')) {
+    const [, , uid, gid] = line.split(':');
+    if (uid && gid && /^\d{1,10}$/.test(uid) && /^\d{1,10}$/.test(gid) && !users.has(Number(uid)))
+      users.set(Number(uid), Number(gid));
+  }
+  return users;
+}
+
+/** Reads `/etc/passwd` bounded. Empty when unreadable: then no other user's repo is read. */
+export async function readPasswd(path = '/etc/passwd'): Promise<Map<number, number>> {
+  try {
+    const handle = await open(path, noFollow);
+    try {
+      const buffer = Buffer.alloc(1024 * 1024);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      return parsePasswd(buffer.subarray(0, bytesRead).toString('utf8'));
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return new Map();
+  }
 }
 
 /**
- * How to run git for a repo: as its owner, never as anyone else. A repo's config can name programs (filters, hooks)
- * that `git status` may start, so git runs as the agent's own user only for the agent's own repos. As root on Linux it
- * runs as the repo's owner through `setpriv`; elsewhere a repo of another user gets no git fields.
+ * How to run git for a repo: as its owner, never as anyone else. A repo's config can name programs (filters) that
+ * `git status` may start, so git runs as the agent's own user only for the agent's own repos. As root on Linux it runs
+ * as the repo's owner through `setpriv`, with the owner's real primary group from passwd, supplementary groups
+ * cleared and the owner's environment; an owner passwd doesn't know gets no git fields, nor does a repo of another
+ * user anywhere else. Root's own repos are read without `git status` (see `gitDetails`).
  */
 export function gitCommand(runner: GitRunner, path: string, owner: number | undefined, args: string[]) {
   if (!runner.git || owner === undefined) return;
   // The runner finds `git` (or `setpriv`) in the system directories itself; setpriv gets git's absolute path.
   if (owner === runner.uid) return gitArgv('git', path, args);
   if (runner.uid !== 0 || runner.platform !== 'linux') return;
+  const gid = runner.gidOf?.(owner);
+  if (gid === undefined) return;
   return [
     'setpriv',
     `--reuid=${owner}`,
-    `--regid=${owner}`,
+    `--regid=${gid}`,
     '--clear-groups',
+    '--reset-env',
     '--',
     ...gitArgv(runner.git, path, args),
   ];
@@ -337,31 +444,42 @@ export function gitCommand(runner: GitRunner, path: string, owner: number | unde
 
 const hex = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
-/** Root commit, remote, branch, last commit time and dirty flag. Each part that fails is left out. */
+/** The root commit last found for each path, with the HEAD it was found at. One entry per path. */
+export type RootCommits = Map<string, { head: string; root: string }>;
+
+/**
+ * Root commit, remote, branch, last commit time and dirty flag. Each part that fails is left out. `dirty` is null when
+ * it wasn't checked: `git status` can run a repo's filters, so it never runs as root.
+ */
 export async function gitDetails(
   run: Run,
   runner: GitRunner,
   found: Found,
-  cache: Map<string, string>,
+  cache: RootCommits,
 ): Promise<Partial<CodeLocation> & { gitSkipped?: string }> {
   const command = (args: string[]) => gitCommand(runner, found.path, found.gitOwner, args);
-  if (!command([])) return { gitSkipped: runner.git ? 'other owner' : 'git not installed' };
+  if (!command([]))
+    return {
+      gitSkipped: !runner.git ? 'git not installed' : found.gitOwner === runner.uid ? 'failed' : 'other owner',
+    };
   const go = async (args: string[]) => {
     const result = await run(command(args) ?? []);
     return ok(result) ? result.stdout : undefined;
   };
+  const asRoot = runner.uid === 0 && found.gitOwner === 0;
   const [branch, last, remotes, status] = await Promise.all([
     go(['symbolic-ref', '-q', '--short', 'HEAD']),
     go(['log', '-1', '--format=%H %ct']),
     go(['config', '--get-regexp', '^remote\\..*\\.url$']),
-    go(['status', '--porcelain', '-uno', '--ignore-submodules']),
+    asRoot ? Promise.resolve(null) : go(['status', '--porcelain', '-uno', '--ignore-submodules']),
   ]);
   const [head, seconds] = last?.trim().split(' ') ?? [];
-  let rootCommit = head && cache.get(`${found.path}\n${head}`);
+  const cached = cache.get(found.path);
+  let rootCommit = head && cached?.head === head ? cached.root : undefined;
   if (head && !rootCommit) {
     const roots = (await go(['rev-list', '--max-parents=0', 'HEAD']))?.trim().split('\n');
     rootCommit = roots?.at(-1);
-    if (rootCommit && hex.test(rootCommit)) cache.set(`${found.path}\n${head}`, rootCommit);
+    if (rootCommit && hex.test(rootCommit)) cache.set(found.path, { head, root: rootCommit });
   }
   const urls = (remotes ?? '').split('\n').flatMap((line) => {
     const [key, url] = line.split(' ');
@@ -374,7 +492,7 @@ export async function gitDetails(
     remote: remote ? canonicalRemote(remote) : undefined,
     branch: branch?.trim().slice(0, 120) || undefined,
     lastCommit: Number.isFinite(time) && time > 0 ? new Date(time * 1000).toISOString() : undefined,
-    dirty: status === undefined ? undefined : status.trim() !== '',
+    dirty: status === null ? null : status === undefined ? undefined : status.trim() !== '',
   };
 }
 
@@ -407,8 +525,10 @@ export interface ScanOptions {
   now?: () => Date;
   fs?: WalkFs;
   budgetMs?: number;
-  /** Root commits by path and HEAD, kept between scans. */
-  cache?: Map<string, string>;
+  /** Root commits by path, kept between scans. */
+  cache?: RootCommits;
+  /** uid → primary gid (`/etc/passwd`). Read once per scan when the agent is root and this is unset. */
+  passwd?: Map<number, number>;
 }
 
 /** One inventory scan within the time budget. Never throws: what failed is listed under `skipped`. */
@@ -434,8 +554,18 @@ export async function scanInventory(options: ScanOptions): Promise<Inventory> {
       truncated: true,
     }));
     truncated = walked.truncated;
-    const runner: GitRunner = { git: options.git, uid: options.uid, platform: options.platform };
-    const cache = options.cache ?? new Map<string, string>();
+    const passwd =
+      options.passwd ?? (options.uid === 0 && options.platform === 'linux' ? await readPasswd() : new Map());
+    const runner: GitRunner = {
+      git: options.git,
+      uid: options.uid,
+      platform: options.platform,
+      gidOf: (uid) => passwd.get(uid),
+    };
+    const cache: RootCommits = options.cache ?? new Map();
+    // Drop root commits of paths this scan no longer found, so the cache can't grow without bound.
+    const paths = new Set(walked.found.map((f) => f.path));
+    for (const path of cache.keys()) if (!paths.has(path)) cache.delete(path);
     let gitSkips = 0;
     const details = await pool(walked.found, limits.gitConcurrency, deadline, async (found) => {
       if (!found.git) return {};
@@ -445,10 +575,15 @@ export async function scanInventory(options: ScanOptions): Promise<Inventory> {
     });
     if (details.some((d) => d === undefined)) truncated = true;
     if (gitSkips) skipped.push({ source: 'git', reason: `${gitSkips} repos not read (other owner or no git)` });
-    locations = walked.found.map((found, i) => {
+    locations = walked.found.flatMap((found, i) => {
       const { gitSkipped: _skipped, ...git } = details[i] ?? {};
-      return { path: found.path, root: found.root, git: found.git, marker: found.marker, ...git };
+      if (!reportable(found.path) || !reportable(found.root)) return [];
+      return [{ path: found.path, root: found.root, git: found.git, marker: found.marker, ...git }];
     });
+    // One path the server would refuse must not cost the whole report: it is left out and counted.
+    const unreportable = walked.found.length - locations.length;
+    if (unreportable)
+      skipped.push({ source: 'locations', reason: `${unreportable} paths too long or with control characters` });
   }
   const body: Omit<Inventory, 'at' | 'hash'> = {
     roots,
@@ -467,7 +602,13 @@ export async function scanInventory(options: ScanOptions): Promise<Inventory> {
 export class InventorySchedule {
   private last?: Inventory;
   private lastFullAt = Number.NEGATIVE_INFINITY;
-  private acked?: string;
+  /**
+   * The scan the server last took (`source`) and the hash it took it under (`sent`). They differ when the report
+   * trimmed the inventory to fit: the server only knows the trimmed one's hash.
+   */
+  private acked?: { source: string; sent: string };
+  /** The scan the last `attach` came from. */
+  private attached?: Inventory;
   private scanning?: Promise<void>;
   private nextAt = 0;
 
@@ -499,15 +640,16 @@ export class InventorySchedule {
   attach(now = Date.now()): Inventory | undefined {
     const last = this.last;
     if (!last) return;
-    if (last.hash !== this.acked || now - this.lastFullAt >= 6 * this.everyMs) return last;
-    return { at: last.at, hash: last.hash };
+    this.attached = last;
+    if (!this.acked || last.hash !== this.acked.source || now - this.lastFullAt >= 6 * this.everyMs) return last;
+    return { at: last.at, hash: this.acked.sent };
   }
 
-  /** The server accepted the report that carried `inventory`. */
+  /** The server accepted the report that carried `inventory` (as sent, perhaps trimmed). */
   sent(inventory: Inventory | undefined, now = Date.now()) {
-    if (!inventory) return;
-    this.acked = inventory.hash;
-    if (inventory.locations || inventory.units || inventory.roots) this.lastFullAt = now;
+    if (!inventory || !(inventory.locations || inventory.units || inventory.roots)) return;
+    this.acked = { source: this.attached?.hash ?? inventory.hash, sent: inventory.hash };
+    this.lastFullAt = now;
   }
 
   /** The server didn't know the hash it got: send everything next time. */

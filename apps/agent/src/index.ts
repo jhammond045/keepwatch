@@ -9,7 +9,7 @@
 import { hostname } from 'node:os';
 import { collect } from './collect';
 import { type AgentConfig, loadConfig, loadInventory, loadTools } from './config';
-import { type InventoryConfig, InventorySchedule, scanInventory } from './inventory';
+import { type InventoryConfig, InventorySchedule, type RootCommits, scanInventory } from './inventory';
 import { metricsFor } from './metrics';
 import type { AgentReport } from './report';
 import { commandRunner, currentPlatform, type Run, resolveTool, type ToolPaths } from './run';
@@ -46,7 +46,7 @@ export async function send(config: AgentConfig, report: AgentReport, fetcher: ty
 function inventoryFor(config: InventoryConfig | undefined, run: Run) {
   if (!config || (!config.units && !config.roots)) return;
   const git = resolveTool('git', undefined, platform);
-  const cache = new Map<string, string>();
+  const cache: RootCommits = new Map();
   const uid = process.getuid?.() ?? -1;
   return new InventorySchedule(() =>
     scanInventory({ run, config, platform, uid, git: typeof git === 'string' ? git : undefined, cache }),

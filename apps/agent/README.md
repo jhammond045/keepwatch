@@ -319,11 +319,20 @@ A `.keepwatch-app` file holds one Keepwatch app id (letters, digits and `._:@/-`
 folder that isn't a git repo, so Keepwatch can follow it when it moves.
 
 Git can start programs a repo's config names (filters, an fsmonitor), so the agent runs git only as the owner of the
-repo's `.git`: as itself for its own repos, and as root on Linux through `setpriv --reuid=<owner> --regid=<owner>
---clear-groups`, so a repo can't make root run anything its owner couldn't. A repo of another user, as a non-root
-agent or as root on macOS, is still listed but without git details (`skipped` says how many). Git always runs with
+repo's `.git`: as itself for its own repos, and as root on Linux through `setpriv --reuid=<owner> --regid=<gid>
+--clear-groups --reset-env`, where `<gid>` is the owner's primary group from `/etc/passwd`, so a repo can't make root
+run anything its owner couldn't. An owner `/etc/passwd` doesn't list (a directory-service user) gets no git details.
+`git status`, the one read that can run a repo's filters, never runs as root: a root agent's root-owned repos get
+`dirty: null` (not checked) and every other git field. A repo of another user, as a non-root agent or as root on
+macOS, is still listed but without git details (`skipped` says how many). Git always runs with
 `--no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false`, from `/usr/bin` like every other tool,
 four at a time.
+
+The walk opens each folder without following a symlink and checks it is the folder it saw (same device and inode)
+before reading it, reads at most 2000 entries of one folder and the first 256 bytes of a `.keepwatch-app` file (which
+must be a regular file, not a symlink), and checks the 30 s budget between entries. A path over 512 characters or with
+a control character is left out (`skipped` counts them) rather than sent. When a report has to trim the inventory to
+fit, the trimmed inventory is marked truncated and hashed as sent.
 
 The agent scans in the background every 10 minutes and sends the result with its next report. When nothing changed
 since the server last took it, it sends only the scan time and a hash; once an hour, or when the server answers

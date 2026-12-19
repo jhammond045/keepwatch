@@ -190,7 +190,8 @@ export interface HostLocation {
   branch?: string;
   /** ISO 8601. */
   lastCommit?: string;
-  dirty?: boolean;
+  /** Null when not checked. */
+  dirty?: boolean | null;
 }
 
 /** `GET /api/hosts/:id/inventory`: a host's latest agent inventory. */

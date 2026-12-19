@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { collect } from '../src/collect';
 import { sendReport } from '../src/index';
 import {
@@ -9,11 +12,15 @@ import {
   gitDetails,
   InventorySchedule,
   inventoryHash,
+  limits,
   parseInventoryConfig,
+  parsePasswd,
   parseUnitList,
   parseUnitShow,
+  type RootCommits,
   scanInventory,
   type WalkFs,
+  walkFs,
 } from '../src/inventory';
 import { fitReport } from '../src/report';
 import { parseDocker } from '../src/sources';
@@ -107,20 +114,36 @@ test('units: loaded services and timers only, no plumbing, and never an ExecStar
   expect(JSON.stringify(units)).not.toContain('s3cret');
 });
 
-/** An invented tree: dev 1 is the root's file system, dev 2 a mount inside it. */
-function fakeFs(tree: Record<string, { dev?: number; uid?: number; file?: boolean; marker?: string }>): WalkFs {
+/** An invented tree: dev 1 is the root's file system, dev 2 a mount inside it. Inodes number the paths. */
+function fakeFs(
+  tree: Record<string, { dev?: number; uid?: number; file?: boolean; marker?: string; link?: boolean }>,
+): WalkFs {
   const entry = (path: string) => tree[path];
+  const ino = (path: string) => Object.keys(tree).indexOf(path) + 1;
   return {
     lstat: async (path) => {
       const e = entry(path);
       if (!e) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-      return { dev: e.dev ?? 1, uid: e.uid ?? 1000, isDirectory: () => !e.file, isFile: () => Boolean(e.file) };
+      return {
+        dev: e.dev ?? 1,
+        ino: ino(path),
+        uid: e.uid ?? 1000,
+        isDirectory: () => !e.file && !e.link,
+        isFile: () => Boolean(e.file),
+      };
     },
-    readdir: async (path) =>
-      Object.keys(tree)
+    readdir: async (path, expected, max) => {
+      if (expected.ino !== ino(path)) throw Error('Folder changed');
+      const entries = Object.keys(tree)
         .filter((p) => p.startsWith(`${path}/`) && !p.slice(path.length + 1).includes('/'))
-        .map((p) => ({ name: p.slice(path.length + 1), isDirectory: () => !tree[p]?.file })),
-    readMarker: async (path) => entry(path)?.marker ?? '',
+        .map((p) => ({ name: p.slice(path.length + 1), isDirectory: () => !tree[p]?.file }));
+      return { entries: entries.slice(0, max), more: entries.length > max };
+    },
+    readMarker: async (path) => {
+      const e = entry(path);
+      if (!e?.file) throw Error('Not a file');
+      return e.marker ?? '';
+    },
     realpath: async (path) => {
       if (!entry(path)) throw new Error('ENOENT');
       return path;
@@ -199,15 +222,21 @@ test('git runs as the repo owner only: itself, through setpriv as root on Linux,
     '/srv/tasks',
     'status',
   ]);
-  const root = gitCommand({ git: '/usr/bin/git', uid: 0, platform: 'linux' }, '/srv/tasks', 1000, ['status']);
-  expect(root?.slice(0, 6)).toEqual([
+  // The owner's real primary group from passwd, never the uid as a gid.
+  const gidOf = (uid: number) => (uid === 1000 ? 100 : undefined);
+  const root = gitCommand({ git: '/usr/bin/git', uid: 0, platform: 'linux', gidOf }, '/srv/tasks', 1000, ['status']);
+  expect(root?.slice(0, 7)).toEqual([
     'setpriv',
     '--reuid=1000',
-    '--regid=1000',
+    '--regid=100',
     '--clear-groups',
+    '--reset-env',
     '--',
     '/usr/bin/git',
   ]);
+  // An owner passwd doesn't know: no git at all.
+  expect(gitCommand({ git: '/usr/bin/git', uid: 0, platform: 'linux', gidOf }, '/srv/tasks', 1001, [])).toBeUndefined();
+  expect(gitCommand({ git: '/usr/bin/git', uid: 0, platform: 'linux' }, '/srv/tasks', 1000, [])).toBeUndefined();
   expect(gitCommand({ git: '/usr/bin/git', uid: 1001, platform: 'linux' }, '/srv/tasks', 1000, [])).toBeUndefined();
   expect(gitCommand({ git: '/usr/bin/git', uid: 0, platform: 'darwin' }, '/srv/tasks', 501, [])).toBeUndefined();
   expect(gitCommand({ uid: 1000, platform: 'linux' }, '/srv/tasks', 1000, [])).toBeUndefined();
@@ -231,7 +260,7 @@ const gitOut = (path: string) => ({
 test('git details: oldest root commit, origin as a canonical key, branch, time and dirty flag', async () => {
   const calls: string[][] = [];
   const run = fakeRun(gitOut('/srv/tasks'), calls);
-  const cache = new Map<string, string>();
+  const cache: RootCommits = new Map();
   const runner = { git: '/usr/bin/git', uid: 1000, platform: 'linux' as const };
   const found = { path: '/srv/tasks', root: '/srv', git: true, gitOwner: 1000 };
   const details = await gitDetails(run, runner, found, cache);
@@ -248,6 +277,110 @@ test('git details: oldest root commit, origin as a canonical key, branch, time a
   await gitDetails(run, runner, found, cache);
   expect(calls.some((argv) => argv.includes('rev-list'))).toBe(false);
   expect(await gitDetails(run, runner, { ...found, gitOwner: 0 }, cache)).toEqual({ gitSkipped: 'other owner' });
+  // One cache entry per path: a new HEAD replaces the old one.
+  expect([...cache.keys()]).toEqual(['/srv/tasks']);
+});
+
+test('as root, git status never runs on a root-owned repo: dirty is null', async () => {
+  const calls: string[][] = [];
+  const run = fakeRun(gitOut('/srv/tasks'), calls);
+  const runner = { git: '/usr/bin/git', uid: 0, platform: 'linux' as const };
+  const details = await gitDetails(
+    run,
+    runner,
+    { path: '/srv/tasks', root: '/srv', git: true, gitOwner: 0 },
+    new Map(),
+  );
+  expect(details.dirty).toBeNull();
+  expect(details.branch).toBe('main');
+  expect(calls.some((argv) => argv.includes('status'))).toBe(false);
+});
+
+test('passwd: uid to primary gid, first entry wins, junk ignored', () => {
+  const users = parsePasswd(
+    'root:x:0:0:root:/root:/bin/sh\nada:x:1000:100::/home/ada:/bin/sh\nada2:x:1000:5::/:/\nbad:x:z:1::/:/\n',
+  );
+  expect([...users]).toEqual([
+    [0, 0],
+    [1000, 100],
+  ]);
+});
+
+test('locations: a wide folder is cut off, not enumerated, and the deadline is checked inside it', async () => {
+  const wide: Record<string, { file?: boolean }> = { '/w': {} };
+  for (let i = 0; i < limits.entries + 10; i++) wide[`/w/d${String(i).padStart(5, '0')}`] = {};
+  const cut = await findLocations(['/w'], { deadline: Date.now() + 60_000, fs: fakeFs(wide), depth: 1 });
+  expect(cut.truncated).toBe(true);
+  let clock = 0;
+  const late = await findLocations(['/w'], { deadline: 5, fs: fakeFs(wide), depth: 1, now: () => clock++ });
+  expect(late.truncated).toBe(true);
+  expect(clock).toBeLessThan(20);
+});
+
+test('locations: a marker that is a symlink is not read', async () => {
+  const linked = { '/l': {}, '/l/app': {}, '/l/app/.keepwatch-app': { link: true, marker: 'stolen' } };
+  expect((await findLocations(['/l'], { deadline: Date.now() + 5000, fs: fakeFs(linked) })).found).toEqual([]);
+});
+
+test('the real walk refuses a folder swapped for a symlink, and reads markers bounded', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-walk-'));
+  try {
+    await mkdir(join(dir, 'real'));
+    const before = await walkFs.lstat(join(dir, 'real'));
+    await rename(join(dir, 'real'), join(dir, 'moved'));
+    await symlink(join(dir, 'moved'), join(dir, 'real'));
+    await expect(walkFs.readdir(join(dir, 'real'), before, 10)).rejects.toThrow();
+    await writeFile(join(dir, 'marker'), `${'m'.repeat(10_000)}`);
+    expect((await walkFs.readMarker(join(dir, 'marker'))).length).toBe(256);
+    await symlink(join(dir, 'marker'), join(dir, 'marker-link'));
+    await expect(walkFs.readMarker(join(dir, 'marker-link'))).rejects.toThrow();
+    const ok = await walkFs.readdir(join(dir, 'moved'), await walkFs.lstat(join(dir, 'moved')), 10);
+    expect(ok).toEqual({ entries: [], more: false });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a path the server would refuse is left out and counted, not sent', async () => {
+  const long = `/srv/${'x'.repeat(520)}`;
+  const odd = {
+    '/srv': {},
+    [long]: {},
+    [`${long}/.keepwatch-app`]: { file: true, marker: 'odd' },
+    '/srv/ok': {},
+    '/srv/ok/.keepwatch-app': { file: true, marker: 'ok' },
+  };
+  const scan = await scanInventory({
+    run: fakeRun({}),
+    config: { units: false, composeDirs: false, roots: ['/srv'] },
+    platform: 'linux',
+    uid: 1000,
+    fs: fakeFs(odd),
+  });
+  expect(scan.locations?.map((l) => l.path)).toEqual(['/srv/ok']);
+  expect(scan.skipped).toEqual([{ source: 'locations', reason: '1 paths too long or with control characters' }]);
+});
+
+test('a trimmed inventory is sent under its own hash, and acked as the scan it came from', async () => {
+  const locations = Array.from({ length: 800 }, (_, i) => ({
+    path: `/srv/${'p'.repeat(400)}${i}`,
+    root: '/srv',
+    git: false,
+  }));
+  const body = { roots: ['/srv'], locations };
+  const inventory = { at: '2026-01-01T00:00:00.000Z', hash: inventoryHash(body), ...body };
+  const fitted = fitReport({ hostId: 'h', intervalSeconds: 60, inventory } as Parameters<typeof fitReport>[0]);
+  expect(fitted.inventory?.truncated).toBe(true);
+  const { at: _at, hash, ...sent } = fitted.inventory ?? inventory;
+  expect(hash).toBe(inventoryHash(sent));
+  expect(hash).not.toBe(inventory.hash);
+  const schedule = new InventorySchedule(async () => inventory, 1000);
+  schedule.tick(0);
+  await schedule.settle();
+  schedule.attach(0);
+  schedule.sent(fitted.inventory, 0);
+  // Unchanged scan: a hash-only report names the hash the server has.
+  expect(schedule.attach(10)).toEqual({ at: inventory.at, hash });
 });
 
 test('a scan sends units, locations and roots, hashes everything but the time, and lists what it skipped', async () => {
