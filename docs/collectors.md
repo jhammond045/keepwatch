@@ -355,6 +355,11 @@ branch, last commit time and a dirty flag). The host's **Code** tab shows them. 
 folder names vary: see [Inventory](../apps/agent/README.md#inventory-opt-in) in the agent README. The latest
 inventory per host is kept in `inventory.db` and dropped after 30 days without a report.
 
+## T3 Code
+
+Reads the environments and projects each T3 Code server knows, over its MCP with a read-only `mcp-client` token, and
+never threads. See [t3code.md](t3code.md).
+
 ## Agents
 
 Reads AI agent session logs and scheduled jobs on the machine Keepwatch runs on. It keeps metadata only (time, model,

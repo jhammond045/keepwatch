@@ -33,6 +33,8 @@ test('exposes the MCP tools with honest annotations and calls hosts.get', async 
       'monitors.list',
       'notes.add',
       'plans.diff',
+      't3.environments',
+      't3.projects',
       'vm.snapshot',
       'vm.start',
       'vm.stop',

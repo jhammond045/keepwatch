@@ -80,6 +80,8 @@ call is logged there.
 | `hosts.get` | read | One host: storage, pending changes, history. |
 | `metrics.query` | read | Recent samples for a host or monitor. |
 | `apps.search` | read | Find launcher apps by name, group, host, port or URL. |
+| `t3.environments` | read | [T3 Code](t3code.md) servers and environments, and the host each runs on. |
+| `t3.projects` | read | T3 Code projects grouped by repo, with their checkouts and an "Open in T3 Code" link. Never threads. |
 | `monitors.list` | read | Uptime monitors and recent drifts. |
 | `backups.list` | read | Backup coverage, recent runs and destinations. |
 | `findings.list` | read | Current findings and their evidence. With `muted: true`, the mutes and the findings they hide. |
