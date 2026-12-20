@@ -40,6 +40,13 @@ export interface Usage {
 
 export type HostKind = 'hypervisor' | 'vm' | 'lxc' | 'nas' | 'router' | 'modem' | 'device';
 
+/** A local network interface the agent reported: name, one address, and the MAC when the OS gives one. */
+export interface HostInterface {
+  name: string;
+  ip: string;
+  mac?: string;
+}
+
 export interface HostSummary {
   id: string;
   name: string;
@@ -48,6 +55,8 @@ export interface HostSummary {
   /** Why it isn't ok, short ("Disk 91%"). */
   reason?: string;
   ip?: string;
+  /** Local interfaces from keepwatch-agent. */
+  interfaces?: HostInterface[];
   /** Parent host id (a VM's hypervisor). */
   parentId?: string;
   /** Proxmox VMID for guests. */
@@ -190,6 +199,9 @@ export interface ServiceSummary {
   hostId: string;
   name: string;
   image?: string;
+  /** Docker Compose project and service labels, when the agent reports them. */
+  composeProject?: string;
+  composeService?: string;
   state: 'running' | 'exited' | 'restarting' | 'paused' | 'unknown';
   ports: PortBinding[];
   cpuPct?: number;
@@ -459,6 +471,13 @@ export interface ApiRoutes {
   'GET /api/findings': Finding[];
   'GET /api/mutes': MutesView;
   'POST /api/mutes': Mute;
+  'GET /api/inventory': import('./fleet').InventoryState;
+  'GET /api/inventory/history/:revision': import('./fleet').FleetInventory;
+  'POST /api/inventory/import': import('./fleet').FleetInventory;
+  'POST /api/inventory': import('./fleet').InventoryState;
+  'GET /api/inventory/proposals': { proposals: import('./fleet').InventoryProposal[] };
+  'POST /api/inventory/proposals/:id/approve': { ok: true };
+  'POST /api/inventory/proposals/:id/dismiss': { ok: true };
   'DELETE /api/mutes/:id': { ok: true };
   'GET /api/collectors': CollectorStatus[];
   'GET /api/health': {

@@ -489,6 +489,22 @@ describe('service worker install', () => {
     );
   });
 
+  test('a lazy shell file is left out of the install and cached on first use', async () => {
+    const requests: string[] = [];
+    const shell = buildShell(['assets/index-v1.js', 'assets/elk-v1.js'], 'v1', OFFLINE, ['assets/elk-v1.js']);
+    shell.files = shell.files.filter((file) => file.startsWith('assets/'));
+    const worker = lone(shell, async (input) => {
+      requests.push(typeof input === 'string' ? input : input.url);
+      return new Response('code', { headers: { 'content-type': 'text/javascript' } });
+    });
+    await worker.install();
+    expect(requests.some((url) => url.endsWith('elk-v1.js'))).toBe(false);
+    const request = new Request(`${root}assets/elk-v1.js`);
+    expect(await (await worker.fetch(request))?.text()).toBe('code');
+    expect(await (await worker.fetch(request))?.text()).toBe('code');
+    expect(requests.filter((url) => url.endsWith('elk-v1.js'))).toHaveLength(1);
+  });
+
   test('downloads the shell from the network, refusing redirects', async () => {
     const seen: RequestInit[] = [];
     const worker = lone({ version: 'v1', files: ['assets/index-v1.js'], offline: OFFLINE }, async (_input, init) => {

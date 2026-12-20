@@ -30,6 +30,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   key it resolved to, and runs only with the key in `actions.ssh.identity_file` and the known_hosts file in
   `actions.ssh.known_hosts_file`. Planning on SSH hosts needs an owner password (from MCP too), and read-only checks
   are capped per host and overall.
+- keepwatch-agent reports local interface names, addresses and MACs (from the OS, without running a command) and
+  each container's Docker Compose project and service. Only those two labels are read; other labels stay out.
+- Fleet map (Infrastructure → Fleet map): places, wiring, application groups and plans that collectors can't see.
+  Reported hosts appear on their own; you place them in locations, set each device's uplink, add switches and other
+  equipment, and group services into applications (by Compose project or by name). The Planned view shows future
+  devices, moves and connections, and Compare & apply turns chosen ones into the current inventory. Every save is a
+  numbered revision in a new `inventory.db`, with history, restore, undo, import and export. Edits need an owner
+  password in live mode. Nothing on the map changes the lab. `fleet.inventory` can seed it from a YAML file.
+- MCP tools for the fleet map: `inventory.list` and `plans.diff` read the inventory and its plan, and
+  `inventory.propose` (off by default, HTTP only, needs an owner password) queues a whole new document for the owner
+  to approve or dismiss under Fleet map → History. A proposal made from an older revision can't be approved.
 - TP-Link Deco collector: reads the mesh, LAN clients, WAN address and UPnP mappings over the Deco's local web
   API. Read-only.
 - Mute a finding or a whole host, for 1, 7 or 30 days or until unmuted, with an optional note. Muted findings leave

@@ -1,13 +1,17 @@
 /**
- * What the service worker may touch. It caches one thing: the static app shell listed at build time. It never
- * stores anything at runtime, and it never handles the API or MCP, so private, session-bound responses and login
- * cookies are left to the browser and the server.
+ * What the service worker may touch. It caches one thing: the static app shell listed at build time. Large chunks
+ * few pages need (the fleet map's layout engine) are part of the shell but downloaded on first use rather than at
+ * install. It never handles the API or MCP, so private, session-bound responses and login cookies are left to the
+ * browser and the server.
  */
 
 /** The build's app shell, relative to the app's base path, and the offline page, built into the worker. */
 export interface Shell {
   version: string;
+  /** Downloaded at install. */
   files: string[];
+  /** Shell files cached the first time a page loads them, not at install. */
+  lazy?: string[];
   offline: string;
 }
 
@@ -68,8 +72,27 @@ export function shellUrls(shell: Shell, scope: string) {
   return shell.files.map((file) => new URL(file, scope).href);
 }
 
-/** The shell for one build: hashed JS, CSS and fonts under `assets/`, plus the public shell files. */
-export function buildShell(bundleFiles: readonly string[], version: string, offline: string): Shell {
+/** Absolute URLs of the shell files cached on first use. */
+export function lazyUrls(shell: Shell, scope: string) {
+  return (shell.lazy ?? []).map((file) => new URL(file, scope).href);
+}
+
+/**
+ * The shell for one build: hashed JS, CSS and fonts under `assets/`, plus the public shell files. Files in `lazy`
+ * stay out of the install and are cached on first use.
+ */
+export function buildShell(
+  bundleFiles: readonly string[],
+  version: string,
+  offline: string,
+  lazy: readonly string[] = [],
+): Shell {
+  const later = new Set(lazy);
   const assets = bundleFiles.filter((file) => HASHED.test(file)).sort();
-  return { version, files: [...PUBLIC_SHELL, ...assets], offline };
+  return {
+    version,
+    files: [...PUBLIC_SHELL, ...assets.filter((file) => !later.has(file))],
+    lazy: assets.filter((file) => later.has(file)),
+    offline,
+  };
 }

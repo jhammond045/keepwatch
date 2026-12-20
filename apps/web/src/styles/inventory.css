@@ -1,0 +1,528 @@
+.iv {
+  --iv-height: max(490px, calc(100dvh - 240px));
+  font-size: 14px;
+  background: var(--paper);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.iv-wide {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  --iv-height: calc(100dvh - 122px);
+  border-radius: 0;
+  overflow: auto;
+}
+.iv-bar,
+.ia-head,
+.ia-toggle,
+.ia-pin,
+.ia-region header,
+.ia-room-title,
+.ia-room-title button,
+.ia-region :where(header) button,
+.ia-tile,
+.ia-apps button,
+.ia-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.iv-bar,
+.ia-head {
+  padding: 12px 16px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.iv-bar :is(input, select, button),
+.iv-panel :is(input, select),
+.iv-close {
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 9px 11px;
+  max-width: 100%;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font: inherit;
+  font-weight: 560;
+  cursor: pointer;
+}
+.iv-bar input {
+  flex: 1;
+  min-width: 166px;
+  cursor: text;
+}
+.iv-bar select:not(.iv-add) {
+  max-width: 205px;
+}
+.iv-bar .iv-add {
+  background: var(--accent);
+  color: var(--on);
+}
+.iv-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.iv-edit {
+  grid-template-columns: minmax(0, 1fr) 360px;
+}
+.iv-aside,
+.iv-stage {
+  min-width: 0;
+  overflow: auto;
+  height: var(--iv-height);
+  overscroll-behavior: contain;
+}
+.iv-aside {
+  border-left: 1px solid var(--line);
+  background: var(--paper);
+  position: relative;
+}
+.iv-aside .ki {
+  max-height: none;
+  border: none;
+  border-radius: 0;
+}
+.iv-panel {
+  padding: 20px;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.iv-panel h3 {
+  font-size: 19px;
+  margin: 14px 0;
+}
+.iv-panel p,
+.iv-panel small {
+  display: block;
+  color: var(--muted);
+  margin: 6px 0;
+}
+.iv-panel :is(select, input) {
+  width: 100%;
+  margin: 6px 0;
+}
+.iv-panel form,
+.iv-panel section,
+.iv-version,
+.iv-panel details {
+  display: block;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  width: 100%;
+  text-align: left;
+}
+.iv-panel summary,
+.iv-version {
+  cursor: pointer;
+}
+.iv-panel pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--soft);
+  max-height: 250px;
+  overflow: auto;
+}
+.iv-panel .btn {
+  margin: 3px;
+}
+.iv-close {
+  float: right;
+  margin: 14px;
+  font-size: 12px;
+}
+.iv-error,
+.iv > p,
+.iv-stage > p {
+  padding: 14px;
+}
+.iv-error {
+  color: var(--bad);
+  background: var(--brick-l);
+}
+.iv-error button {
+  text-decoration: underline;
+}
+.ia {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--soft);
+  container-type: inline-size;
+}
+.ia-head {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 10px 16px;
+}
+.ia-head > span {
+  margin-right: auto;
+}
+.ia-toggle {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 12px;
+  padding: 3px;
+  gap: 2px;
+}
+.ia button {
+  cursor: pointer;
+  text-align: left;
+}
+.ia-toggle button,
+.ia-pin {
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-weight: 650;
+}
+.ia-toggle button[aria-pressed="true"],
+.ia-pin[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--wash);
+}
+.ia-sheet,
+.ia-wire {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.ia-sheet {
+  padding: 16px;
+  height: auto;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-rows: max-content;
+  align-content: start;
+  align-items: start;
+  gap: 14px;
+  background: radial-gradient(var(--line) 0.8px, transparent 0.9px) 0 0 / 16px 16px;
+}
+.ia-column {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  align-content: start;
+}
+.ia-region {
+  --tone: var(--accent);
+  --pale: var(--wash);
+  border: 1px solid color-mix(in srgb, var(--tone) 20%, var(--line));
+  border-radius: 18px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--pale) 48%, var(--paper));
+  box-shadow: var(--sh);
+}
+.ia-region[data-tone="1"] {
+  --tone: var(--blue);
+  --pale: var(--sky-l);
+}
+.ia-region[data-tone="2"] {
+  --tone: var(--violet);
+  --pale: var(--violet-l);
+}
+.ia-region[data-tone="3"] {
+  --tone: var(--warn);
+  --pale: var(--amber-l);
+}
+.ia-region header {
+  background: var(--pale);
+  color: var(--tone);
+  font-weight: 750;
+  padding: 5px 0 0 13px;
+  letter-spacing: -0.02em;
+  font-size: 16px;
+  min-height: 48px;
+}
+.ia-region header > svg {
+  margin-left: auto;
+  align-self: end;
+}
+.ia-region button[aria-expanded="true"] > .ic {
+  transform: rotate(90deg);
+}
+.ia-room {
+  padding: 9px 12px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--tone) 10%, transparent);
+}
+.ia-room[data-drop="true"] {
+  box-shadow: inset 0 0 0 2px var(--green);
+  background: var(--wash);
+}
+.ia-room-title {
+  min-height: 26px;
+  margin-bottom: 5px;
+  color: var(--tone);
+  font-size: 13px;
+  font-weight: 700;
+}
+.ia-room-title button:where(:first-child) {
+  margin-right: auto;
+}
+.ia-room-title span {
+  font-size: 11px;
+  opacity: 0.8;
+}
+.ia-room-title b {
+  color: var(--bad);
+  font-size: 11px;
+}
+.ia-devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 6px;
+}
+.ia-device {
+  position: relative;
+  background: var(--paper);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  min-width: 0;
+  box-shadow: var(--sh);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.ia-device[data-route="true"] {
+  border-color: var(--tone);
+  box-shadow: var(--sh-up);
+}
+.ia-device[data-change="true"] {
+  border: 1.5px dashed var(--violet);
+}
+.ia-device[data-active="true"] {
+  outline: 2px solid var(--tone);
+}
+.ia-device > input {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  opacity: 0;
+  accent-color: var(--tone);
+}
+.ia-device:is(:hover, :focus-within) > input,
+.ia-device > input:checked {
+  opacity: 1;
+}
+.ia-tile {
+  width: 100%;
+  padding: 10px 9px;
+  line-height: 1.23;
+}
+.ia-tile i,
+.ia-summary button {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  background: var(--pale);
+  color: var(--tone);
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+}
+.ia-tile em {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+  border: 2px solid var(--paper);
+}
+.ia-tile em[data-status="ok"] {
+  background: var(--green);
+}
+.ia-tile em[data-status="warn"] {
+  background: var(--amber);
+}
+.ia-tile em:is([data-status="crit"], [data-status="down"]) {
+  background: var(--bad);
+}
+.ia-tile span {
+  min-width: 0;
+}
+.ia-tile strong,
+.ia-tile small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ia-tile strong {
+  font-size: 13px;
+  letter-spacing: -0.015em;
+}
+.ia-tile small,
+.ia-apps small {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 3px;
+}
+.ia-summary {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ia-summary button {
+  background: var(--paper);
+}
+.ia-sheet[data-depth="2"] .ia-devices {
+  grid-template-columns: 1fr;
+}
+.ia-apps {
+  font-size: 13px;
+}
+.ia-apps button,
+.ia-apps details {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  padding: 7px 12px;
+  overflow-wrap: anywhere;
+}
+.plan-moves button,
+.plan-apps button {
+  color: var(--violet);
+  font-size: 13px;
+}
+.plan-moves button {
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: var(--paper);
+  border: 1px dashed var(--violet);
+}
+.plan-moves button:hover,
+.plan-apps button:hover {
+  background: var(--wash);
+}
+.ia-apps button:hover,
+.ia-apps summary:hover {
+  color: var(--tone);
+}
+.ia-apps small {
+  margin-left: auto;
+}
+.ia-apps p {
+  font-size: 12px;
+  padding-top: 6px;
+  color: var(--muted);
+}
+.ia footer {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+@media (max-width: 1000px) {
+  .iv-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .iv-aside {
+    position: fixed;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    height: 100dvh;
+    width: min(400px, 100%);
+    z-index: 650;
+    box-shadow: 0 0 0 100vw #142f2944;
+  }
+  .iv-error {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 680;
+  }
+  .iv-bar {
+    font-size: 12px;
+    padding: 10px;
+    gap: 5px;
+  }
+  .iv-bar :is(input, select, button) {
+    padding: 7px;
+  }
+  .iv {
+    --iv-height: max(480px, calc(100dvh - 308px));
+  }
+  .iv-wide {
+    --iv-height: calc(100dvh - 165px);
+  }
+}
+@container (max-width: 650px) {
+  .ia-head {
+    gap: 4px;
+    padding: 8px;
+  }
+  .ia-toggle button,
+  .ia-pin {
+    font-size: 12px;
+    padding: 5px 7px;
+  }
+  .ia-sheet {
+    padding: 8px;
+  }
+  .ia-device > input {
+    opacity: 0.6;
+  }
+  .ia-head > span {
+    font-size: 11px;
+  }
+}
+
+.ia fieldset,
+.fm-directory fieldset {
+  border: 0;
+  min-width: 0;
+}
+.ia fieldset.ia-device {
+  border: 1px solid var(--line);
+}
+.ia fieldset.ia-device[data-route="true"] {
+  border-color: var(--tone);
+}
+.ia fieldset.ia-device[data-change="true"] {
+  border: 1.5px dashed var(--violet);
+}
+
+.iv-bar button:hover,
+.iv-close:hover {
+  background: var(--wash);
+}
+.iv-bar button:disabled {
+  opacity: 0.4;
+}
+.iv-bar .plan-filter[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on);
+}
+.iv-panel .plan-card input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--accent);
+  margin-right: 6px;
+}
+.plan-card label {
+  font-weight: 700;
+  cursor: pointer;
+}
+.plan-actions,
+.plan-moves {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.plan-actions {
+  margin: 5px 0;
+}
+.plan-moves {
+  padding: 9px 14px;
+  max-height: 100px;
+  overflow: auto;
+}

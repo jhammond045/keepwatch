@@ -424,6 +424,19 @@ again without matching. A source that is only away keeps the match. A mute here 
 covers the same host or finding under its other id, so the UI can't save a second one through it. In demo mode,
 mutes are kept per demo set until restart.
 
+## `fleet`
+
+The [Fleet map](fleet-map.md) keeps its inventory in `inventory.db` in the data dir. Everything here is optional.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `fleet.inventory` | path | none | YAML or JSON inventory imported as revision 1 the first time the map is read. After that the saved revisions win. |
+
+```yaml
+fleet:
+  inventory: ~/.config/keepwatch/inventory.yaml
+```
+
 ## `mcp`
 
 | Key | Type | Default | What |

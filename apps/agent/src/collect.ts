@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import {
   alfStateArgv,
   alfStealthArgv,
@@ -52,6 +54,30 @@ import {
 
 export const agentVersion = '0.1.0';
 
+/**
+ * Local interface names, addresses and MACs. Skips loopback and veth pairs (short-lived Docker plumbing, not host
+ * identities), keeps at most 64 addresses, and never throws: an unreadable list is simply left out.
+ */
+export function hostInterfaces(
+  read: () => ReturnType<typeof networkInterfaces> = networkInterfaces,
+): AgentReport['interfaces'] {
+  try {
+    const records: NonNullable<AgentReport['interfaces']> = [];
+    for (const [name, addresses] of Object.entries(read())) {
+      if (!name || name.length > 128 || /^veth[a-f0-9]+$/i.test(name)) continue;
+      for (const { address, internal, mac } of addresses ?? []) {
+        if (internal || !isIP(address)) continue;
+        const validMac = /^(?:[a-f0-9]{2}:){5}[a-f0-9]{2}$/i.test(mac) && mac !== '00:00:00:00:00:00';
+        records.push({ name, ip: address, mac: validMac ? mac.toUpperCase() : undefined });
+        if (records.length === 64) return records;
+      }
+    }
+    return records;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface CollectOptions {
   hostId: string;
   hostname?: string;
@@ -63,6 +89,8 @@ export interface CollectOptions {
   metrics?: MetricsReader;
   /** Which commands to run. Linux unless set. */
   platform?: Platform;
+  /** Reads local interfaces. `hostInterfaces` unless set (tests pass a fake). */
+  interfaces?: () => AgentReport['interfaces'];
 }
 
 type Skip = { source: Source; reason: string };
@@ -211,6 +239,7 @@ export async function collect(unsafeRun: Run, options: CollectOptions): Promise<
   return fitReport({
     hostId: options.hostId,
     hostname: options.hostname,
+    interfaces: (options.interfaces ?? hostInterfaces)(),
     at: options.now.toISOString(),
     agent: agentVersion,
     intervalSeconds: options.intervalSeconds,

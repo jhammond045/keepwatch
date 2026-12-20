@@ -61,6 +61,8 @@ apps (manual entries and accepted discoveries), collector runs, uptime checks, f
 `logs.db`. Each tier's retention comes from the `history` config block (by default raw for 48 h, hourly for 90 days,
 daily for 2 years). Range queries (`GET /api/metrics`) read from the finest tier whose data covers the range and
 return at most 400 points (`apps/server/src/store/ranges.ts`). Migrations run at start. Demo mode uses its own database.
+The fleet map's inventory revisions live apart in `inventory.db` (`apps/server/src/store/inventory.ts`), so the map
+can be backed up or reset without touching history.
 
 ## MCP
 

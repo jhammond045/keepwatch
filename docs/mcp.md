@@ -73,6 +73,9 @@ call is logged there.
 
 | Tool | Mode | What |
 | --- | --- | --- |
+| `inventory.list` | read | The [fleet map](fleet-map.md) inventory document and its revision. |
+| `plans.diff` | read | Compare current and planned devices, applications and connections. |
+| `inventory.propose` | write | Submit a revision-checked inventory for owner review in Fleet map. |
 | `hosts.list` | read | Hosts and guests with their status. |
 | `hosts.get` | read | One host: storage, pending changes, history. |
 | `metrics.query` | read | Recent samples for a host or monitor. |
@@ -110,6 +113,15 @@ result is unknown, its host stays locked: `held: "checking"` while Keepwatch pro
 
 ## Write tools need your approval
 
-A write tool never changes the lab. It makes a plan and puts it in **Needs you**. The assistant gets back
+`inventory.propose` is off by default; switch it on under **Assistant**. It works over HTTP MCP with an owner password
+set (not over stdio). The assistant reads `inventory.list`, edits a copy of `inventory` (moves a device by changing its
+`location`, groups services in `applications`, adds equipment) and sends the whole document back with the same
+`revision` and a short `message`. The proposal waits under **Fleet map → History**, with its differences, until you
+approve or dismiss it. If the inventory changed in the meantime it can't be approved; the assistant reads it again and
+proposes afresh. A seeded inventory is stored as revision 1 the first time it is read, so a proposal always names a
+stored revision. At most 20 proposals wait at once; in demo mode they last until restart, like demo edits. Approving only saves a new inventory revision: nothing in the lab
+changes.
+
+Other write tools make a plan and put it in **Needs you**. The assistant gets back
 "waiting for the owner to approve it". Nothing happens until you press **Approve** in Keepwatch. Actions must also be
 on (`actions.enabled: true`). See [security.md](security.md#actions-and-approvals).

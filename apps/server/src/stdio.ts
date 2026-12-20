@@ -17,6 +17,7 @@ async function main() {
   const assistant = watch.assistantStore;
   // A run requested here would wait in this process, where the owner can't approve it: writes go over HTTP.
   const lab: McpLab = {
+    inventory: watch.inventory,
     read: watch.read.bind(watch),
     host: watch.host.bind(watch),
     metrics: watch.metrics.bind(watch),
@@ -29,7 +30,7 @@ async function main() {
       },
     },
   };
-  const server = createMcp(lab, { assistant, client: 'stdio' });
+  const server = createMcp(lab, { assistant, client: 'stdio', inventoryReadOnly: true });
   const transport = new StdioServerTransport();
   let closing: Promise<void> | undefined;
   const close = () => {

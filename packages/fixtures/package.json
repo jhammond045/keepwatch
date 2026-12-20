@@ -9,7 +9,8 @@
     ".": "./index.ts",
     "./api": "./api.ts",
     "./network": "./network.ts",
-    "./actions": "./actions.ts"
+    "./actions": "./actions.ts",
+    "./fleet": "./fleet.ts"
   },
   "dependencies": {
     "@keepwatch/shared": "workspace:*"

@@ -133,6 +133,10 @@ collectors:
 #   logs: 14d
 #   log_lines: 50000
 
+# Fleet map (Infrastructure → Fleet map): an optional inventory file that fills the map until its first save.
+# fleet:
+#   inventory: ~/.config/keepwatch/inventory.yaml
+
 # Allow Keepwatch to change the lab. Off by default; every run still needs your approval.
 # actions:
 #   enabled: false

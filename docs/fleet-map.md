@@ -1,0 +1,113 @@
+# Fleet map
+
+Open **Infrastructure → Fleet map** at `/fleet`. Hosts, services and apps that collectors report appear on their own.
+The Network page still shows observed routes, traffic and exposure. The fleet map adds what no collector can see:
+named locations, wiring, equipment without an agent, application groups and planned changes. It never changes the
+lab.
+
+## Views
+
+- **Physical** shows devices by location. **Places** groups them into rooms. Drag a device into a room to move it,
+  or use **Arrange** to pin its order. **Wiring** draws each device's uplink and any extra connections, and traces a
+  device's path when you focus it. **List** shows the same devices as cards with their applications.
+- **Applications** shows only devices that run something, with their application groups and other services.
+- **Planned** shows the inventory as it will be: future devices, moved applications, new connections and changed
+  uplinks or locations, in purple. **Changes only** hides everything else. **Compare & apply** lists the whole plan;
+  select items, review them, and apply them as one saved revision. Applying never deploys, rewires or restarts
+  anything.
+
+Select a card to open the inspector. It shows the host's status, metrics and interfaces when a collector reports it,
+and edits the device's name, kind, location, uplink, plan and notes. **Interfaces** come from keepwatch-agent.
+
+## Saving
+
+Every save is a numbered revision in `inventory.db` in the data dir. **History** lists the last 100 revisions, and
+restoring one saves it as a new revision. Undo and redo step through your own saves in this tab. If someone else saved
+first, the save is refused and you reload instead of overwriting their change. **Export JSON** downloads the current
+document. **Import YAML or JSON** previews the differences before replacing it. Exports can contain private names and
+notes, so keep them out of public repositories.
+
+An assistant can read the inventory and propose a new revision over [MCP](mcp.md); proposals wait under **History**
+until you approve or dismiss them.
+
+In live mode, editing needs an owner password; without one the map is read-only. In demo mode the map starts from the
+demo lab's inventory (revision 1) and edits last until restart. Back up `inventory.db` with SQLite's online backup, or copy it
+with Keepwatch stopped.
+
+## Seed it from a file
+
+Point `fleet.inventory` at a YAML or JSON file to fill the map. The first time the map is read, the file is imported
+as revision 1 (author `seed`). After that the saved revisions win, and the file is no longer read. A file that is
+missing, invalid, not a regular file, a symlink, or over 448 KB is not imported: the map shows a warning and tries
+again on the next read. Restart Keepwatch after changing the path. Use a path the server can read, and
+mount the file read-only in Docker.
+
+```yaml
+fleet:
+  inventory: ~/.config/keepwatch/inventory.yaml
+```
+
+```yaml
+devices:
+  - id: gateway
+    kind: router
+    location: [Home, Downstairs]
+  - id: studio-switch
+    name: Studio switch
+    kind: switch
+    location: [Home, Upstairs, Studio]
+    via: gateway
+    medium: Ethernet
+    note: Eight unmanaged ports
+  - id: studio
+    location: [Home, Upstairs, Studio]
+    via: studio-switch
+    medium: Ethernet
+  - id: db
+    location: [Workshop, Rack A]
+  - id: mini
+    location: [Workshop, Rack B]
+    planned: true
+applications:
+  - id: archive
+    name: Photo archive
+    host: studio
+    services: [photos-api, photos-worker]
+    dependsOn: [database]
+    moveTo: mini
+  - id: database
+    name: Database
+    host: db
+    services: [postgres]
+```
+
+## The document
+
+- **Devices.** `id` matches the Keepwatch host ID for reported hosts. Give other equipment a stable new ID. `kind` is
+  `host` (default), `router`, `switch`, `storage`, `cloud` or `device`. `location` goes from broad to specific, and
+  every prefix is a filter; leave it empty when unknown. `via` names one primary upstream device and `medium` labels
+  that link. Don't infer physical links from reachability. `sources` lists other IDs for the same device, such as a
+  second collector's host ID; an ID belongs to one device only.
+- **Applications.** Each has a unique `id`, a `name` and a `host`. Services match only on that host. Set `project` to
+  follow a Compose project (keepwatch-agent reports it), `exclude` for exceptions and `services` for other members by
+  name. `dependsOn` lists the application IDs it needs. An existing Keepwatch app matches by ID or by name on the same
+  host; `appId` picks one explicitly and `url` overrides its address. Split distributed parts into separate
+  applications joined by `dependsOn`.
+- **Links** are extra named connections (`from`, `to`, `label`), such as a backup path or a VPN.
+- **Locations** lists places that have no device yet.
+- **Plans.** `planned: true` marks a future device, application or link. For an existing device, `plan` overrides only
+  `name`, `location`, `note`, `via` and `medium` in the Planned view. For a migration keep the current `host` and add
+  `moveTo`; after the real move, update `host` and remove `moveTo`. Both today's and the planned wiring must be free
+  of loops.
+
+Keepwatch refuses a document with duplicate IDs, unknown references, loops, unknown fields or URLs with credentials.
+To check a file before importing it, run this from the repository root. It prints the counts, or throws:
+
+```sh
+bun -e 'import {parseFleet} from "./apps/server/src/fleet"; const f=parseFleet(await Bun.file(process.argv[1]).text()); console.log(f.devices.length, f.applications.length)' inventory.yaml
+```
+
+The inspector marks an entry you saved as **Inventory** and a reported host you haven't edited as **Discovered**.
+**Unobserved** means a configured service name is
+missing from its host's report (a stopped one-shot job can be normal). Application counts describe service states,
+not end-to-end availability.

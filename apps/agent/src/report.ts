@@ -11,6 +11,8 @@ export interface Container {
   id: string;
   name: string;
   image?: string;
+  composeProject?: string;
+  composeService?: string;
   state: string;
   ports: { port: number; protocol: Protocol; ip?: string }[];
 }
@@ -84,6 +86,7 @@ export interface HostMetrics {
 export interface AgentReport {
   hostId: string;
   hostname?: string;
+  interfaces?: { name: string; ip: string; mac?: string }[];
   at: string;
   agent: string;
   intervalSeconds: number;
@@ -111,6 +114,7 @@ export function fitReport(report: AgentReport, max = maxReportBytes - 4096): Age
       continue;
     }
     const lengths = {
+      interfaces: next.interfaces?.length ?? 0,
       firewall: next.firewall?.rules.length ?? 0,
       listening: next.listening?.length ?? 0,
       containers: next.containers?.length ?? 0,
@@ -121,6 +125,7 @@ export function fitReport(report: AgentReport, max = maxReportBytes - 4096): Age
     if (length <= 1) break;
     if (key === 'firewall' && next.firewall)
       next.firewall = { ...next.firewall, rules: half(next.firewall.rules) ?? [] };
+    if (key === 'interfaces') next.interfaces = half(next.interfaces);
     if (key === 'listening') next.listening = half(next.listening);
     if (key === 'containers') next.containers = half(next.containers);
     if (key === 'disks') next.disks = half(next.disks);

@@ -10,7 +10,7 @@ On Linux:
 | Source | Command | What is sent |
 | --- | --- | --- |
 | Usage | reads `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/uptime`, `/proc/self/mounts`; `stat -c '%F %n' -- <mounts>`, `df -P -k -- <mounts>` | CPU % since the last report, memory, load, uptime, used and total bytes per local file system |
-| Containers | `docker ps --all --format <fixed template>` | id, name, image, state, published ports |
+| Containers | `docker ps --all --format <fixed template>` | id, name, image, state, published ports, Compose project and service names |
 | Listening sockets | `ss -Htulnp`, `ss -Htn state established` | protocol, port, process name, loopback only, peer addresses |
 | Host firewall | `nft -j list ruleset`, else `iptables-save -t filter` | rule summaries for input, forward and output, without comments |
 | Journal | `journalctl --priority=warning --since … --output-fields=…` | the last 200 warnings and errors, 500 characters each |
@@ -27,7 +27,11 @@ On macOS (Apple silicon and Intel), the same report from macOS tools:
 | Log | `log show --start … --predicate 'messageType == error OR messageType == fault' --style ndjson` | the last 200 errors and faults from at most the last two minutes, 500 characters each |
 | Disks | `smartctl` as on Linux when installed, else `diskutil list -plist physical`, `diskutil info -plist` | model, size, SMART status |
 
-It never sends environment variables, command lines, container labels or mounts, firewall rule comments, disk serial
+On both platforms the agent reads local interface names, IP addresses and available MAC addresses with
+`os.networkInterfaces()`. It skips loopback and Linux veth pairs and sends at most 64 addresses.
+Docker labels are restricted to `com.docker.compose.project` and `com.docker.compose.service`.
+
+It never sends environment variables, command lines, other container labels or mounts, firewall rule comments, disk serial
 numbers, or secret values. The docker template only asks for the listed fields. journald only returns the time,
 message, priority and unit. Journal messages are masked with the server's rules (values after `password=`, `token:`,
 JSON keys like `"secret": …`, `Bearer …`), plus any `Authorization` value in full and `user:pass@` in URLs. Each tool

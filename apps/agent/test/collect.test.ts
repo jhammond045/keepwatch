@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentReport } from '../../server/src/collectors/agent';
-import { collect } from '../src/collect';
+import { collect, hostInterfaces } from '../src/collect';
 import { configFile, loadConfig, loadTools, localConfigFile, systemConfigFile, tokenFile } from '../src/config';
 import { send } from '../src/index';
 import type { MetricsReader } from '../src/metrics';
@@ -27,6 +27,8 @@ const options = {
   intervalSeconds: 60,
   since: new Date('2026-10-15T10:00:00Z'),
   now: new Date('2026-10-15T11:00:00Z'),
+  // No test depends on the interfaces of the machine that runs it.
+  interfaces: () => undefined,
 };
 const token = 'A'.repeat(43);
 /** Explicit trust, so no test depends on the uid that runs it (root takes a different path by default). */
@@ -540,4 +542,41 @@ test('SMART values outside the server limits are dropped, and the server still a
   ]);
   // The rest of the report is untouched.
   expect(parsed.data?.containers).toHaveLength(4);
+});
+
+test('OS interfaces omit loopback, veth pairs and placeholder MACs, and tolerate unavailable APIs', () => {
+  const record = {
+    family: 'IPv4' as const,
+    address: '192.0.2.9',
+    internal: false,
+    mac: '00:11:22:33:44:ab',
+    netmask: '255.255.255.0',
+    cidr: '192.0.2.9/24',
+  };
+  expect(
+    hostInterfaces(() => ({
+      lo: [{ ...record, internal: true }],
+      vethabcdef: [record],
+      eth0: [record],
+      tun0: [{ ...record, address: '100.64.0.1', mac: '00:00:00:00:00:00' }],
+    })),
+  ).toEqual([
+    { name: 'eth0', ip: '192.0.2.9', mac: '00:11:22:33:44:AB' },
+    { name: 'tun0', ip: '100.64.0.1', mac: undefined },
+  ]);
+  expect(
+    hostInterfaces(() => {
+      throw Error();
+    }),
+  ).toBeUndefined();
+});
+
+test('collect sends the interfaces it reads, and halves them first when the report is too big', async () => {
+  const interfaces = Array.from({ length: 64 }, (_, i) => ({ name: `eth${i}`, ip: `192.0.2.${i + 1}` }));
+  const run = fakeRun(fullOutputs);
+  const report = await collect(run, { ...options, interfaces: () => interfaces });
+  expect(report.interfaces).toEqual(interfaces);
+  expect(agentReport.safeParse(report).success).toBe(true);
+  const fitted = fitReport({ ...report, interfaces, containers: [], listening: [], journal: [] }, 600);
+  expect(fitted.interfaces?.length).toBeLessThan(64);
 });
