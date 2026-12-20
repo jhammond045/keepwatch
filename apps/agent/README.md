@@ -386,6 +386,14 @@ as soon as its token is revoked.
 Inventories are kept apart from reports, in `inventory.db` in the data dir, so they survive a restart: the latest one
 per host, dropped after 30 days without a report. A hash-only inventory just confirms the stored one.
 
+## Hosts that can't reach Keepwatch
+
+The agent pushes. For hosts that should reach only the report endpoint, put the
+[agent-only ingest front door](../../contrib/ingest/) in front of Keepwatch and point `url` at it. For hosts that may
+not open connections to the Keepwatch host at all, the Keepwatch host can [pull their report over
+SSH](../../contrib/pull/) instead (`keepwatch-agent --print` behind a forced command) and post it with their token.
+See [security.md](../../docs/security.md#agents-on-another-network).
+
 ## Develop
 
 ```sh

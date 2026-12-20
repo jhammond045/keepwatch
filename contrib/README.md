@@ -9,6 +9,7 @@ Each folder has its README, the tool, its tests and example units.
 | [`wyze/`](wyze/) | Wyze account device export | `fleet.wyze` ([docs](../docs/discovery.md#wyze-inventory)) |
 | [`agent/`](agent/) | Build and install `keepwatch-agent` on Linux (systemd) or macOS (launchd), locally or over ssh | the agent ([docs](../apps/agent/README.md)) |
 | [`ingest/`](ingest/) | Agent-only ingest front door: a Caddy listener that passes only `POST /api/agent/report` | agent reports ([docs](../docs/security.md#agents-on-another-network)) |
+| [`pull/`](pull/) | Pull an agent report over SSH from a host that can't reach Keepwatch | agent reports ([docs](../apps/agent/README.md#hosts-that-cant-reach-keepwatch)) |
 
 The Python tools need Python 3.10 or later and the standard library only (the discovery producer's mDNS also needs
 zeroconf). Each declares its needs in [inline script metadata](https://peps.python.org/pep-0723/), so

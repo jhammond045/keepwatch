@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { agentReport } from '../src/collectors/agent';
 import { parseFeed } from '../src/store/discovery';
 import { parseWyze, withWyze } from '../src/store/wyze';
 
@@ -25,4 +26,10 @@ test('the Wyze exporter writes an inventory the server joins by MAC', () => {
   const joined = withWyze([lan], input, Date.parse('2026-01-01T12:05:00Z'));
   expect(joined.find((o) => o.id === lan.id)?.wyze).toMatchObject({ name: 'Garage camera', status: 'online' });
   expect(joined.find((o) => o.id.startsWith('wyze:'))).toMatchObject({ source: 'Wyze', name: 'Side door lock' });
+});
+
+test('the SSH pull posts a report the agent schema accepts', () => {
+  const report = agentReport.parse(read('pull/testdata/report.json'));
+  expect(report).toMatchObject({ hostId: 'box', intervalSeconds: 60, metrics: { cpuPct: 100 } });
+  expect(report.containers?.[0]).toMatchObject({ name: 'web', ports: [] });
 });

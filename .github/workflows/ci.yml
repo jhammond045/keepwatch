@@ -51,4 +51,4 @@ jobs:
       - name: Python tests
         run: uv run --python 3.12 --no-project --with pytest --with zeroconf pytest contrib
       - name: shellcheck
-        run: shellcheck contrib/agent/install-agent.sh
+        run: shellcheck contrib/agent/install-agent.sh contrib/pull/setup.sh

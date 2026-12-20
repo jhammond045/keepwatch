@@ -1,0 +1,53 @@
+{
+  "hostId": "box",
+  "agent": "keepwatch-agent/0.2",
+  "at": "2026-01-01T12:00:00.000Z",
+  "intervalSeconds": 60,
+  "hostname": "box",
+  "containers": [
+    {
+      "image": "nginx",
+      "id": "c1",
+      "name": "web",
+      "state": "running",
+      "ports": []
+    }
+  ],
+  "listening": [
+    {
+      "protocol": "tcp",
+      "port": 22,
+      "loopback": false,
+      "process": "sshd"
+    }
+  ],
+  "firewall": {
+    "backend": "nft",
+    "rules": []
+  },
+  "journal": [
+    {
+      "id": "j1",
+      "time": "2026-01-01T12:00:00.000Z",
+      "priority": 4,
+      "message": "disk slow"
+    }
+  ],
+  "metrics": {
+    "cpuPct": 100,
+    "cpus": 4,
+    "load": [0.1, 0.2, 0.3],
+    "memory": {
+      "used": 1,
+      "total": 2
+    },
+    "filesystems": [
+      {
+        "mount": "/",
+        "type": "ext4",
+        "used": 4,
+        "total": 4
+      }
+    ]
+  }
+}
