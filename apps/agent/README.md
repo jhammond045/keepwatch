@@ -89,6 +89,9 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
 
 ## Set up
 
+[`contrib/agent/install-agent.sh`](../../contrib/agent/) does steps 2 and 3 and installs the unit or launchd daemon
+below, on this machine or over ssh, and keeps a host's config and token when you run it again to update. By hand:
+
 1. On the Keepwatch server, set `collectors.keepwatch_agent.tokens_file` in `keepwatch.yaml` (not the MCP tokens
    file). Then make a token for the host, named with the exact host id Keepwatch shows for it, such as
    `pve:qemu:122` for a Proxmox guest. Keepwatch never matches by name or IP: a token for an id it doesn't show
@@ -382,6 +385,14 @@ as soon as its token is revoked.
 
 Inventories are kept apart from reports, in `inventory.db` in the data dir, so they survive a restart: the latest one
 per host, dropped after 30 days without a report. A hash-only inventory just confirms the stored one.
+
+## Hosts that can't reach Keepwatch
+
+The agent pushes. For hosts that should reach only the report endpoint, put the
+[agent-only ingest front door](../../contrib/ingest/) in front of Keepwatch and point `url` at it. For hosts that may
+not open connections to the Keepwatch host at all, the Keepwatch host can [pull their report over
+SSH](../../contrib/pull/) instead (`keepwatch-agent --print` behind a forced command) and post it with their token.
+See [security.md](../../docs/security.md#agents-on-another-network).
 
 ## Develop
 

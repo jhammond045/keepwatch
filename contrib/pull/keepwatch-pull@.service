@@ -1,0 +1,17 @@
+# User unit template: ~/.config/systemd/user/keepwatch-pull@.service, one instance per pulled host
+# (keepwatch-pull@<host-id>), with keepwatch-pull@.timer. The instance reads ~/.config/keepwatch/pull-<host-id>.env:
+#   KEEPWATCH_DIR=/home/you/keepwatch
+#   PULL_ARGS=--target agentpull@box.example.test
+# setup.sh writes it. See README.md.
+[Unit]
+Description=Keepwatch: pull %i's agent report over SSH
+
+[Service]
+Type=oneshot
+Environment=KEEPWATCH_DIR=%h/keepwatch
+EnvironmentFile=%h/.config/keepwatch/pull-%i.env
+UMask=0077
+ExecStart=/usr/bin/python3 -I ${KEEPWATCH_DIR}/contrib/pull/keepwatch_pull.py --host-id %i $PULL_ARGS
+TimeoutStartSec=50
+NoNewPrivileges=yes
+MemoryMax=64M
