@@ -51,8 +51,9 @@ export function inventoryDocument({
   locations,
   ignored,
   serviceNames,
+  unversionedIgnore,
 }: FleetInventory): FleetInventory {
-  return { devices, applications, links, locations, ignored, serviceNames };
+  return { devices, applications, links, locations, ignored, serviceNames, unversionedIgnore };
 }
 
 /** Each planned device, application and link, before and after. */

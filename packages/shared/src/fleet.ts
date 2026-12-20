@@ -132,6 +132,14 @@ export interface FleetLink {
   planned?: boolean;
 }
 
+/** A folder the owner keeps out of version control on purpose: never listed as "Not in git". */
+export interface FleetUnversionedIgnore {
+  /** The Keepwatch host id (or, for a T3 Code environment no host matches, its environment id). */
+  host: string;
+  path: string;
+  note?: string;
+}
+
 /** The editable document: what import, export and every saved revision hold. */
 export interface FleetInventory {
   /** Display names for services, by service ID. */
@@ -143,6 +151,8 @@ export interface FleetInventory {
   ignored?: string[];
   devices: FleetDevice[];
   applications: FleetApplication[];
+  /** Folders that are meant to be outside git (see `GET /api/code/unversioned`). */
+  unversionedIgnore?: FleetUnversionedIgnore[];
 }
 
 /**
@@ -388,6 +398,38 @@ export type AppSuggestionLink = {
   reason: string;
 } & ({ kind: 'component'; component: FleetComponent } | { kind: 'code'; code: FleetCodeLink; title: string });
 
+/**
+ * Why a project is listed as not in version control. `not-git`: the folder isn't a git repo. `no-remote`: a repo with
+ * no remote, so nothing outside the host has it. `unknown`: no agent scan covers the folder, so Keepwatch can't tell.
+ */
+export type UnversionedReason = 'not-git' | 'no-remote' | 'unknown';
+
+/** A project (a T3 Code project or an app's source code) that isn't safely in git. */
+export interface UnversionedItem {
+  hostId?: string;
+  /** The T3 Code environment, when no Keepwatch host matches it. */
+  environmentId?: string;
+  path: string;
+  reason: UnversionedReason;
+  t3?: { title: string; link: string; checkoutLink: string };
+  /** The Fleet map app whose source code it is. */
+  appId?: string;
+  /** ISO 8601: when the agent scan (or T3 Code read) that says so last saw it. */
+  lastSeen?: string;
+  /** Ignored items: the owner's note. */
+  note?: string;
+}
+
+/** `GET /api/code/unversioned`. */
+export interface UnversionedState {
+  /** `not-git` and `no-remote`, by host and path. */
+  items: UnversionedItem[];
+  /** Projects no agent scan covers: Keepwatch can't tell whether they are in git. */
+  unknown: UnversionedItem[];
+  /** Items the Fleet map's `unversionedIgnore` lists, with its note. */
+  ignored: UnversionedItem[];
+}
+
 export interface FleetAppsState {
   apps: FleetAppView[];
   suggestions: AppSuggestionLink[];
@@ -395,6 +437,8 @@ export interface FleetAppsState {
   unattributed: { hostId: string; units: string[]; services: string[] }[];
   /** `fleet.editor_url`: opens a folder in an editor, with `{host}` and `{path}`. Unset: the web app's default. */
   editorUrl?: string;
+  /** Projects that aren't in git or have no remote. */
+  unversioned: UnversionedState;
 }
 
 /** Every word an app can be found by: names, aliases, units and containers, folders, T3 Code titles, endpoints. */

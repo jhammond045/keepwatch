@@ -12,8 +12,9 @@ export function documentOf({
   links,
   ignored,
   serviceNames,
+  unversionedIgnore,
 }: FleetInventory): FleetInventory {
-  return { devices, applications, locations, links, ignored, serviceNames };
+  return { devices, applications, locations, links, ignored, serviceNames, unversionedIgnore };
 }
 export function deviceEdit(state: FleetInventory, id: string, patch: Partial<FleetDevice>): FleetInventory {
   const d = state.devices.find((v) => v.id === id);

@@ -186,6 +186,9 @@ export const fleet: FleetInventory = {
     },
   ],
   serviceNames: { 'media-plex': 'Plex' },
+  unversionedIgnore: [
+    { host: 'edge', path: '/opt/edge-config', note: 'Generated on the box; the nightly backup keeps it' },
+  ],
 };
 
 /** A waiting assistant proposal for the demo: move the printer to the living room. */
@@ -501,8 +504,8 @@ export function t3Read(now = Date.now()) {
   return {
     server: { id: 't3', origin, readAt: new Date(now - 3 * 60_000).toISOString() },
     environments: [
-      { server: 't3', environmentId: dev, label: 'devbox', os: 'linux', local: true, projects: 3 },
-      { server: 't3', environmentId: edge, label: 'edge', os: 'linux', local: false, status: 'reachable', projects: 1 },
+      { server: 't3', environmentId: dev, label: 'devbox', os: 'linux', local: true, projects: 4 },
+      { server: 't3', environmentId: edge, label: 'edge', os: 'linux', local: false, status: 'reachable', projects: 2 },
     ],
     projects: [
       {
@@ -530,6 +533,24 @@ export function t3Read(now = Date.now()) {
         title: 'field-notes',
         workspaceRoot: '/home/dev/.t3/projects/field-notes',
         ...link(`${dev}:/home/dev/.t3/projects/field-notes`, dev, '/home/dev/.t3/projects/field-notes'),
+      },
+      // Not a repo, in a folder the dev box's agent scans: listed as "Not in git".
+      {
+        server: 't3',
+        environmentId: dev,
+        projectId: 'proj-label-printer',
+        title: 'label-printer',
+        workspaceRoot: '/home/dev/src/label-printer',
+        ...link(`${dev}:/home/dev/src/label-printer`, dev, '/home/dev/src/label-printer'),
+      },
+      // Not a repo either, but the Fleet map's unversionedIgnore keeps it off the list.
+      {
+        server: 't3',
+        environmentId: edge,
+        projectId: 'proj-edge-config',
+        title: 'edge-config',
+        workspaceRoot: '/opt/edge-config',
+        ...link(`${edge}:/opt/edge-config`, edge, '/opt/edge-config'),
       },
       {
         server: 't3',

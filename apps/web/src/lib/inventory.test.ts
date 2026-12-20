@@ -38,6 +38,7 @@ test('a document copy carries only the document fields', () => {
     'links',
     'locations',
     'serviceNames',
+    'unversionedIgnore',
   ]);
 });
 test('assigning a service moves it between groups and excludes it from a Compose project', () => {

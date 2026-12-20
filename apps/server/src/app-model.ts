@@ -30,6 +30,8 @@ import {
   type T3Project,
   type T3Server,
   type UnitRef,
+  type UnversionedItem,
+  type UnversionedState,
   unitRef,
 } from '@keepwatch/shared';
 import { stableKey } from './apps';
@@ -671,8 +673,11 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
       (app.code ?? []).map((link) => ({ app: app.id, link: linkKey(link) })),
     ),
   );
+  const unversioned = findUnversioned(input, views);
+  if (unversioned.items.length) findings.push(unversionedFinding(unversioned.items));
   return {
     apps: views,
+    unversioned,
     suggestions: suggest(input, all, rt, views, claimedUnits, claimedServices, claimedFolders, ambiguous),
     unattributed: input.hosts.map((h) => ({
       hostId: h.hostId,
@@ -680,6 +685,132 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
       services: input.services.filter((s) => s.hostId === h.hostId && !claimedServices.has(s.id)).map((s) => s.id),
     })),
     findings,
+  };
+}
+
+/* ---------------------------------------------------------- not in git */
+
+/** True when T3 Code knows no repo for a checkout: its key is `environmentId:workspaceRoot`, not a remote's. */
+const repoless = (p: T3Project) => !p.repository?.canonicalKey;
+
+/**
+ * Projects that aren't safely in git: T3 Code projects and app source code whose folder isn't a git repo
+ * (`not-git`) or is one with no remote (`no-remote`). What an agent reports at the folder decides; a T3 checkout
+ * with no repo, at a folder a complete agent scan covers and didn't find as a repo, isn't one either. A folder no scan
+ * covers is `unknown`. Deploy and data folders and marker-only folders are never listed: they are not meant to be
+ * repos. The Fleet map's `unversionedIgnore` moves an item to `ignored`.
+ */
+export function findUnversioned(input: AppModelInput, views: FleetAppView[]): UnversionedState {
+  const byPlace = new Map<string, UnversionedItem>();
+  const envOf = new Map(input.t3Environments.map((e) => [e.environmentId, e]));
+  const readAt = (server: string) => input.t3Servers?.find((s) => s.id === server)?.readAt;
+  const location = (hostId: string, path: string) => {
+    const host = input.hosts.find((h) => h.hostId === hostId);
+    return { host, found: host?.locations?.find((l) => l.path === path) };
+  };
+  /** What the sources say about one folder; undefined when it is a repo with a remote, or nothing says otherwise. */
+  const judge = (
+    hostId: string | undefined,
+    path: string,
+    t3: T3Project | undefined,
+  ): Pick<UnversionedItem, 'reason' | 'lastSeen'> | undefined => {
+    if (hostId) {
+      const { host, found } = location(hostId, path);
+      if (found) {
+        if (!found.git) return { reason: 'not-git', lastSeen: host?.seen };
+        return found.remote ? undefined : { reason: 'no-remote', lastSeen: host?.seen };
+      }
+      if (t3 && !repoless(t3)) return;
+      if (covered(input, hostId, path)) return t3 ? { reason: 'not-git', lastSeen: host?.seen } : undefined;
+    } else if (t3 && !repoless(t3)) return;
+    return { reason: 'unknown', lastSeen: t3 ? readAt(t3.server) : undefined };
+  };
+  const add = (item: UnversionedItem) => {
+    const key = placeKey(item.hostId, item.path, item.environmentId);
+    const seen = byPlace.get(key);
+    byPlace.set(key, {
+      ...seen,
+      ...item,
+      t3: item.t3 ?? seen?.t3,
+      appId: seen?.appId ?? item.appId,
+      reason: seen && seen.reason !== 'unknown' ? seen.reason : item.reason,
+      lastSeen: seen?.lastSeen ?? item.lastSeen,
+    });
+  };
+  const t3At = (hostId: string | undefined, path: string, environmentId?: string) =>
+    input.t3Projects.find(
+      (p) =>
+        !p.archived &&
+        p.workspaceRoot.replace(/(.)\/+$/, '$1') === path &&
+        (hostId ? envOf.get(p.environmentId)?.hostId === hostId : p.environmentId === environmentId),
+    );
+  for (const p of input.t3Projects) {
+    if (p.archived) continue;
+    const hostId = envOf.get(p.environmentId)?.hostId;
+    const path = p.workspaceRoot.replace(/(.)\/+$/, '$1');
+    const verdict = judge(hostId, path, p);
+    if (!verdict) continue;
+    add({
+      hostId,
+      environmentId: hostId ? undefined : p.environmentId,
+      path,
+      t3: { title: p.title, link: p.link, checkoutLink: p.checkoutLink },
+      ...verdict,
+    });
+  }
+  for (const view of views) {
+    const app = input.inventory.applications.find((a) => a.id === view.id);
+    for (const code of view.code) {
+      if (code.role !== 'source') continue;
+      const copy = code.copies.find((c) => c.primary) ?? code.copies[0];
+      const link = app?.code?.[code.index];
+      if (!copy) {
+        // Not found anywhere: only a folder link names a place to report as unknown.
+        if (link?.kind === 'directory' && !covered(input, link.host, link.path))
+          add({ hostId: link.host, path: link.path, appId: view.id, reason: 'unknown' });
+        continue;
+      }
+      const t3 =
+        copy.t3 &&
+        input.t3Projects.find((p) => p.environmentId === copy.t3?.environmentId && p.projectId === copy.t3?.projectId);
+      const verdict = judge(copy.hostId, copy.path, t3 ?? t3At(copy.hostId, copy.path));
+      if (!verdict) continue;
+      add({
+        hostId: copy.hostId,
+        environmentId: copy.hostId ? undefined : copy.t3?.environmentId,
+        path: copy.path,
+        appId: view.id,
+        t3: t3 && { title: t3.title, link: t3.link, checkoutLink: t3.checkoutLink },
+        ...verdict,
+      });
+    }
+  }
+  const ignores = input.inventory.unversionedIgnore ?? [];
+  const order = (a: UnversionedItem, b: UnversionedItem) =>
+    `${a.hostId ?? a.environmentId}\n${a.path}`.localeCompare(`${b.hostId ?? b.environmentId}\n${b.path}`);
+  const out: UnversionedState = { items: [], unknown: [], ignored: [] };
+  for (const item of [...byPlace.values()].sort(order)) {
+    const ignore = ignores.find((i) => i.host === (item.hostId ?? item.environmentId) && i.path === item.path);
+    if (ignore) out.ignored.push({ ...item, note: ignore.note });
+    else if (item.reason === 'unknown') out.unknown.push(item);
+    else out.items.push(item);
+  }
+  return out;
+}
+
+/** One finding for all of them, linking to the list: not one per folder. */
+export function unversionedFinding(items: UnversionedItem[]): Finding {
+  const n = items.length;
+  return {
+    id: 'code:unversioned',
+    severity: 'info',
+    title: n === 1 ? "1 project isn't in git or has no remote" : `${n} projects aren't in git or have no remote`,
+    source: 'rule',
+    basedOn: [
+      ...items.slice(0, 3).map((i) => `${i.hostId ?? i.environmentId ?? '?'}:${i.path} (${i.reason})`),
+      ...(n > 3 ? [`and ${n - 3} more`] : []),
+    ],
+    link: { page: 'unversioned' },
   };
 }
 

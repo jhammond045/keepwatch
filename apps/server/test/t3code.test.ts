@@ -414,11 +414,11 @@ test('the demo serves environments and projects over the API and MCP, and sugges
       ['edge', 'edge'],
     ]);
     const all = await get<{ projects: { title: string }[] }>('/api/t3/projects');
-    expect(all.projects.length).toBe(4);
+    expect(all.projects.length).toBe(6);
     const edge = await get<{ projects: { title: string }[] }>(
       '/api/t3/projects?environment=env-edge-0000-0000-000000000002',
     );
-    expect(edge.projects.map((p) => p.title)).toEqual(['status-feed']);
+    expect(edge.projects.map((p) => p.title).sort()).toEqual(['edge-config', 'status-feed']);
     const devbox = await get<{ suggestedRoots?: string[] }>('/api/hosts/devbox/inventory');
     expect(devbox.suggestedRoots).toEqual(['/home/dev/.t3/projects']);
     const server = createMcp(watch);

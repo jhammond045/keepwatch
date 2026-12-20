@@ -12,6 +12,7 @@ import {
   type FleetInventory,
   shellQuote,
   sshCommand,
+  type UnversionedItem,
   unitRef,
 } from '@keepwatch/shared';
 
@@ -152,6 +153,30 @@ export function ignoreSuggestion(inventory: FleetInventory, id: string): FleetIn
   const ignored = inventory.ignored ?? [];
   return ignored.includes(id) ? inventory : { ...inventory, ignored: [...ignored, id] };
 }
+
+/** The host (or T3 environment) an unversioned item is ignored by. */
+const ignoreHost = (item: UnversionedItem) => item.hostId ?? item.environmentId ?? '';
+
+/** Marks a folder as meant to stay out of git: it joins the document's `unversionedIgnore`. */
+export function ignoreUnversioned(inventory: FleetInventory, item: UnversionedItem, note?: string): FleetInventory {
+  const list = inventory.unversionedIgnore ?? [];
+  const host = ignoreHost(item);
+  if (!host || list.some((i) => i.host === host && i.path === item.path)) return inventory;
+  const trimmed = note?.trim().slice(0, 200);
+  return {
+    ...inventory,
+    unversionedIgnore: [...list, { host, path: item.path, ...(trimmed ? { note: trimmed } : {}) }],
+  };
+}
+
+/** Lists an ignored folder again. */
+export function restoreUnversioned(inventory: FleetInventory, item: UnversionedItem): FleetInventory {
+  const host = ignoreHost(item);
+  const list = (inventory.unversionedIgnore ?? []).filter((i) => !(i.host === host && i.path === item.path));
+  return { ...inventory, unversionedIgnore: list.length ? list : undefined };
+}
+
+export const unversionedReason = { 'not-git': 'Not git', 'no-remote': 'No remote', unknown: 'Not scanned' } as const;
 
 /** Parses "a, b, c" into a list of short, distinct values. */
 export const listOf = (text: string) => [

@@ -9,12 +9,13 @@ import {
   parseUnitRef,
 } from '@keepwatch/shared';
 import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { useEditInventory, useFleetApps, useHosts, useInventory } from '../api/queries';
 import { CodeStateBadge, componentTone, kindLabel, NetworkBadge, UserBadge } from '../components/apps/AppBits';
 import { AppEditor } from '../components/apps/AppEditor';
 import { LinkSettingsSheet } from '../components/apps/LinkSettings';
+import { UnversionedList } from '../components/apps/Unversioned';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { PageState } from '../components/PageState';
@@ -519,7 +520,11 @@ export function ApplicationsPage() {
   const { data, isLoading } = useFleetApps();
   const { data: hosts = [] } = useHosts();
   const [query, setQuery] = useState('');
-  const [orphans, setOrphans] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const show = params.get('show');
+  const view = show === 'orphans' || show === 'unversioned' ? show : 'apps';
+  const setView = (next: 'apps' | 'orphans' | 'unversioned') =>
+    setParams(next === 'apps' ? {} : { show: next }, { replace: true });
   const results = useMemo(() => searchFleetApps(data?.apps ?? [], query), [data, query]);
   const loose = data?.suggestions.filter((s) => !s.appId) ?? [];
   return (
@@ -530,24 +535,28 @@ export function ApplicationsPage() {
         <div className="kw-app-page">
           <div className="svc-tools">
             <nav className="seg" aria-label="Show">
-              <button
-                type="button"
-                className={orphans ? '' : 'on'}
-                aria-pressed={!orphans}
-                onClick={() => setOrphans(false)}
-              >
-                Apps
-              </button>
-              <button
-                type="button"
-                className={orphans ? 'on' : ''}
-                aria-pressed={orphans}
-                onClick={() => setOrphans(true)}
-              >
-                Not in any app
-              </button>
+              {(
+                [
+                  ['apps', 'Apps'],
+                  ['orphans', 'Not in any app'],
+                  [
+                    'unversioned',
+                    `Not in git${data.unversioned.items.length ? ` (${data.unversioned.items.length})` : ''}`,
+                  ],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={view === key ? 'on' : ''}
+                  aria-pressed={view === key}
+                  onClick={() => setView(key)}
+                >
+                  {label}
+                </button>
+              ))}
             </nav>
-            {!orphans && (
+            {view === 'apps' && (
               <div className="kw-input">
                 <Icon name="search" size={17} />
                 <input
@@ -560,8 +569,10 @@ export function ApplicationsPage() {
               </div>
             )}
           </div>
-          {orphans ? (
+          {view === 'orphans' ? (
             <NotInAnyApp state={data} hosts={hosts} />
+          ) : view === 'unversioned' ? (
+            <UnversionedList state={data.unversioned} hosts={hosts} />
           ) : (
             <>
               <section className="kw-panel">

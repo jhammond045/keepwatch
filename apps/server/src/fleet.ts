@@ -120,6 +120,10 @@ const schema = z.strictObject({
   ignored: z.array(label).optional(),
   devices: z.array(mappedDevice).default([]),
   applications: z.array(application).default([]),
+  unversionedIgnore: z
+    .array(z.strictObject({ host: id, path: folder, note: z.string().trim().max(200).optional() }))
+    .max(500)
+    .optional(),
 });
 export const inventorySchema = schema;
 /** Parses YAML or JSON (JSON is YAML) and validates it. Throws on anything invalid. */

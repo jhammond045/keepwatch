@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Not in git: T3 Code projects and apps' source code whose folder isn't a git repo or has no remote, from what the
+  agents and T3 Code report (never deploy or data folders), at `GET /api/code/unversioned`, on the App map
+  (**Not in git**) and each host's Code tab, and over MCP `code.unversioned` (read, on by default), with one info
+  finding for all of them. Folders no scan covers are listed apart as unknown. The Fleet map's `unversionedIgnore`
+  (with Ignore and Restore buttons) keeps folders meant to stay out of git off the list.
 - Agent `inventory.user_units` (`lingering` or a list of users): a root agent also reads lingering users' systemd
   user units through `systemctl --machine=<user>@ --user`, only for users passwd lists whose manager runs (others are
   counted as skipped); at most 32 users and 100 units each. Units carry their `user`, and the inventory says whose

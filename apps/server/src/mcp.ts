@@ -298,6 +298,29 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
   );
 
   server.registerTool(
+    'code.unversioned',
+    {
+      description:
+        'Projects that are not safely in version control: T3 Code projects and Fleet map apps\' source code whose folder is not a git repo (reason "not-git") or is a repo with no remote (reason "no-remote"), each with host, path, T3 Code title and link, app id and when it was last seen. Folders no agent scan covers are listed apart under "unknown"; folders the owner marked as intentionally unversioned are left out (their count is given). Deploy and data folders are never listed. Read-only: this tool changes nothing. To fix one, first check with the owner that it should be versioned, then on that host: `git init` (for not-git), add a `.gitignore` that leaves out secrets, build output and dependencies, commit, create a remote repository and push to it. If it should stay unversioned, the owner can add it to the Fleet map\'s unversionedIgnore.',
+      inputSchema: z.strictObject({
+        host: z.string().trim().max(200).optional(),
+        unknown: z.boolean().default(false),
+      }),
+      annotations: annotations('code.unversioned'),
+    },
+    guard('code.unversioned', ({ host, unknown }) => {
+      const state = watch.read().fleetApps?.unversioned ?? { items: [], unknown: [], ignored: [] };
+      const here = <T extends { hostId?: string; environmentId?: string }>(list: T[]) =>
+        host ? list.filter((i) => (i.hostId ?? i.environmentId) === host) : list;
+      return result({
+        items: here(state.items),
+        ...(unknown ? { unknown: here(state.unknown) } : { unknownCount: here(state.unknown).length }),
+        ignoredCount: here(state.ignored).length,
+      });
+    }),
+  );
+
+  server.registerTool(
     't3.environments',
     {
       description:

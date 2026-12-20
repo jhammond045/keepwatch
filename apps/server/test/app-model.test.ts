@@ -147,7 +147,7 @@ test('a folder that moves on its host is followed, with an event and an info fin
     copies: [{ path: '/home/dev/src/archive/shop', primary: true }],
   });
   expect(view.events.map((e) => e.kind)).toEqual(['moved']);
-  expect(result.findings).toEqual([
+  expect(result.findings.filter((f) => f.id.startsWith('app:'))).toEqual([
     expect.objectContaining({ id: 'app:moved:shop:0', severity: 'info', link: { page: 'application', id: 'shop' } }),
   ]);
   // Seen again: no second event. A day later: just ok.
@@ -162,7 +162,7 @@ test('a folder that moves on its host is followed, with an event and an info fin
     store,
   );
   expect(only(later).code[0]?.state).toBe('ok');
-  expect(later.findings).toEqual([]);
+  expect(later.findings.filter((f) => f.id.startsWith('app:'))).toEqual([]);
 });
 
 test('a folder found away from where it was written on first sight counts as moved', () => {

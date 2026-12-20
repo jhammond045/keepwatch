@@ -512,7 +512,13 @@ export class Keepwatch {
       return { ...resolved, editorUrl: this.config.fleet.editor_url };
     } catch {
       // A bad stored row must never stop the snapshot.
-      return { apps: [], suggestions: [], unattributed: [], findings: [] };
+      return {
+        apps: [],
+        suggestions: [],
+        unattributed: [],
+        unversioned: { items: [], unknown: [], ignored: [] },
+        findings: [],
+      };
     }
   }
 

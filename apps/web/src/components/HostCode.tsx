@@ -1,9 +1,10 @@
 import { type FleetAppView, type HostInventory, type HostLocation, type HostUnit, unitRef } from '@keepwatch/shared';
 import { useState } from 'react';
-import { useHostInventory } from '../api/queries';
+import { useFleetApps, useHostInventory } from '../api/queries';
 import { rootsLine } from '../lib/code';
 import { formatTimeAgo, type Tone } from '../lib/format';
 import { AppChips, UserBadge, useMembership } from './apps/AppBits';
+import { UnversionedList } from './apps/Unversioned';
 import { Icon } from './Icon';
 import { StatusIcon } from './Ring';
 import '../styles/code.css';
@@ -78,7 +79,10 @@ export function HostCode({ hostId }: { hostId: string }) {
 
 export function HostCodeView({ inventory }: { inventory: HostInventory }) {
   const member = useMembership();
+  const { data: fleet } = useFleetApps();
   const [orphans, setOrphans] = useState(false);
+  const [unversioned, setUnversioned] = useState(false);
+  const notInGit = fleet?.unversioned.items.filter((i) => i.hostId === inventory.hostId).length ?? 0;
   const appsOf = (unit: HostUnit) => member.units.get(`${inventory.hostId}|${unitRef(unit)}`);
   const here = member.hosts.get(inventory.hostId);
   const units = (inventory.units ?? []).filter((unit) => !orphans || !appsOf(unit));
@@ -98,7 +102,17 @@ export function HostCodeView({ inventory }: { inventory: HostInventory }) {
             <small className="kw-muted">
               {locations.length} · scanned {formatTimeAgo(inventory.at)}
             </small>
+            <button
+              type="button"
+              className="kw-text"
+              aria-pressed={unversioned}
+              onClick={() => setUnversioned(!unversioned)}
+              title="Projects not in git or without a remote"
+            >
+              {unversioned ? 'All code' : `Not in git${notInGit ? ` (${notInGit})` : ''}`}
+            </button>
           </div>
+          {unversioned && fleet && <UnversionedList state={fleet.unversioned} hostId={inventory.hostId} />}
           {inventory.roots && (
             <p className="kw-muted">
               Roots:{' '}

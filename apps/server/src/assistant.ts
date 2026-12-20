@@ -34,6 +34,7 @@ export const mcpTools = {
   'metrics.query': 'read',
   'apps.search': 'read',
   'apps.where': 'read',
+  'code.unversioned': 'read',
   't3.environments': 'read',
   't3.projects': 'read',
   'monitors.list': 'read',

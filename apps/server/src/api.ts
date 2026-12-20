@@ -247,6 +247,10 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     const app = watch.read().fleetApps.apps.find((a) => a.id === c.req.param('id'));
     return app ? c.json(app satisfies ApiRoutes['GET /api/fleet/apps/:id']) : c.json(notFound, 404);
   });
+  // Projects not in git or without a remote (app-model.ts `findUnversioned`). Paths need the owner login.
+  api.get('/api/code/unversioned', (c) =>
+    c.json(watch.read().fleetApps.unversioned satisfies ApiRoutes['GET /api/code/unversioned']),
+  );
   // T3 Code inventory: environments and projects only, never threads.
   api.get('/api/t3/environments', (c) =>
     c.json({

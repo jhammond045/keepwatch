@@ -135,6 +135,8 @@ applications:
   repos and T3 Code projects. `aliases` and `description` help search. See [Apps](apps.md).
 - **Links** are extra named connections (`from`, `to`, `label`), such as a backup path or a VPN.
 - **Locations** lists places that have no device yet.
+- **`unversionedIgnore`** lists folders meant to stay out of git (`host`, `path`, an optional `note`), so the App
+  map's **Not in git** list leaves them out. See [Apps](apps.md#not-in-git).
 - **Plans.** `planned: true` marks a future device, application or link. For an existing device, `plan` overrides only
   `name`, `location`, `note`, `via` and `medium` in the Planned view. For a migration keep the current `host` and add
   `moveTo`; after the real move, update `host` and remove `moveTo`. Both today's and the planned wiring must be free

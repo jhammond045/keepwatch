@@ -9,7 +9,9 @@ import {
   fileLink,
   fromDraft,
   ignoreSuggestion,
+  ignoreUnversioned,
   membership,
+  restoreUnversioned,
   searchFleetApps,
   shellQuote,
   sshCommand,
@@ -288,4 +290,16 @@ test('drafts round-trip, drop blank rows, keep learned identity only for the sam
       ],
     }).ok,
   ).toBe(false);
+});
+
+test('ignoring a folder not in git adds it once with its note; restoring removes it', () => {
+  const doc = { devices: [], applications: [] };
+  const item = { hostId: 'alpha', path: '/srv/x', reason: 'not-git' as const };
+  const once = ignoreUnversioned(doc, item, '  Generated  ');
+  expect(once.unversionedIgnore).toEqual([{ host: 'alpha', path: '/srv/x', note: 'Generated' }]);
+  expect(ignoreUnversioned(once, item)).toBe(once);
+  const t3Only = ignoreUnversioned(once, { environmentId: 'env-x', path: '/srv/y', reason: 'unknown' });
+  expect(t3Only.unversionedIgnore?.[1]).toEqual({ host: 'env-x', path: '/srv/y' });
+  expect(restoreUnversioned(once, item).unversionedIgnore).toBeUndefined();
+  expect(restoreUnversioned(t3Only, item).unversionedIgnore).toEqual([{ host: 'env-x', path: '/srv/y' }]);
 });

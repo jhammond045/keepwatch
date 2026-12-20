@@ -72,6 +72,8 @@ Issue a new token as above to clear them. Settings shows the collector's last er
   status, project count, the Keepwatch host it runs on).
 - `GET /api/t3/projects`: logical projects with their checkouts and links; `?environment=<id>` keeps one environment.
 - MCP: `t3.environments` and `t3.projects` (read).
+- **Not in git** on the App map, and MCP `code.unversioned`: projects whose folder isn't a git repo or has no
+  remote (see [Apps](apps.md#not-in-git)).
 - The host page's **Code** tab: when T3 Code has projects on that host outside its agent's scan roots, it shows the
   `inventory.locations.roots` line to add to the agent config. Keepwatch can't change an agent's config itself.
 

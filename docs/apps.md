@@ -139,6 +139,43 @@ Each copy of the code has:
 The in-browser demo (GitHub Pages) has no server to resolve apps, so its App map is empty; run Keepwatch in demo mode
 to try it.
 
+## Not in git
+
+Keepwatch lists the projects that aren't safely in version control, so you (or an AI agent, through MCP
+`code.unversioned`) can fix them later with `git init` and a push:
+
+- **T3 Code projects** whose folder isn't a git repo, or is one without a remote. T3 Code gives a project with no
+  repo a key of the form `<environmentId>:<path>`; what the host's agent reports at that folder decides. A folder
+  the agent reports as a repo without a remote is `no-remote`. A folder a complete, recent scan covers (see
+  [Identity and moves](#identity-and-moves)) where the agent found no repo is `not-git`.
+- **An app's `source` code links** whose primary copy isn't a git repo (a `.keepwatch-app` folder) or has no remote.
+
+`deploy` and `data` links are never listed: deploy and data folders are legitimately not repos. Nor is a marker
+folder that is neither a source link nor a T3 Code project. A project at a folder no agent scan covers (hidden, too
+deep, outside the roots, a host without a fresh complete scan, or a T3 Code environment that matches no host) is
+**unknown**: Keepwatch can't tell. Unknown projects are listed apart, under **Not scanned**, and never count
+toward the finding.
+
+Each item has the host (or the T3 Code environment), the path, the T3 Code project title and link, the app id, the
+reason (`not-git`, `no-remote` or `unknown`) and when it was last seen. While any are listed, one **info** finding,
+"N projects aren't in git or have no remote", links to the list; there is never one finding per folder.
+
+**Apps → App map → Not in git** (`/applications?show=unversioned`) shows the list, and each host's **Code** tab has
+a **Not in git** filter for that host. **Ignore** marks a folder as intentionally unversioned: it saves a Fleet map
+revision that adds it to the document's `unversionedIgnore`, and **Restore** takes it off again. You can also write
+it by hand:
+
+```yaml
+unversionedIgnore:
+  - { host: edge, path: /opt/edge-config, note: Generated on the box; the nightly backup keeps it }
+```
+
+`host` is the Keepwatch host id, or for a T3 Code environment with no host, its environment id. Ignored items are
+served under `ignored` with their note.
+
+`GET /api/code/unversioned` serves `{ items, unknown, ignored }`; `GET /api/fleet/apps` carries the same under
+`unversioned`.
+
 ## Suggestions
 
 The App map and each app page suggest, without changing anything until you accept:

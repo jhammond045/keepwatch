@@ -152,7 +152,12 @@ export async function withFallback<T>(liveCall: () => Promise<T>, demoCall: () =
   }
 }
 
-const noFleetApps: ApiRoutes['GET /api/fleet/apps'] = { apps: [], suggestions: [], unattributed: [] };
+const noFleetApps: ApiRoutes['GET /api/fleet/apps'] = {
+  apps: [],
+  suggestions: [],
+  unattributed: [],
+  unversioned: { items: [], unknown: [], ignored: [] },
+};
 
 export const apiClient = {
   /**
