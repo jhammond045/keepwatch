@@ -1,5 +1,6 @@
 import type { HostInventory, HostLocation, HostUnit } from '@keepwatch/shared';
 import { useHostInventory } from '../api/queries';
+import { rootsLine } from '../lib/code';
 import { formatTimeAgo, type Tone } from '../lib/format';
 import { Icon } from './Icon';
 import { StatusIcon } from './Ring';
@@ -95,6 +96,15 @@ export function HostCodeView({ inventory }: { inventory: HostInventory }) {
             {inventory.truncated && ' · stopped at a limit'}
           </p>
         )}
+        {inventory.suggestedRoots?.length ? (
+          <div className="kw-note t-sky kw-roots-hint">
+            <Icon name="spark" />
+            <span>
+              T3 Code has projects here outside these roots. Add to this host's agent config:
+              <code className="kw-roots-line">{rootsLine(inventory.roots ?? [], inventory.suggestedRoots)}</code>
+            </span>
+          </div>
+        ) : null}
         {locations.length ? (
           locations.map((location) => <LocationRow key={location.path} location={location} />)
         ) : (

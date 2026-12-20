@@ -77,6 +77,25 @@ const sourceUrl = httpUrl.refine((value) => {
   const url = URL.parse(value);
   return Boolean(url && !url.search && !url.hash);
 });
+/** One T3 Code server for the `t3code` connector (collectors/t3code.ts). */
+export const t3ServerSchema = z.strictObject({
+  /** Names the server in Keepwatch (ids, findings). */
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]{0,39}$/)
+    .default('t3'),
+  url: sourceUrl,
+  /** Mode 0600: the bare token, or the JSON `t3 auth session issue --json` prints. */
+  token_file: path,
+  /** The origin links open, when the browser reaches T3 Code elsewhere than Keepwatch does. */
+  public_url: httpUrl.optional(),
+  /** Environment id or label → Keepwatch host id, where the label isn't the host's id or name. */
+  hosts: z.record(z.string().max(200), z.string().max(200)).default({}),
+  /** How this T3 Code groups projects (its sidebar setting): links use the same keys. */
+  grouping: z.enum(['repository', 'repository_path', 'separate']).default('repository'),
+});
+export type T3ServerConfig = z.infer<typeof t3ServerSchema>;
+
 const auth = z.enum(['login', 'public', 'none', 'whitelist', 'unknown']);
 const appFields = z.object({
   name: z.string().trim().min(1).max(120),
@@ -374,6 +393,17 @@ const configSchema = z
         discovery: path.optional(),
         development: path.optional(),
         wyze: path.optional(),
+      })
+      .prefault({}),
+    /** T3 Code servers whose environments and projects Keepwatch reads (collectors/t3code.ts). Off when empty. */
+    t3code: z
+      .strictObject({
+        interval: duration.prefault('10m'),
+        servers: z
+          .array(t3ServerSchema)
+          .max(10)
+          .default([])
+          .refine((list) => new Set(list.map((s) => s.id)).size === list.length, 'Give each server its own id'),
       })
       .prefault({}),
     apps: z.array(appInput).default([]),

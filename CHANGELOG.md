@@ -12,6 +12,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `contrib/discovery`: a discovery feed producer for Linux hosts (network interfaces, Tailscale, running systemd
   services, Caddy host names, mDNS adverts).
 - `contrib/wyze`: exports the Wyze account device list for `fleet.wyze`.
+- T3 Code connector (`t3code`): reads environments and projects (never threads) from one or more T3 Code servers
+  over their MCP with a read-only token, groups them as T3 Code does, and links to each project. Findings 30 days
+  before the token expires and when it is refused. Served at `GET /api/t3/environments` and `/api/t3/projects` and
+  as MCP `t3.environments` and `t3.projects`. The host Code tab suggests agent scan roots for T3 projects it misses.
 - keepwatch-agent inventory (opt-in, `inventory:` in the agent config): systemd units and timers, each Compose
   project's folder, and the git repos and `.keepwatch-app` folders under configurable scan roots (two levels deep, at
   most 500, same file system), with root commit, canonical remote, branch, last commit time and a dirty flag. Sent

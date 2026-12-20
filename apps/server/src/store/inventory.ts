@@ -8,6 +8,7 @@ import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FleetInventory, FleetObservation, FleetWorkload, HostInventory, InventoryState } from '@keepwatch/shared';
 import type { AgentInventory } from '../collectors/agent';
+import type { T3Read } from '../collectors/t3code';
 import { type FileFingerprint, readBoundedFile } from '../files';
 import {
   developmentNow,
@@ -94,6 +95,7 @@ export class InventoryStore {
       CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, seen INTEGER NOT NULL, body TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS observations_seen ON observations(seen);
       CREATE TABLE IF NOT EXISTS polls(source TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS t3_reads(server TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS host_inventory(
         host TEXT PRIMARY KEY, received INTEGER NOT NULL, seen INTEGER NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL
       );`);
@@ -126,6 +128,21 @@ export class InventoryStore {
         return 'stored';
       })
       .immediate();
+  }
+
+  /** The last good read of each T3 Code server (see collectors/t3code.ts). Never thread content. */
+  t3Reads(): T3Read[] {
+    return this.db
+      .query<{ body: string }, []>('SELECT body FROM t3_reads ORDER BY server')
+      .all()
+      .map((row) => JSON.parse(row.body) as T3Read);
+  }
+
+  saveT3Read(read: T3Read, now = Date.now()) {
+    this.db.run(
+      'INSERT INTO t3_reads VALUES(?,?,?) ON CONFLICT(server) DO UPDATE SET at=excluded.at,body=excluded.body',
+      [read.server.id, now, JSON.stringify(read)],
+    );
   }
 
   /** Every host's latest agent inventory, or one host's. */

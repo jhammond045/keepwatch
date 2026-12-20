@@ -388,3 +388,67 @@ export function hostInventories(now = Date.now()): HostInventory[] {
     },
   ];
 }
+
+/**
+ * A demo T3 Code server with two environments: the dev box, and the edge box linked to it. Invented ids, paths and
+ * forge. Shaped like the `t3code` connector's read (apps/server/src/collectors/t3code.ts).
+ */
+export function t3Read(now = Date.now()) {
+  const origin = 'https://t3.example.test';
+  const dev = 'env-devbox-0000-0000-000000000001';
+  const edge = 'env-edge-0000-0000-000000000002';
+  const link = (key: string, env: string, root: string) => ({
+    key,
+    link: `${origin}/projects/${encodeURIComponent(key)}`,
+    checkoutLink: `${origin}/settings/projects?project=${encodeURIComponent(key)}&machine=${env}&checkout=${encodeURIComponent(`${env}:${root}`)}`,
+  });
+  const repo = (key: string, rootPath: string) => ({
+    canonicalKey: key,
+    displayName: key.split('/').slice(1).join('/'),
+    rootPath,
+  });
+  return {
+    server: { id: 't3', origin, readAt: new Date(now - 3 * 60_000).toISOString() },
+    environments: [
+      { server: 't3', environmentId: dev, label: 'devbox', os: 'linux', local: true, projects: 3 },
+      { server: 't3', environmentId: edge, label: 'edge', os: 'linux', local: false, status: 'reachable', projects: 1 },
+    ],
+    projects: [
+      {
+        server: 't3',
+        environmentId: dev,
+        projectId: 'proj-site-builder',
+        title: 'site-builder',
+        workspaceRoot: '/home/dev/src/site-builder',
+        repository: repo('git.example.test/lab/site-builder', '/home/dev/src/site-builder'),
+        ...link('git.example.test/lab/site-builder', dev, '/home/dev/src/site-builder'),
+      },
+      {
+        server: 't3',
+        environmentId: dev,
+        projectId: 'proj-devstack',
+        title: 'devstack',
+        workspaceRoot: '/home/dev/src/devstack',
+        repository: repo('git.example.test/lab/devstack', '/home/dev/src/devstack'),
+        ...link('git.example.test/lab/devstack', dev, '/home/dev/src/devstack'),
+      },
+      {
+        server: 't3',
+        environmentId: dev,
+        projectId: 'proj-field-notes',
+        title: 'field-notes',
+        workspaceRoot: '/home/dev/.t3/projects/field-notes',
+        ...link(`${dev}:/home/dev/.t3/projects/field-notes`, dev, '/home/dev/.t3/projects/field-notes'),
+      },
+      {
+        server: 't3',
+        environmentId: edge,
+        projectId: 'proj-status-feed',
+        title: 'status-feed',
+        workspaceRoot: '/opt/status-feed',
+        repository: repo('git.example.test/lab/status-feed', '/opt/status-feed'),
+        ...link('git.example.test/lab/status-feed', edge, '/opt/status-feed'),
+      },
+    ],
+  };
+}

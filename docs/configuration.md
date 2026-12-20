@@ -440,6 +440,20 @@ fleet:
   inventory: ~/.config/keepwatch/inventory.yaml
 ```
 
+## `t3code`
+
+Read projects and environments from T3 Code servers. Off unless `servers` lists one. See [t3code.md](t3code.md).
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `t3code.interval` | duration | `10m` | How often each server is read. |
+| `t3code.servers[].id` | string | `t3` | Names the server in Keepwatch. Each server needs its own. |
+| `t3code.servers[].url` | URL | required | Where Keepwatch reaches T3 Code, e.g. `http://127.0.0.1:3773`. |
+| `t3code.servers[].token_file` | path | required | Mode 0600 file with a `--subject mcp-client` token (bare or the `--json` output). |
+| `t3code.servers[].public_url` | URL | `url` | Where browsers reach T3 Code, for links. |
+| `t3code.servers[].hosts` | map | none | Environment id or label → Keepwatch host id. |
+| `t3code.servers[].grouping` | enum | `repository` | T3 Code's sidebar grouping: `repository`, `repository_path` or `separate`. |
+
 ## `mcp`
 
 | Key | Type | Default | What |

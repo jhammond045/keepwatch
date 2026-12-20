@@ -140,6 +140,14 @@ collectors:
 #   development: ~/.local/state/keepwatch/development.json
 #   wyze: ~/.local/state/keepwatch/wyze/inventory.json   # see docs/discovery.md
 
+# T3 Code projects and environments, read-only over its MCP (docs/t3code.md). Mint the token with
+# `t3 auth session issue --scope orchestration:read --subject mcp-client --label keepwatch --ttl 365d --json`.
+# t3code:
+#   servers:
+#     - url: http://127.0.0.1:3773
+#       token_file: ~/.config/keepwatch/t3code.token   # mode 0600
+#       public_url: https://t3.example.test
+
 # Allow Keepwatch to change the lab. Off by default; every run still needs your approval.
 # actions:
 #   enabled: false

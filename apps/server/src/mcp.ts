@@ -14,6 +14,7 @@ import type { Keepwatch } from './store/snapshot';
 /** What MCP reads from the store. The `Keepwatch` store satisfies it; tests pass a fake action engine. */
 export type McpLab = Pick<Keepwatch, 'read' | 'host' | 'metrics' | 'drifts'> & {
   inventory?: Keepwatch['inventory'];
+  t3?: Keepwatch['t3'];
   actions: Pick<ActionEngine, 'view' | 'plan' | 'run'>;
 };
 
@@ -232,6 +233,42 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
             ...app.urls.map(({ url }) => url),
           ].some((value) => value?.toLowerCase().includes(term)),
         ),
+      );
+    }),
+  );
+
+  server.registerTool(
+    't3.environments',
+    {
+      description:
+        'T3 Code servers and environments Keepwatch reads (the t3code connector): id, label, OS, link status and the Keepwatch host each runs on. No threads.',
+      inputSchema: none,
+      annotations: annotations('t3.environments'),
+    },
+    guard('t3.environments', () => {
+      if (!watch.t3) return failure('T3 Code inventory unavailable');
+      return result({ servers: watch.t3.serverStatus(), environments: watch.t3.environments(watch.read().details) });
+    }),
+  );
+  server.registerTool(
+    't3.projects',
+    {
+      description:
+        'T3 Code projects grouped as T3 groups them (by repo, else folder), each with its checkouts (environment, project id, workspace root, repo) and an "Open in T3 Code" link. Filter by a title, repo or path substring. No threads.',
+      inputSchema: z.strictObject({ query: z.string().trim().max(200).default('') }),
+      annotations: annotations('t3.projects'),
+    },
+    guard('t3.projects', ({ query }) => {
+      if (!watch.t3) return failure('T3 Code inventory unavailable');
+      const term = query.toLowerCase();
+      return result(
+        watch.t3
+          .logical()
+          .filter((p) =>
+            [p.key, p.title, ...p.checkouts.flatMap((c) => [c.title, c.workspaceRoot])].some((v) =>
+              v.toLowerCase().includes(term),
+            ),
+          ),
       );
     }),
   );
