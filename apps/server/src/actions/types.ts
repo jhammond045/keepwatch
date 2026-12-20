@@ -96,7 +96,7 @@ export interface SshTarget {
   sudo: boolean;
   /** System units it may restart. */
   units: string[];
-  /** `systemctl --user` units it may restart. */
+  /** `systemctl --user` units it may restart: `unit` (`unitUser`'s, else the SSH user's) or `user/<user>/<unit>`. */
   userUnits: string[];
   /** Whose user units: undefined for the SSH user's own, else reached as root with `--machine=<user>@`. */
   unitUser?: string;

@@ -1,11 +1,20 @@
-import type { HistoryMetric, HistoryRange, KeepwatchEvent, LogsQuery, MuteInput } from '@keepwatch/shared';
+import type {
+  FleetInventory,
+  HistoryMetric,
+  HistoryRange,
+  InventoryState,
+  KeepwatchEvent,
+  LogsQuery,
+  MuteInput,
+} from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { inventoryEdit } from '../lib/inventory';
 import { scheduleMuteRefresh } from '../lib/mutes';
 import { isRunActive, runPollInterval } from '../lib/runFlow';
 import { throttle } from '../lib/throttle';
 import { actionsApi, type PlanRequest } from './actionsClient';
-import { apiClient } from './client';
+import { apiClient, fetchJson, isBrowserDemo } from './client';
 import type { CreateAppInput, PatchAppInput } from './demoStore';
 import { networkApiClient } from './networkClient';
 
@@ -91,6 +100,16 @@ export function useServices() {
     queryKey: queryKeys.services,
     queryFn: () => apiClient.getServices(),
     staleTime: 15_000,
+  });
+}
+
+/** Fleet map applications, resolved. Shares the `apps` prefix so app changes refresh both. */
+export function useFleetApps(enabled = true) {
+  return useQuery({
+    queryKey: [...queryKeys.apps, 'fleet'],
+    queryFn: () => apiClient.getFleetApps(),
+    staleTime: 15_000,
+    enabled,
   });
 }
 
@@ -230,6 +249,48 @@ export function useLogs(query: LogsQuery = {}, options?: { enabled?: boolean }) 
     queryFn: () => networkApiClient.getLogs(query),
     enabled: options?.enabled ?? true,
     staleTime: 10_000,
+  });
+}
+
+/** The Fleet map document as written (for editing). Not in the browser-only demo, which has nothing to save to. */
+export function useInventory(enabled = true) {
+  return useQuery({
+    queryKey: ['inventory'],
+    queryFn: () => fetchJson<InventoryState>('/api/inventory'),
+    enabled: enabled && !isBrowserDemo(),
+    refetchOnWindowFocus: false,
+  });
+}
+
+/**
+ * Edits the Fleet map document from outside the map and saves it as a new revision. With `base` (an editor, which
+ * shows the document as it opened it), the change applies to that revision, so a save made meanwhile is a conflict
+ * rather than silently overwritten; without it (a one-click change), to the latest. Either way the server refuses
+ * it when someone saved in between; read again and retry.
+ */
+export function useEditInventory() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      change,
+      message,
+      base,
+    }: {
+      change: (doc: FleetInventory) => FleetInventory;
+      message: string;
+      base?: InventoryState;
+    }) => {
+      const current = base ?? (await fetchJson<InventoryState>('/api/inventory'));
+      if (!current.editable) throw Error('Configure an owner login to edit inventory.');
+      return fetchJson<InventoryState>('/api/inventory', {
+        method: 'POST',
+        body: JSON.stringify(inventoryEdit(current, change, message)),
+      });
+    },
+    onSuccess: (result) => {
+      qc.setQueryData(['inventory'], result);
+      void qc.invalidateQueries({ queryKey: queryKeys.apps });
+    },
   });
 }
 

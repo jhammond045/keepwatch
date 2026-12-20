@@ -1,12 +1,22 @@
 /**
  * Fleet map inventory, kept in its own `inventory.db` in the data dir (mode 0600): numbered revisions of the
- * editable document, the last 100 kept, and what discovery observed in the last 90 days. Separate from `keepwatch.db` so it can be backed up, reset or dropped
- * without touching history, and so a save never waits on collector writes.
+ * editable document, the last 100 kept, and what discovery observed in the last 90 days. Beside them, what was
+ * observed for apps: each host's agent inventory, each T3 Code server's last read, where each code link was last
+ * found, and move events. Separate from `keepwatch.db` so it can be backed up, reset or dropped without touching
+ * history, and so a save never waits on collector writes. Every table is created on open, so no migration is needed.
  */
 import { Database } from 'bun:sqlite';
 import { closeSync, fchmodSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FleetInventory, FleetObservation, FleetWorkload, HostInventory, InventoryState } from '@keepwatch/shared';
+import type {
+  AppEvent,
+  FleetInventory,
+  FleetObservation,
+  FleetWorkload,
+  HostInventory,
+  InventoryState,
+} from '@keepwatch/shared';
+import type { LinkState } from '../app-model';
 import type { AgentInventory } from '../collectors/agent';
 import type { T3Read } from '../collectors/t3code';
 import { type FileFingerprint, readBoundedFile } from '../files';
@@ -95,6 +105,8 @@ export class InventoryStore {
       CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, seen INTEGER NOT NULL, body TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS observations_seen ON observations(seen);
       CREATE TABLE IF NOT EXISTS polls(source TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS code_links(app TEXT NOT NULL, link TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(app, link));
+      CREATE TABLE IF NOT EXISTS app_events(id INTEGER PRIMARY KEY, app TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS t3_reads(server TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS host_inventory(
         host TEXT PRIMARY KEY, received INTEGER NOT NULL, seen INTEGER NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL
@@ -114,13 +126,17 @@ export class InventoryStore {
     const whole = inventory.units !== undefined || inventory.locations !== undefined || inventory.roots !== undefined;
     return this.db
       .transaction(() => {
-        this.db.run('DELETE FROM host_inventory WHERE seen<?', [now - keepHostInventoryMs]);
+        const expired = this.db
+          .query<{ host: string }, [number]>('DELETE FROM host_inventory WHERE seen<? RETURNING host')
+          .all(now - keepHostInventoryMs);
+        for (const row of expired) this.parsed.delete(row.host);
         const row = this.db.query<{ hash: string }, [string]>('SELECT hash FROM host_inventory WHERE host=?').get(host);
         if (!whole) {
           if (row?.hash !== inventory.hash) return 'unknown';
           this.db.run('UPDATE host_inventory SET seen=? WHERE host=?', [now, host]);
           return 'unchanged';
         }
+        this.parsed.delete(host);
         this.db.run(
           'INSERT INTO host_inventory VALUES(?,?,?,?,?) ON CONFLICT(host) DO UPDATE SET received=excluded.received,seen=excluded.seen,hash=excluded.hash,body=excluded.body',
           [host, now, now, inventory.hash, JSON.stringify(inventory)],
@@ -128,6 +144,55 @@ export class InventoryStore {
         return 'stored';
       })
       .immediate();
+  }
+
+  /** Where each app code link was last found and how to recognise it (see app-model.ts). */
+  linkState(app: string, link: string): LinkState | undefined {
+    const row = this.db
+      .query<{ body: string }, [string, string]>('SELECT body FROM code_links WHERE app=? AND link=?')
+      .get(app, link);
+    return row ? (JSON.parse(row.body) as LinkState) : undefined;
+  }
+
+  setLinkState(app: string, link: string, state: LinkState) {
+    this.db.run('INSERT INTO code_links VALUES(?,?,?) ON CONFLICT(app,link) DO UPDATE SET body=excluded.body', [
+      app,
+      link,
+      JSON.stringify(state),
+    ]);
+  }
+
+  /** Drops link state for apps and links the inventory no longer has, so a renamed link starts fresh. */
+  pruneLinks(keep: { app: string; link: string }[]) {
+    const wanted = new Set(keep.map((k) => `${k.app}\n${k.link}`));
+    const rows = this.db.query<{ app: string; link: string }, []>('SELECT app, link FROM code_links').all();
+    for (const row of rows)
+      if (!wanted.has(`${row.app}\n${row.link}`))
+        this.db.run('DELETE FROM code_links WHERE app=? AND link=?', [row.app, row.link]);
+  }
+
+  /** The app's last 20 events, newest first. Events older than 90 days are dropped. */
+  events(app: string): AppEvent[] {
+    return this.db
+      .query<{ body: string }, [string]>('SELECT body FROM app_events WHERE app=? ORDER BY id DESC LIMIT 20')
+      .all(app)
+      .map((row) => JSON.parse(row.body) as AppEvent);
+  }
+
+  addEvent(event: AppEvent) {
+    const at = Date.parse(event.at);
+    this.db.run('INSERT INTO app_events(app,at,body) VALUES(?,?,?)', [event.appId, at, JSON.stringify(event)]);
+    this.db.run('DELETE FROM app_events WHERE at<?', [at - keepObservationsMs]);
+  }
+
+  /**
+   * The current document: the latest revision, else the demo document, else empty. Never reads the seed file here
+   * (that is `seed()`, bounded and async, run at startup and before every save), so a snapshot can't block on it.
+   */
+  document(): FleetInventory {
+    const current = this.latest();
+    if (current) return JSON.parse(current.body) as FleetInventory;
+    return this.options.demo ?? { devices: [], applications: [] };
   }
 
   /** The last good read of each T3 Code server (see collectors/t3code.ts). Never thread content. */
@@ -145,20 +210,31 @@ export class InventoryStore {
     );
   }
 
-  /** Every host's latest agent inventory, or one host's. */
+  /** Every host's latest agent inventory, or one host's. Parsed bodies are cached until a new one arrives. */
   hostInventories(host?: string): HostInventory[] {
     const rows = this.db
-      .query<{ host: string; received: number; seen: number; body: string }, [string | null]>(
-        'SELECT host,received,seen,body FROM host_inventory WHERE ?1 IS NULL OR host=?1 ORDER BY host',
+      .query<{ host: string; received: number; seen: number }, [string | null]>(
+        'SELECT host,received,seen FROM host_inventory WHERE ?1 IS NULL OR host=?1 ORDER BY host',
       )
       .all(host ?? null);
-    return rows.map((row) => ({
-      ...(JSON.parse(row.body) as AgentInventory),
-      hostId: row.host,
-      receivedAt: new Date(row.received).toISOString(),
-      seen: new Date(row.seen).toISOString(),
-    }));
+    return rows.map((row) => {
+      let cached = this.parsed.get(row.host);
+      if (cached?.received !== row.received) {
+        const body = this.db
+          .query<{ body: string }, [string]>('SELECT body FROM host_inventory WHERE host=?')
+          .get(row.host)?.body;
+        cached = { received: row.received, inventory: JSON.parse(body ?? '{}') as AgentInventory };
+        this.parsed.set(row.host, cached);
+      }
+      return {
+        ...cached.inventory,
+        hostId: row.host,
+        receivedAt: new Date(row.received).toISOString(),
+        seen: new Date(row.seen).toISOString(),
+      };
+    });
   }
+  private readonly parsed = new Map<string, { received: number; inventory: AgentInventory }>();
 
   close() {
     this.db.close();

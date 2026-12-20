@@ -177,6 +177,8 @@ function nextQuietEdge(range: string, date: Date, timeZone: string) {
 function findingPath(link: Finding['link']) {
   if (!link) return '/';
   if (link.page === 'security') return link.id ? `/security?host=${encodeURIComponent(link.id)}` : '/security';
+  if (link.page === 'application') return link.id ? `/applications/${encodeURIComponent(link.id)}` : '/applications';
+  if (link.page === 'unversioned') return '/applications?show=unversioned';
   if (link.page === 'host') return link.id ? `/hosts/${encodeURIComponent(link.id)}` : '/hosts';
   return link.page === 'app' ? '/apps' : `/${link.page}`;
 }

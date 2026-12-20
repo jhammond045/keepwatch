@@ -9,8 +9,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useApps, useCreateApp, useHosts, usePatchApp, useServices } from '../api/queries';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useApps, useCreateApp, useFleetApps, useHosts, usePatchApp, useServices } from '../api/queries';
 import { AppSuggestions } from '../components/apps/AppSuggestions';
 import { type Anchor, UrlPopover } from '../components/apps/UrlPopover';
 import { Hoot } from '../components/Hoot';
@@ -109,6 +109,7 @@ export function AppsPage() {
   const { data: services = [] } = useServices();
   const patchApp = usePatchApp();
   const createApp = useCreateApp();
+  const { data: fleetApps } = useFleetApps();
 
   const [query, setQuery] = useState('');
   const [params, setParams] = useSearchParams();
@@ -414,6 +415,9 @@ export function AppsPage() {
           />
         </label>
         <AppSuggestions suggestions={suggestions} hostNames={hostNames} />
+        <Link className="btn soft" to="/applications" title="Apps with their code and deployments">
+          <Icon name="code" size={17} /> App map
+        </Link>
         <button type="button" className="btn primary" onClick={() => setAddOpen(true)}>
           <Icon name="plus" size={17} /> Add app
         </button>
@@ -568,6 +572,13 @@ export function AppsPage() {
               <div className="aurls big">
                 {selectedApp.urls.map((u) => renderUrlRow(selectedApp, u.kind, u.url, true))}
               </div>
+              {fleetApps?.apps
+                .filter((f) => f.appId === selectedApp.id)
+                .map((f) => (
+                  <Link key={f.id} className="btn soft" to={`/applications/${encodeURIComponent(f.id)}`}>
+                    <Icon name="code" size={16} /> Code and deployments
+                  </Link>
+                ))}
 
               <dl className="kw-facts">
                 <div>

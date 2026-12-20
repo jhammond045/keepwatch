@@ -49,6 +49,9 @@ const unitName = z
   .max(204)
   .regex(/^[\w@.:\\-]+\.(?:service|timer)$/);
 
+/** A login name as the agent sends it (`inventory.user_units`). */
+const loginName = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
+
 /** Opt-in inventory (agent `inventory:`). Only `at` and `hash` when nothing changed since the server last took it. */
 export const agentInventory = z.object({
   at: z.iso.datetime({ offset: true }),
@@ -59,6 +62,7 @@ export const agentInventory = z.object({
       z.object({
         name: unitName,
         scope: z.enum(['system', 'user']),
+        user: loginName.optional(),
         state: text(20),
         sub: text(20).optional(),
         enabled: text(20).optional(),
@@ -69,6 +73,7 @@ export const agentInventory = z.object({
     )
     .max(400)
     .optional(),
+  unitUsers: z.array(loginName).max(32).optional(),
   locations: z
     .array(
       z.object({

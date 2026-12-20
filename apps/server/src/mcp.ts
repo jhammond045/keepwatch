@@ -5,7 +5,9 @@ import { z } from 'zod';
 import metadata from '../package.json';
 import { type ActionEngine, ActionError } from './actions/engine';
 import { runbookIdSchema } from './actions/types';
+import { matchApps, whereApp } from './app-where';
 import { type Assistant, type McpToolName, mcpTools } from './assistant';
+import type { Config } from './config';
 import { inventorySchema, validateInventory } from './fleet';
 import { inventoryDocument, planDiff } from './inventory-reviews';
 import { maxInventoryBytes } from './store/inventory';
@@ -15,6 +17,8 @@ import type { Keepwatch } from './store/snapshot';
 export type McpLab = Pick<Keepwatch, 'read' | 'host' | 'metrics' | 'drifts'> & {
   inventory?: Keepwatch['inventory'];
   t3?: Keepwatch['t3'];
+  /** For absolute Keepwatch links and the editor URL in `apps.where`. */
+  config?: { server: Pick<Config['server'], 'public_url'>; fleet: Pick<Config['fleet'], 'editor_url'> };
   actions: Pick<ActionEngine, 'view' | 'plan' | 'run'>;
 };
 
@@ -215,25 +219,104 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
   server.registerTool(
     'apps.search',
     {
-      description: 'Search launcher apps by name, group, host, port or URL.',
-      inputSchema: z.object({ query: z.string().trim().max(200).default('') }),
+      description:
+        'Search launcher apps by name, group, host, port or URL. With applications: true, also search Fleet map apps by name, alias, unit or container, code folder or T3 Code title: launcher apps then carry the Fleet map app they belong to, and the Fleet map apps that matched follow with kind "application" (ids and hosts, never folders; use apps.where for one app\'s details).',
+      inputSchema: z.object({
+        query: z.string().trim().max(200).default(''),
+        applications: z.boolean().default(false),
+      }),
       annotations: annotations('apps.search'),
     },
-    guard('apps.search', ({ query }) => {
+    guard('apps.search', ({ query, applications }) => {
       const term = query.toLowerCase();
       const snapshot = watch.read();
+      const named = (app: (typeof snapshot.apps.apps)[number]) =>
+        [
+          app.name,
+          app.group,
+          app.hostId,
+          snapshot.hosts.find(({ id }) => id === app.hostId)?.name,
+          app.port?.toString(),
+          ...app.urls.map(({ url }) => url),
+        ].some((value) => value?.toLowerCase().includes(term));
+      // The original shape, for existing clients: launcher apps only, as they are.
+      if (!applications) return result(snapshot.apps.apps.filter(named));
+      const fleet = snapshot.fleetApps?.apps ?? [];
+      const matched = matchApps(fleet, query);
+      const linked = new Set(matched.flatMap((a) => (a.appId ? [a.appId] : [])));
+      const launchers = snapshot.apps.apps
+        .filter((app) => linked.has(app.id) || named(app))
+        .map((app) => {
+          const owner = fleet.find((a) => a.appId === app.id);
+          return owner ? { ...app, application: owner.id } : app;
+        });
+      return result([
+        ...launchers,
+        // No folders here: paths come only from apps.where and t3.projects.
+        ...matched.map((a) => ({
+          kind: 'application' as const,
+          id: a.id,
+          name: a.name,
+          aliases: a.aliases,
+          appId: a.appId,
+          hosts: [...new Set(a.deployments.flatMap((d) => d.hosts.map((h) => h.hostId)))],
+          code: a.code.map((c) => ({ role: c.role, state: c.state })),
+        })),
+      ]);
+    }),
+  );
+
+  server.registerTool(
+    'apps.where',
+    {
+      description:
+        'Where a Fleet map app lives: its code (each copy with host, path, branch, last commit, uncommitted changes, and links to open it in T3 Code, an editor or over SSH), its deployments with components and endpoints on each host, the monitors that watch it, log commands and Keepwatch log pages, and recent moves. Give its id, name, alias, a unit, folder or T3 title. Read-only.',
+      inputSchema: z.strictObject({ app: z.string().trim().min(1).max(200) }),
+      annotations: annotations('apps.where'),
+    },
+    guard('apps.where', ({ app }) => {
+      const snapshot = watch.read();
+      const fleet = snapshot.fleetApps?.apps ?? [];
+      const term = app.toLowerCase();
+      const exact = fleet.filter((a) => [a.id, a.name, ...a.aliases].some((n) => n.toLowerCase() === term));
+      const found = exact.length ? exact : matchApps(fleet, app);
+      if (!found.length) return failure('No Fleet map app matches');
+      const options = {
+        publicUrl: watch.config?.server.public_url,
+        editorUrl: watch.config?.fleet.editor_url ?? snapshot.fleetApps?.editorUrl,
+      };
       return result(
-        snapshot.apps.apps.filter((app) =>
-          [
-            app.name,
-            app.group,
-            app.hostId,
-            snapshot.hosts.find(({ id }) => id === app.hostId)?.name,
-            app.port?.toString(),
-            ...app.urls.map(({ url }) => url),
-          ].some((value) => value?.toLowerCase().includes(term)),
+        found.slice(0, 5).map((a) =>
+          whereApp(
+            a,
+            snapshot.apps.apps.find((l) => l.id === a.appId),
+            options,
+          ),
         ),
       );
+    }),
+  );
+
+  server.registerTool(
+    'code.unversioned',
+    {
+      description:
+        'Projects that are not safely in version control: T3 Code projects and Fleet map apps\' source code whose folder is not a git repo (reason "not-git") or is a repo with no remote (reason "no-remote"), each with host, path, T3 Code title and link, app id and when it was last seen. Folders no agent scan covers are listed apart under "unknown"; folders the owner marked as intentionally unversioned are left out (their count is given). Deploy and data folders are never listed. Read-only: this tool changes nothing. To fix one, first check with the owner that it should be versioned, then on that host: `git init` (for not-git), add a `.gitignore` that leaves out secrets, build output and dependencies, commit, create a remote repository and push to it. If it should stay unversioned, the owner can add it to the Fleet map\'s unversionedIgnore.',
+      inputSchema: z.strictObject({
+        host: z.string().trim().max(200).optional(),
+        unknown: z.boolean().default(false),
+      }),
+      annotations: annotations('code.unversioned'),
+    },
+    guard('code.unversioned', ({ host, unknown }) => {
+      const state = watch.read().fleetApps?.unversioned ?? { items: [], unknown: [], ignored: [] };
+      const here = <T extends { hostId?: string; environmentId?: string }>(list: T[]) =>
+        host ? list.filter((i) => (i.hostId ?? i.environmentId) === host) : list;
+      return result({
+        items: here(state.items),
+        ...(unknown ? { unknown: here(state.unknown) } : { unknownCount: here(state.unknown).length }),
+        ignoredCount: here(state.ignored).length,
+      });
     }),
   );
 

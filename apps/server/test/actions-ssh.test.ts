@@ -69,6 +69,32 @@ test('config accepts SSH hosts with allowlisted units', () => {
   expect(parseConfig('mode: live').actions.ssh.hosts).toEqual([]);
 });
 
+test("config: a user_units entry may name its user; it's kept as written, and needs sudo", () => {
+  const parsed = config(`
+      - host_id: fleet3
+        ssh: keepwatch@fleet3
+        unit_user: jhammond
+        user_units: [syncthing.service, t3code.service, user/alice/x.service, user/notes.service]
+`);
+  expect(parsed.actions.ssh.hosts[0]?.user_units).toEqual([
+    'syncthing.service',
+    't3code.service',
+    'user/alice/x.service',
+    'notes.service',
+  ]);
+  const bad = [
+    '      - { host_id: web1, ssh: keepwatch@web1, sudo: false, user_units: [user/alice/x.service] }',
+    '      - { host_id: web1, ssh: keepwatch@web1, sudo: false, user_units: [user/keepwatch/x.service] }',
+    '      - { host_id: web1, ssh: web1, user_units: [user/Alice/x.service] }',
+    '      - { host_id: web1, ssh: web1, user_units: ["user/a;id/x.service"] }',
+    '      - { host_id: web1, ssh: web1, user_units: [user/alice/x] }',
+    '      - { host_id: web1, ssh: web1, user_units: [user/alice/bob/x.service] }',
+    '      - { host_id: web1, ssh: web1, user_units: [x.service, user/x.service] }',
+    '      - { host_id: web1, ssh: web1, user_units: [user/alice/x.service, user/alice/x.service] }',
+  ];
+  for (const hosts of bad) expect(() => config(hosts), hosts).toThrow('Invalid Keepwatch config');
+});
+
 test('config refuses destinations, units and keys that could smuggle options or shell', () => {
   const bad = [
     '      - { host_id: web1, ssh: "-oProxyCommand=sh" }',

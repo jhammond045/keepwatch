@@ -9,7 +9,7 @@
  * Each change step says how to tell, read-only, whether the host settled when its outcome is unknown (`reconcile`):
  * a lost connection or a timeout doesn't prove the work stopped.
  */
-import type { HostDetail, Runbook } from '@keepwatch/shared';
+import { type HostDetail, parseUnitRef, type Runbook } from '@keepwatch/shared';
 import { UNIT } from '../ssh-config';
 import {
   type ActionContext,
@@ -167,8 +167,24 @@ export function pause(ctx: ActionContext, ms: number) {
 
 /* ------------------------------------------------------------------------------------------- restart-unit */
 
-/** Select values: `nginx.service` (system) or `user/syncthing.service` (the SSH user's manager). */
-const UNIT_CHOICE = new RegExp(`^(user/)?(${UNIT.source.slice(1, -1)})$`);
+/**
+ * Select values: `nginx.service` (a system unit), `user/syncthing.service` (`unit_user`'s, else the SSH user's) or
+ * `user/alice/syncthing.service` (alice's), read by the shared unit-reference parser as app components are.
+ */
+interface UnitChoice {
+  unit: string;
+  scope: 'system' | 'user';
+  /** Named in the entry (`user/<user>/<unit>`): that user's manager, as root. */
+  user?: string;
+}
+
+function unitChoice(raw: unknown): UnitChoice | undefined {
+  if (typeof raw !== 'string' || raw.length > 200) return undefined;
+  const ref = parseUnitRef(raw);
+  if (!UNIT.test(ref.name)) return undefined;
+  if (ref.scope !== 'user') return { unit: ref.name, scope: 'system' };
+  return ref.user ? { unit: ref.name, scope: 'user', user: ref.user } : { unit: ref.name, scope: 'user' };
+}
 
 const restartInfo: Runbook = {
   id: 'restart-unit',
@@ -180,21 +196,43 @@ const restartInfo: Runbook = {
   params: [{ key: 'unit', label: 'Service', kind: 'select', required: true }],
   snapshot: false,
 };
-const unitLabel = (value: string) => (value.startsWith('user/') ? `${value.slice(5)} (user)` : value);
+
+/** The SSH user when the destination names it (`keepwatch@host`); an ssh_config alias doesn't say. */
+const sshUser = (target: SshTarget) => /^([^@]+)@/.exec(target.ssh)?.[1];
+
+/** Whose user unit a choice is: the user it names, else `unit_user`, else the SSH user. */
+const ownerOf = (target: SshTarget, choice: UnitChoice) => choice.user ?? target.unitUser;
+
+/** How a unit appears in choices, steps and results: whose it is, for a user unit. */
+function unitLabel(target: SshTarget, choice: UnitChoice) {
+  if (choice.scope === 'system') return choice.unit;
+  const owner = ownerOf(target, choice) ?? sshUser(target);
+  return owner ? `${choice.unit} (user ${owner})` : `${choice.unit} (SSH user's)`;
+}
 
 /**
  * How to reach a unit. System units: read as the SSH user, restart as root. The SSH user's own user units: all as the
- * SSH user. Another user's (`unit_user`): all as root through `--machine=<user>@`, which needs root to reach.
+ * SSH user. Another user's (named in the entry, or `unit_user`): all as root through `--machine=<user>@`, which needs
+ * root to reach. Same command words as before, so the sudoers sample's lines match.
  */
-function unitScope(target: SshTarget, user: boolean) {
+function unitScope(target: SshTarget, choice: UnitChoice) {
   const self = (argv: string[]) => argv;
   const sudo = (argv: string[]) => root(target, argv);
-  if (!user) return { systemctl: SYSTEMCTL, read: self, write: sudo };
-  if (!target.unitUser) return { systemctl: [...SYSTEMCTL, '--user'], read: self, write: self };
-  return { systemctl: [...SYSTEMCTL, `--machine=${target.unitUser}@`, '--user'], read: sudo, write: sudo };
+  if (choice.scope === 'system') return { systemctl: SYSTEMCTL, read: self, write: sudo };
+  const owner = ownerOf(target, choice);
+  if (!owner) return { systemctl: [...SYSTEMCTL, '--user'], read: self, write: self };
+  return { systemctl: [...SYSTEMCTL, `--machine=${owner}@`, '--user'], read: sudo, write: sudo };
 }
 
-const choices = (target: SshTarget) => [...target.units, ...target.userUnits.map((unit) => `user/${unit}`)];
+/** `user_units` entries are `unit` or `user/<user>/<unit>` (ssh-config keeps them so). */
+const userChoice = (entry: string) => (entry.startsWith('user/') ? entry : `user/${entry}`);
+const choices = (target: SshTarget) => [...target.units, ...target.userUnits.map(userChoice)];
+
+/** Whether the host's config lists this exact choice. */
+function allowed(target: SshTarget, choice: UnitChoice) {
+  if (choice.scope === 'system') return target.units.includes(choice.unit);
+  return target.userUnits.includes(choice.user ? `user/${choice.user}/${choice.unit}` : choice.unit);
+}
 
 /** States in which systemd is still working on the unit. */
 const MOVING = new Set(['activating', 'deactivating', 'reloading', 'refreshing']);
@@ -231,7 +269,10 @@ export const restartUnit: RunbookImpl = {
     const hosts = sshHosts(ctx, (target) => choices(target).length > 0);
     // Each host offers only its own units.
     const hostOptions = Object.fromEntries(
-      hosts.map((target) => [target.hostId, choices(target).map((value) => ({ value, label: unitLabel(value) }))]),
+      hosts.map((target) => [
+        target.hostId,
+        choices(target).map((value) => ({ value, label: unitLabel(target, unitChoice(value) as UnitChoice) })),
+      ]),
     );
     return {
       ...restartInfo,
@@ -242,17 +283,18 @@ export const restartUnit: RunbookImpl = {
   },
   async plan(ctx, hostId, params) {
     onlyParams(params, ['unit']);
-    const raw = params.unit;
-    const match = typeof raw === 'string' ? UNIT_CHOICE.exec(raw) : null;
-    const unit = match?.[2];
-    if (!match || !unit) invalid('Invalid unit');
-    const user = Boolean(match[1]);
+    const choice = unitChoice(params.unit);
+    if (!choice) invalid('Invalid unit');
+    const { unit } = choice;
     const target = hostTarget(ctx, hostId);
-    const clean = { unit: raw as string };
-    if (!(user ? target.userUnits : target.units).includes(unit)) {
-      return blocked(restartInfo, hostId, clean, 'Service not allowed on this host');
+    const clean = { unit: params.unit as string };
+    if (!allowed(target, choice)) return blocked(restartInfo, hostId, clean, 'Service not allowed on this host');
+    // The config refuses this already; a target built some other way still never runs it without sudo.
+    if (ownerOf(target, choice) && !target.sudo) {
+      return blocked(restartInfo, hostId, clean, "Another user's service needs sudo");
     }
-    const { systemctl, read, write } = unitScope(target, user);
+    const label = unitLabel(target, choice);
+    const { systemctl, read, write } = unitScope(target, choice);
     const loaded = await hostProbe(
       ctx,
       target,
@@ -273,7 +315,7 @@ export const restartUnit: RunbookImpl = {
       return { settled, note: settled ? `${unit} is ${active}` : `${unit} is still ${active}` };
     };
     const steps: ExecStep[] = [
-      hostStep(target, `Restart ${unit}`, restart, 3 * 60_000, reconcile),
+      hostStep(target, `Restart ${label}`, restart, 3 * 60_000, reconcile),
       hostCheck(
         target,
         'Check it is active',
@@ -290,7 +332,7 @@ export const restartUnit: RunbookImpl = {
     return {
       plan: planned(restartInfo, hostId, clean, steps, { estimate: 15 }),
       steps,
-      result: async () => `Restarted ${unit}`,
+      result: async () => `Restarted ${label}`,
     };
   },
 };

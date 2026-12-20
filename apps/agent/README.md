@@ -285,6 +285,7 @@ an app's units, containers and folders to its source. It is off unless the confi
 ```yaml
 inventory:
   units: true          # systemd services and timers (Linux)
+  user_units: lingering  # as root: also every lingering user's units (or a list: [dev, deploy]); default false
   compose_dirs: true   # each Compose project's folder
   locations:
     roots: [~/src, /srv/apps, /www]   # where code lives on this host
@@ -292,7 +293,8 @@ inventory:
 
 | Part | Command | What is sent |
 | --- | --- | --- |
-| Units | `systemctl list-units --all --type=service,timer`, then `systemctl show --property=Id,ActiveState,SubState,UnitFileState,WorkingDirectory,ExecStart,Triggers` | name, system or user, state, enabled state, `WorkingDirectory`, the program path of the first `ExecStart` (never its arguments), a timer's target unit |
+| Units | `systemctl list-units --all --type=service,timer`, then `systemctl show --property=Id,ActiveState,SubState,UnitFileState,WorkingDirectory,ExecStart,Triggers` | name, system or user (and whose), state, enabled state, `WorkingDirectory`, the program path of the first `ExecStart` (never its arguments), a timer's target unit |
+| User units (`user_units`, root) | the same two, as `systemctl --machine=<user>@ --user …` | the same, per user, and which users were read |
 | Compose folders | the docker template above plus one label, `com.docker.compose.project.working_dir` | each container's Compose project folder |
 | Locations | reads folders under the roots; in each git repo `git symbolic-ref`, `git log -1`, `git rev-list --max-parents=0 HEAD`, `git config --get-regexp ^remote\..*\.url$`, `git status --porcelain -uno` | path, scan root, root commit, canonical remote (`host/owner/name`), branch, last commit time, a dirty flag; for a folder with a `.keepwatch-app` file, the app id in it |
 
@@ -300,7 +302,29 @@ It never sends file contents, environment variables, command lines, other labels
 `host/owner/name` part, so credentials in a URL never leave the host) or untracked file names. Units skip the
 plumbing every machine has (`systemd-*`, `getty@`, `user@` and the like), units that are neither active nor enabled
 and have no working directory, and desktop autostart entries. As a user, the agent reads the system's units and its
-own (`systemctl --user`, with `XDG_RUNTIME_DIR` set to that user's runtime folder); as root, system units only.
+own (`systemctl --user`, with `XDG_RUNTIME_DIR` set to that user's runtime folder); as root, system units only,
+unless `user_units` is set.
+
+### User units
+
+Many apps run as systemd **user** units of a lingering user (`loginctl enable-linger dev`), which a root agent
+doesn't see by default. `user_units` adds them:
+
+- `false` (the default): system units only.
+- `lingering`: every user with a file in `/var/lib/systemd/linger/`, except root.
+- a list of login names, such as `[dev, deploy]` (lower-case letters, digits, `_` and `-`, up to 32 characters).
+
+Root's own user units (`root`, or any user with uid 0) are read only when the list names that user: `lingering` leaves
+root out even when root lingers, since root's services belong in system units.
+
+For each user, the root agent checks that `/etc/passwd` lists them and that their manager runs (`/run/user/<uid>`
+is a folder they own), then runs `systemctl --machine=<user>@ --user list-units …` and `show …` with the same
+properties as for system units: `systemctl` from `/usr/bin`, the same minimal environment, never the user's own. A
+user passwd doesn't list, or whose manager isn't running, is skipped and counted under `skipped`. At most 32 users,
+100 units per user and 400 units in all (system units first) are sent; a user whose units were cut isn't reported as
+read in full. Each user unit carries `user`, and the inventory lists the users it read (`unitUsers`), so Keepwatch
+knows a user unit that isn't there is missing rather than unknown. As a user, the agent reads its own user units
+whatever `user_units` says (it can't read anyone else's). On macOS it does nothing.
 
 **Set `roots` for each host.** Folder names vary: `~/Documents/workspace`, `/opt/<company>`, `/www`, a T3 Code
 projects folder. When `locations: true` or `roots` is left out, these are used:

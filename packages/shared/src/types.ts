@@ -356,7 +356,11 @@ export interface Finding {
   /** A specific drift that supports this finding, when available. */
   driftId?: string;
   /** Page + id the UI opens for it. */
-  link?: { page: 'host' | 'app' | 'backups' | 'monitors' | 'network' | 'security'; id?: string };
+  /** `application`: a Fleet map application's page (`/applications/:id`); `app`: the launcher; `unversioned`: the App map's "Not in git" list. */
+  link?: {
+    page: 'host' | 'app' | 'application' | 'unversioned' | 'backups' | 'monitors' | 'network' | 'security';
+    id?: string;
+  };
 }
 
 /* ---------------------------------------------------------------- mutes */
@@ -475,6 +479,9 @@ export interface ApiRoutes {
   'GET /api/mutes': MutesView;
   'POST /api/mutes': Mute;
   'GET /api/inventory': import('./fleet').InventoryState;
+  'GET /api/fleet/apps': import('./fleet').FleetAppsState;
+  'GET /api/code/unversioned': import('./fleet').UnversionedState;
+  'GET /api/fleet/apps/:id': import('./fleet').FleetAppView;
   'GET /api/t3/environments': Pick<import('./t3').T3View, 'servers' | 'environments'>;
   'GET /api/t3/projects': Pick<import('./t3').T3View, 'projects'>;
   'GET /api/inventory/history/:revision': import('./fleet').FleetInventory;

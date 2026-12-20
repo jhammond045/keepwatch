@@ -82,6 +82,22 @@ test('the contract refuses paths with .., markers that escape and remote URLs', 
   expect(agentReport.parse({ ...base, containers: [container] }).containers?.[0]?.composeDir).toBe('/srv/tasks');
 });
 
+test('user units carry their user, and unitUsers says whose were read; older agents send neither', () => {
+  const parse = (patch: object) => agentReport.safeParse({ ...base, inventory: { ...inventory, ...patch } });
+  const userUnit = { name: 'history-pack.service', scope: 'user', user: 'dev', state: 'inactive' };
+  const parsed = parse({ units: [userUnit], unitUsers: ['dev'] });
+  expect(parsed.success && parsed.data.inventory?.units?.[0]?.user).toBe('dev');
+  expect(parsed.success && parsed.data.inventory?.unitUsers).toEqual(['dev']);
+  // An older agent: user units without a user, no unitUsers.
+  const old = parse({ units: [{ ...userUnit, user: undefined }] });
+  expect(old.success && old.data.inventory?.unitUsers).toBeUndefined();
+  for (const bad of ['Dev', 'dev;x', '../dev', 'a'.repeat(33)]) {
+    expect(parse({ units: [{ ...userUnit, user: bad }] }).success).toBe(false);
+    expect(parse({ unitUsers: [bad] }).success).toBe(false);
+  }
+  expect(parse({ unitUsers: Array.from({ length: 33 }, (_, i) => `u${i}`) }).success).toBe(false);
+});
+
 test('the inventory store keeps the latest whole inventory and confirms hash-only ones', () => {
   const store = new InventoryStore(dir, true);
   try {
@@ -101,6 +117,9 @@ test('the inventory store keeps the latest whole inventory and confirms hash-onl
       seen: new Date(2000).toISOString(),
     });
     expect(store.hostInventories('other')).toEqual([]);
+    // Two full reports may share a clock tick. The second must replace the cached body.
+    store.recordHostInventory('web-01', { ...inventory, locations: [] }, 1000);
+    expect(store.hostInventories('web-01')[0]?.locations).toEqual([]);
     // A month without any report drops it.
     store.recordHostInventory('db-01', inventory, 31 * 24 * 3600_000 + 3000);
     expect(store.hostInventories().map((h) => h.hostId)).toEqual(['db-01']);

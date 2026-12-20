@@ -393,6 +393,13 @@ const configSchema = z
         discovery: path.optional(),
         development: path.optional(),
         wyze: path.optional(),
+        /** Opens an app's code folder in an editor: a URL template with `{host}` and `{path}`. */
+        editor_url: z
+          .string()
+          .max(300)
+          .regex(/^[a-z][a-z0-9+.-]*:[^\s]*\{path\}[^\s]*$/i, 'Use a URL with {path} (and {host})')
+          .refine((s) => !/^(javascript|data|vbscript|file):/i.test(s), 'Use an editor URL scheme')
+          .optional(),
       })
       .prefault({}),
     /** T3 Code servers whose environments and projects Keepwatch reads (collectors/t3code.ts). Off when empty. */

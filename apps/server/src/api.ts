@@ -241,6 +241,16 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     const inventory = watch.hostInventory(c.req.param('id'));
     return inventory ? c.json(inventory satisfies ApiRoutes['GET /api/hosts/:id/inventory']) : c.json(notFound, 404);
   });
+  // Apps with their code, deployments and suggestions (app-model.ts). Paths need the owner login like the rest.
+  api.get('/api/fleet/apps', (c) => c.json(watch.read().fleetApps satisfies ApiRoutes['GET /api/fleet/apps']));
+  api.get('/api/fleet/apps/:id', (c) => {
+    const app = watch.read().fleetApps.apps.find((a) => a.id === c.req.param('id'));
+    return app ? c.json(app satisfies ApiRoutes['GET /api/fleet/apps/:id']) : c.json(notFound, 404);
+  });
+  // Projects not in git or without a remote (app-model.ts `findUnversioned`). Paths need the owner login.
+  api.get('/api/code/unversioned', (c) =>
+    c.json(watch.read().fleetApps.unversioned satisfies ApiRoutes['GET /api/code/unversioned']),
+  );
   // T3 Code inventory: environments and projects only, never threads.
   api.get('/api/t3/environments', (c) =>
     c.json({
@@ -355,6 +365,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
       // A save against revision 0 must not slip under a seed nobody has read yet.
       await watch.inventory.seed();
       watch.inventory.save(input.data.revision, input.data.inventory, input.data.message, 'owner');
+      watch.inventoryChanged();
     } catch (e) {
       if (e instanceof InventoryConflict) return c.json({ error: e.message }, 409);
       if (e instanceof z.ZodError)

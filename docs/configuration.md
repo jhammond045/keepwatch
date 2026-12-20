@@ -178,6 +178,9 @@ Accepts reports from [keepwatch-agent](../apps/agent/README.md) at `POST /api/ag
 | `interval` | duration | `30s` | How often Keepwatch reads the latest reports. Set the agents to the same or a longer interval. |
 | `listen` | `{ host, port }` | none | A second listener (for example a LAN address) that serves only `POST /api/agent/report`, for hosts that can't reach the main address. Everything else on it answers 404. |
 
+What an agent reports about units and code is set in the agent's own config (`inventory:`, including `user_units`
+for systemd user units of other users); see [keepwatch-agent](../apps/agent/README.md#inventory-opt-in).
+
 ### `collectors.checks`
 
 Uptime checks. Every app URL is checked without extra config.
@@ -344,8 +347,8 @@ and `user@host` for the same machine can't be told apart.
 | `ssh` | string | required | `user@host` or a `~/.ssh/config` alias. |
 | `sudo` | bool | `true` | Run root commands as `sudo -n <exact command>`. Off: the SSH user must already be allowed to run them. |
 | `units` | list | `[]` | System units it may restart, with their type: `nginx.service`. |
-| `user_units` | list | `[]` | `systemctl --user` units it may restart. |
-| `unit_user` | string | the SSH user | Whose user units those are. Another user needs `sudo: true` (`systemctl --machine=<user>@ --user`). |
+| `user_units` | list | `[]` | `systemctl --user` units it may restart: `syncthing.service` (`unit_user`'s), or `user/<user>/<unit>` for a given user's, restarted as root with `systemctl --machine=<user>@ --user` (needs `sudo: true`). |
+| `unit_user` | string | the SSH user | Whose plain `user_units` entries those are. Another user needs `sudo: true` (`systemctl --machine=<user>@ --user`). |
 | `docker` | bool | `false` | May restart running Docker containers reported on this host by `keepwatch-agent` or the Docker or Beszel collector. |
 | `identity_file` | path | `actions.ssh.identity_file` | This host's own key. |
 | `known_hosts_file` | path | `actions.ssh.known_hosts_file` | This host's own known_hosts file. |
@@ -433,6 +436,7 @@ The [Fleet map](fleet-map.md) keeps its inventory in `inventory.db` in the data 
 | `fleet.inventory` | path | none | YAML or JSON inventory imported as revision 1 the first time the map is read. After that the saved revisions win. |
 | `fleet.development` | path | none | JSON list of running development workloads for the map's Development view. See [fleet-map.md](fleet-map.md#development-feed). |
 | `fleet.wyze` | path | none | JSON export of Wyze devices, joined to LAN observations by MAC. See [discovery.md](discovery.md#wyze-inventory); [`contrib/wyze`](../contrib/wyze/) writes one. |
+| `fleet.editor_url` | string | `vscode://vscode-remote/ssh-remote+{host}{path}` | Opens an app's code folder in an editor from its app page. A URL with `{path}` and optionally `{host}`; each browser can override it. See [apps.md](apps.md#opening-code). |
 | `fleet.discovery` | path | none | JSON [discovery feed](discovery.md) from a local producer, such as [`contrib/discovery`](../contrib/discovery/): network observations, services and apps. |
 
 ```yaml

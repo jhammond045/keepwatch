@@ -88,7 +88,7 @@ describe('restart-unit', () => {
     expect(info.params[0]?.hostOptions).toEqual({
       web1: [
         { value: 'nginx.service', label: 'nginx.service' },
-        { value: 'user/syncthing.service', label: 'syncthing.service (user)' },
+        { value: 'user/syncthing.service', label: 'syncthing.service (user keepwatch)' },
       ],
     });
     const two = fake([box('web1'), box('db1')], [], {
@@ -97,7 +97,7 @@ describe('restart-unit', () => {
     expect(restartUnit.describe(two.ctx).params[0]?.hostOptions).toEqual({
       web1: [
         { value: 'nginx.service', label: 'nginx.service' },
-        { value: 'user/syncthing.service', label: 'syncthing.service (user)' },
+        { value: 'user/syncthing.service', label: 'syncthing.service (user keepwatch)' },
       ],
       db1: [{ value: 'postgresql.service', label: 'postgresql.service' }],
     });
@@ -154,6 +154,74 @@ describe('restart-unit', () => {
     ]);
   });
 
+  test("a user_units entry that names its user restarts that user's unit through sudo and --machine", async () => {
+    // fleet3-like: plain entries are unit_user's; `user/alice/…` is alice's whatever unit_user says.
+    const target = {
+      ...web,
+      unitUser: 'jhammond',
+      userUnits: ['syncthing.service', 'user/alice/x.service'],
+    };
+    const f = fake([box('web1')], [], { targets: [target] });
+    expect(restartUnit.describe(f.ctx).params[0]?.hostOptions?.web1).toEqual([
+      { value: 'nginx.service', label: 'nginx.service' },
+      { value: 'user/syncthing.service', label: 'syncthing.service (user jhammond)' },
+      { value: 'user/alice/x.service', label: 'x.service (user alice)' },
+    ]);
+    const probe = 'sudo -n systemctl --no-pager --machine=alice@ --user show --property=LoadState --value -- x.service';
+    f.replies.set(probe, { stdout: 'loaded\n' });
+    f.replies.set('sudo -n systemctl --no-pager --machine=alice@ --user restart -- x.service', {});
+    f.replies.set('sudo -n systemctl --no-pager --machine=alice@ --user is-active -- x.service', {
+      stdout: 'active\n',
+    });
+    const planned = await restartUnit.plan(f.ctx, 'web1', { unit: 'user/alice/x.service' });
+    expect(planned.plan.blockers).toBeUndefined();
+    expect(planned.plan.params).toEqual({ unit: 'user/alice/x.service' });
+    expect(planned.plan.steps).toEqual([
+      {
+        label: 'Restart x.service (user alice)',
+        where: 'host',
+        command: 'sudo -n systemctl --no-pager --machine=alice@ --user restart -- x.service',
+        irreversible: true,
+      },
+      {
+        label: 'Check it is active',
+        where: 'host',
+        command: 'sudo -n systemctl --no-pager --machine=alice@ --user is-active -- x.service',
+      },
+    ]);
+    expect(f.execs).toEqual([`web1: ${probe}`]);
+    expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: true });
+    expect(await planned.result?.(f.ctx)).toBe('Restarted x.service (user alice)');
+    // The same unit is allowed only as listed: not as unit_user's, not as another user's.
+    for (const unit of ['user/x.service', 'user/bob/x.service', 'user/jhammond/x.service'])
+      expect((await restartUnit.plan(f.ctx, 'web1', { unit })).plan.blockers).toEqual([
+        'Service not allowed on this host',
+      ]);
+    // The plain entry stays unit_user's, word for word as before.
+    f.replies.set(
+      'sudo -n systemctl --no-pager --machine=jhammond@ --user show --property=LoadState --value -- syncthing.service',
+      { stdout: 'loaded\n' },
+    );
+    const plain = await restartUnit.plan(f.ctx, 'web1', { unit: 'user/syncthing.service' });
+    expect(plain.plan.steps.map((s) => [s.label, s.command])).toEqual([
+      [
+        'Restart syncthing.service (user jhammond)',
+        'sudo -n systemctl --no-pager --machine=jhammond@ --user restart -- syncthing.service',
+      ],
+      ['Check it is active', 'sudo -n systemctl --no-pager --machine=jhammond@ --user is-active -- syncthing.service'],
+    ]);
+  });
+
+  test("another user's unit is refused without sudo, before anything reaches the host", async () => {
+    const f = fake([box('web1')], [], {
+      targets: [{ ...web, sudo: false, userUnits: ['user/alice/x.service'] }],
+    });
+    expect((await restartUnit.plan(f.ctx, 'web1', { unit: 'user/alice/x.service' })).plan.blockers).toEqual([
+      "Another user's service needs sudo",
+    ]);
+    expect(f.execs).toEqual([]);
+  });
+
   test('fails when the unit does not come back', async () => {
     const f = lab();
     f.replies.set('systemctl --no-pager show --property=LoadState --value -- nginx.service', { stdout: 'loaded' });
@@ -176,7 +244,18 @@ describe('restart-unit', () => {
       'Service not found',
     ]);
     const before = f.execs.length;
-    for (const unit of ['nginx', 'nginx.service; id', '-nginx.service', '$(id).service', 'root/nginx.service', ''])
+    for (const unit of [
+      'nginx',
+      'nginx.service; id',
+      '-nginx.service',
+      '$(id).service',
+      'root/nginx.service',
+      'user/Alice/nginx.service',
+      'user/a;id/nginx.service',
+      'user/alice/bob/nginx.service',
+      'user//nginx.service',
+      '',
+    ])
       await refused(restartUnit.plan(f.ctx, 'web1', { unit }), 400);
     await refused(restartUnit.plan(f.ctx, 'web1', { unit: 'nginx.service', extra: 'x' }), 400);
     await refused(restartUnit.plan(f.ctx, 'pve:qemu:101', { unit: 'nginx.service' }), 404);

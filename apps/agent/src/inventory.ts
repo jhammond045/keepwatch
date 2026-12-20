@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { CodeLocation, Inventory, InventorySource, Unit } from './report';
 import type { Platform, Run, RunResult } from './run';
@@ -18,7 +18,15 @@ export interface InventoryConfig {
   composeDirs: boolean;
   /** Scan roots, `~` expanded. Undefined: locations are off. */
   roots?: string[];
+  /**
+   * As root on Linux, whose user units to read too: every lingering user, or the users named. Undefined: none (as a
+   * user, the agent reads its own whatever this says).
+   */
+  userUnits?: 'lingering' | string[];
 }
+
+/** A login name the agent will pass to `systemctl --machine=<name>@`: plain lower-case, as `useradd` makes them. */
+export const userName = /^[a-z_][a-z0-9_-]{0,31}$/;
 
 /** Where people keep code when nobody said otherwise. Owners should set `roots`: folder names vary. */
 export const defaultRoots: Record<Platform, string[]> = {
@@ -32,6 +40,9 @@ export const limits = {
   depth: 2,
   locations: 500,
   units: 400,
+  /** Users whose units one scan reads, and units kept per user. */
+  users: 32,
+  userUnits: 100,
   budgetMs: 30_000,
   gitConcurrency: 4,
   /** Entries read from one folder: a huge folder is cut off, not enumerated. */
@@ -50,6 +61,7 @@ const expand = (path: string, home = homedir()) =>
  *
  *   inventory:
  *     units: true
+ *     user_units: lingering   # or a list of user names; false (the default) for none
  *     compose_dirs: true
  *     locations:              # or `locations: true` for the platform defaults
  *       roots: [~/src, /srv]
@@ -63,8 +75,8 @@ export function parseInventoryConfig(
   if (typeof value !== 'object' || Array.isArray(value)) throw new Error('inventory: use a map.');
   const block = value as Record<string, unknown>;
   for (const key of Object.keys(block))
-    if (!['units', 'compose_dirs', 'locations'].includes(key))
-      throw new Error('inventory: only units, compose_dirs and locations can be set.');
+    if (!['units', 'user_units', 'compose_dirs', 'locations'].includes(key))
+      throw new Error('inventory: only units, user_units, compose_dirs and locations can be set.');
   const flag = (key: string) => {
     const v = block[key];
     if (v !== undefined && typeof v !== 'boolean') throw new Error(`inventory.${key}: use true or false.`);
@@ -88,14 +100,39 @@ export function parseInventoryConfig(
       throw new Error('inventory.locations.roots: use absolute paths or ~/ paths.');
     return resolve(path);
   });
-  return { units: flag('units'), composeDirs: flag('compose_dirs'), roots: expanded && [...new Set(expanded)] };
+  return {
+    units: flag('units'),
+    composeDirs: flag('compose_dirs'),
+    roots: expanded && [...new Set(expanded)],
+    userUnits: parseUserUnits(block.user_units),
+  };
+}
+
+function parseUserUnits(value: unknown): InventoryConfig['userUnits'] {
+  if (value === undefined || value === null || value === false) return;
+  if (value === 'lingering') return 'lingering';
+  if (
+    !Array.isArray(value) ||
+    value.length > limits.users ||
+    value.some((name) => typeof name !== 'string' || !userName.test(name))
+  )
+    throw new Error(`inventory.user_units: use false, lingering or a list of up to ${limits.users} user names.`);
+  return [...new Set(value as string[])];
 }
 
 /* -------------------------------------------------------------- systemd */
 
-export const unitListArgv = (user: boolean) => [
+/**
+ * `machine`: as root, another user's service manager (`--machine=<user>@ --user`), reached through the system bus
+ * without that user's environment.
+ */
+const scopeArgs = (user: boolean, machine?: string) => [
+  ...(machine ? [`--machine=${machine}@`] : []),
+  ...(user || machine ? ['--user'] : []),
+];
+export const unitListArgv = (user: boolean, machine?: string) => [
   'systemctl',
-  ...(user ? ['--user'] : []),
+  ...scopeArgs(user, machine),
   'list-units',
   '--all',
   '--type=service,timer',
@@ -103,9 +140,9 @@ export const unitListArgv = (user: boolean) => [
   '--plain',
   '--no-pager',
 ];
-export const unitShowArgv = (user: boolean, names: string[]) => [
+export const unitShowArgv = (user: boolean, names: string[], machine?: string) => [
   'systemctl',
-  ...(user ? ['--user'] : []),
+  ...scopeArgs(user, machine),
   'show',
   '--no-pager',
   '--property=Id,ActiveState,SubState,UnitFileState,WorkingDirectory,ExecStart,Triggers',
@@ -133,7 +170,7 @@ const absolute = (value: string | undefined) =>
  * `systemctl show` blocks, one per unit, split by a blank line. Only the first `ExecStart`'s `path=` is kept, never
  * its argv. A unit that is neither active nor enabled and has no working directory is left out: it is noise.
  */
-export function parseUnitShow(stdout: string, scope: Unit['scope']): Unit[] {
+export function parseUnitShow(stdout: string, scope: Unit['scope'], user?: string): Unit[] {
   return stdout.split(/\n\s*\n/).flatMap((block) => {
     const props = new Map<string, string>();
     for (const line of block.split('\n')) {
@@ -157,6 +194,7 @@ export function parseUnitShow(stdout: string, scope: Unit['scope']): Unit[] {
       {
         name,
         scope,
+        user: scope === 'user' ? user : undefined,
         state,
         sub: props.get('SubState')?.slice(0, 20) || undefined,
         enabled,
@@ -171,23 +209,155 @@ export function parseUnitShow(stdout: string, scope: Unit['scope']): Unit[] {
 const ok = (result: RunResult): result is Extract<RunResult, { ok: true }> => result.ok && result.code === 0;
 const why = (result: RunResult) => (result.ok ? `exit ${result.code}` : result.reason);
 
-/** System units, then the agent user's own (as root there are none to read). */
-export async function readUnits(run: Run, root: boolean): Promise<{ units: Unit[]; skipped: string[] }> {
+/** What reading other users' units needs from the system. Swappable for tests. */
+export interface UserUnitsFs {
+  /** Names in `/var/lib/systemd/linger/`, at most `max`. */
+  lingering(max: number): Promise<string[]>;
+  /** True when `/run/user/<uid>` is a folder that user owns: their service manager runs. */
+  managerRuns(uid: number): Promise<boolean>;
+}
+
+/** The real folders, or others for tests: lingering users' files and the users' runtime folders. */
+export const userUnitsFsAt = (lingerDir = '/var/lib/systemd/linger', runDir = '/run/user'): UserUnitsFs => ({
+  lingering: async (max) => {
+    const dir = await opendir(lingerDir);
+    const names: string[] = [];
+    try {
+      for (let entry = await dir.read(); entry && names.length < max; entry = await dir.read())
+        if (entry.isFile()) names.push(entry.name);
+    } finally {
+      try {
+        await dir.close();
+      } catch {
+        // Already closed.
+      }
+    }
+    return names;
+  },
+  managerRuns: async (uid) => {
+    const info = await lstat(join(runDir, String(uid))).catch(() => undefined);
+    return Boolean(info?.isDirectory() && info.uid === uid);
+  },
+});
+
+export const userUnitsFs = userUnitsFsAt();
+
+export interface UnitScope {
+  /** The agent runs as root: system units, then `users`' units through their managers. */
+  root: boolean;
+  /** As root: whose user units to read (`inventory.user_units`). */
+  users?: InventoryConfig['userUnits'];
+  /** As root: login name → uid, from passwd. A user it doesn't list is not read. */
+  uids?: Map<string, number>;
+  /** As a user: the agent's own login name, for its units' `user`. */
+  self?: string;
+  fs?: UserUnitsFs;
+  /** No new user is read after this (epoch ms). */
+  deadline?: number;
+}
+
+type UnitRead = { units: Unit[]; skipped: string[]; unitUsers?: string[] };
+
+/** One scope's units: list, then `show` the loaded ones. Undefined units: the list or show failed (`skipped` says). */
+async function readScope(run: Run, user: boolean, max: number, machine?: string) {
+  const label = machine ? `user ${machine}` : user ? 'user' : 'system';
+  const list = await run(unitListArgv(user, machine));
+  if (!ok(list)) return { skip: `${label} ${why(list)}` };
+  const all = parseUnitList(list.stdout);
+  const names = all.slice(0, max);
+  if (!names.length) return { units: [] };
+  const show = await run(unitShowArgv(user, names, machine));
+  if (!ok(show)) return { skip: `${label} ${why(show)}` };
+  return { units: parseUnitShow(show.stdout, user || machine ? 'user' : 'system', machine), partial: all.length > max };
+}
+
+/**
+ * System units, then user units. As a user, its own. As root, those of `users` (every lingering user, or a list),
+ * each through `systemctl --machine=<user>@ --user`, only for a user passwd lists whose manager runs. Root's own user
+ * units (uid 0) only when `users` lists it by name: a lingering root is left out. At most
+ * `limits.userUnits` per user and `limits.units` in all, system units first.
+ */
+export async function readUnits(run: Run, scope: boolean | UnitScope): Promise<UnitRead> {
+  const opts: UnitScope = typeof scope === 'boolean' ? { root: scope } : scope;
   const units: Unit[] = [];
   const skipped: string[] = [];
-  for (const user of root ? [false] : [false, true]) {
-    const list = await run(unitListArgv(user));
-    if (!ok(list)) {
-      skipped.push(`${user ? 'user' : 'system'} ${why(list)}`);
-      continue;
+  const unitUsers: string[] = [];
+  const system = await readScope(run, false, limits.units);
+  if (system.skip) skipped.push(system.skip);
+  units.push(...(system.units ?? []));
+  if (!opts.root) {
+    const own = await readScope(run, true, limits.units);
+    if (own.skip) skipped.push(own.skip);
+    else if (opts.self) unitUsers.push(opts.self);
+    units.push(...(own.units ?? []).map((u) => ({ ...u, user: opts.self })));
+  } else if (opts.users) {
+    const fs = opts.fs ?? userUnitsFs;
+    const wanted =
+      opts.users === 'lingering'
+        ? (
+            await fs.lingering(limits.users * 4).catch(() => {
+              skipped.push('lingering users unreadable');
+              return [];
+            })
+          )
+            // Root's own manager (uid 0, whatever its name) only when the list names it: lingering leaves it out.
+            .filter((name) => userName.test(name) && name !== 'root' && opts.uids?.get(name) !== 0)
+            .sort()
+        : opts.users;
+    let unknown = 0;
+    let idle = 0;
+    let failed = 0;
+    let late = 0;
+    let partial = 0;
+    for (const user of wanted.slice(0, limits.users)) {
+      const uid = opts.uids?.get(user);
+      if (uid === undefined) {
+        unknown++;
+        continue;
+      }
+      if (opts.deadline !== undefined && Date.now() > opts.deadline) {
+        late++;
+        continue;
+      }
+      if (!(await fs.managerRuns(uid).catch(() => false))) {
+        idle++;
+        continue;
+      }
+      const read = await readScope(run, true, limits.userUnits, user);
+      if (read.skip) {
+        failed++;
+        continue;
+      }
+      if (read.partial) partial++;
+      else unitUsers.push(user);
+      units.push(...(read.units ?? []));
     }
-    const names = parseUnitList(list.stdout).slice(0, limits.units);
-    if (!names.length) continue;
-    const show = await run(unitShowArgv(user, names));
-    if (ok(show)) units.push(...parseUnitShow(show.stdout, user ? 'user' : 'system'));
-    else skipped.push(`${user ? 'user' : 'system'} ${why(show)}`);
+    const over = wanted.length - Math.min(wanted.length, limits.users);
+    if (unknown) skipped.push(`${unknown} users not in passwd`);
+    if (idle) skipped.push(`${idle} users skipped (no manager running)`);
+    if (failed) skipped.push(`${failed} users' units not read`);
+    if (late) skipped.push(`${late} users not read (time budget)`);
+    if (over) skipped.push(`${over} users over the limit of ${limits.users}`);
+    if (partial) skipped.push(`${partial} users with over ${limits.userUnits} units`);
   }
-  return { units: units.sort((a, b) => a.name.localeCompare(b.name)).slice(0, limits.units), skipped };
+  const order = (u: Unit) => `${u.scope === 'system' ? 0 : 1}\n${u.user ?? ''}\n${u.name}`;
+  const sorted = units.sort((a, b) => order(a).localeCompare(order(b)));
+  const kept = sorted.slice(0, limits.units);
+  // A user some of whose units were cut is no longer read in full: their units can't count as missing.
+  const cut = new Set(sorted.slice(limits.units).flatMap((u) => (u.scope === 'user' && u.user ? [u.user] : [])));
+  if (sorted.length > limits.units) skipped.push(`${sorted.length - limits.units} units over the limit`);
+  const full = unitUsers.filter((user) => !cut.has(user)).sort();
+  return { units: kept, skipped, unitUsers: full.length ? full : undefined };
+}
+
+/** The agent's own login name when it is a plain one, for its user units. */
+export function ownUserName(): string | undefined {
+  try {
+    const name = userInfo().username;
+    return userName.test(name) ? name : undefined;
+  } catch {
+    return;
+  }
 }
 
 /* ------------------------------------------------------------ locations */
@@ -407,19 +577,29 @@ export function parsePasswd(text: string): Map<number, number> {
   return users;
 }
 
-/** Reads `/etc/passwd` bounded. Empty when unreadable: then no other user's repo is read. */
-export async function readPasswd(path = '/etc/passwd'): Promise<Map<number, number>> {
+/** Login name → uid, from `/etc/passwd` text. Only names `userName` accepts. */
+export function parsePasswdNames(text: string): Map<string, number> {
+  const users = new Map<string, number>();
+  for (const line of text.split('\n')) {
+    const [name, , uid] = line.split(':');
+    if (name && uid && userName.test(name) && /^\d{1,10}$/.test(uid) && !users.has(name)) users.set(name, Number(uid));
+  }
+  return users;
+}
+
+/** `/etc/passwd`, bounded. Empty when unreadable: then no other user's repo or units are read. */
+export async function readPasswdText(path = '/etc/passwd'): Promise<string> {
   try {
     const handle = await open(path, noFollow);
     try {
       const buffer = Buffer.alloc(1024 * 1024);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      return parsePasswd(buffer.subarray(0, bytesRead).toString('utf8'));
+      return buffer.subarray(0, bytesRead).toString('utf8');
     } finally {
       await handle.close();
     }
   } catch {
-    return new Map();
+    return '';
   }
 }
 
@@ -535,6 +715,12 @@ export interface ScanOptions {
   cache?: RootCommits;
   /** uid → primary gid (`/etc/passwd`). Read once per scan when the agent is root and this is unset. */
   passwd?: Map<number, number>;
+  /** Login name → uid (`/etc/passwd`), for `user_units`. Read once per scan when needed and this is unset. */
+  uids?: Map<string, number>;
+  /** Lingering users and running managers, for `user_units`. */
+  userUnitsFs?: UserUnitsFs;
+  /** The agent's own login name (non-root). Defaults to the process user's. */
+  self?: string;
 }
 
 /** One inventory scan within the time budget. Never throws: what failed is listed under `skipped`. */
@@ -543,11 +729,29 @@ export async function scanInventory(options: ScanOptions): Promise<Inventory> {
   const deadline = started + (options.budgetMs ?? limits.budgetMs);
   const skipped: { source: InventorySource; reason: string }[] = [];
   let units: Unit[] | undefined;
+  let unitUsers: string[] | undefined;
+  const root = options.uid === 0;
+  let passwdText: Promise<string> | undefined;
+  const passwdOnce = () => {
+    passwdText ??= readPasswdText();
+    return passwdText;
+  };
   if (options.config.units) {
     if (options.platform !== 'linux') skipped.push({ source: 'units', reason: 'Linux only' });
     else {
-      const read = await readUnits(options.run, options.uid === 0).catch(() => ({ units: [], skipped: ['failed'] }));
+      const users = root ? options.config.userUnits : undefined;
+      const uids = users ? (options.uids ?? parsePasswdNames(await passwdOnce())) : undefined;
+      const scope: UnitScope = {
+        root,
+        users,
+        uids,
+        self: root ? undefined : (options.self ?? ownUserName()),
+        fs: options.userUnitsFs,
+        deadline,
+      };
+      const read: UnitRead = await readUnits(options.run, scope).catch(() => ({ units: [], skipped: ['failed'] }));
       units = read.units;
+      unitUsers = read.unitUsers;
       for (const reason of read.skipped) skipped.push({ source: 'units', reason: reason.slice(0, 120) });
     }
   }
@@ -561,7 +765,8 @@ export async function scanInventory(options: ScanOptions): Promise<Inventory> {
     }));
     truncated = walked.truncated;
     const passwd =
-      options.passwd ?? (options.uid === 0 && options.platform === 'linux' ? await readPasswd() : new Map());
+      options.passwd ??
+      (options.uid === 0 && options.platform === 'linux' ? parsePasswd(await passwdOnce()) : new Map());
     const runner: GitRunner = {
       git: options.git,
       uid: options.uid,
@@ -594,6 +799,7 @@ export async function scanInventory(options: ScanOptions): Promise<Inventory> {
   const body: Omit<Inventory, 'at' | 'hash'> = {
     roots,
     units,
+    unitUsers,
     locations,
     truncated: truncated || undefined,
     skipped: skipped.length ? skipped : undefined,

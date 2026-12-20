@@ -79,7 +79,9 @@ call is logged there.
 | `hosts.list` | read | Hosts and guests with their status. |
 | `hosts.get` | read | One host: storage, pending changes, history. |
 | `metrics.query` | read | Recent samples for a host or monitor. |
-| `apps.search` | read | Find launcher apps by name, group, host, port or URL. |
+| `apps.search` | read | Find launcher apps by name, group, host, port or URL; the result is the list of launcher apps, as it always was. With `applications: true`, also [apps](apps.md) by alias, unit, container, folder or T3 Code title: launcher apps carry the app they belong to (`application`), and the apps follow with `kind: "application"`, their ids, hosts and code roles, never folders. |
+| `apps.where` | read | Where an [app](apps.md) lives: code copies with branch, last commit, uncommitted changes and links to open them (T3 Code, editor, and `ssh -t -- host 'cd … && exec "$SHELL" -l'`, the same command the app page copies); deployments with components and endpoints per host; its monitors; log commands and log pages; recent moves. Folder paths come only from this tool, `code.unversioned` and `t3.projects`. |
+| `code.unversioned` | read | Projects [not in git](apps.md#not-in-git): T3 Code projects and apps' source code whose folder isn't a git repo (`not-git`) or has no remote (`no-remote`), with host, path, T3 title and link, app id and last seen; `host` filters, `unknown: true` adds the folders no agent scan covers (otherwise only their count). Folders the owner ignored are only counted. Its description tells an agent to check with the owner, then `git init`, add a `.gitignore`, commit, create a remote and push; the tool itself changes nothing. Like `apps.where`, it gives folder paths. |
 | `t3.environments` | read | [T3 Code](t3code.md) servers and environments, and the host each runs on. |
 | `t3.projects` | read | T3 Code projects grouped by repo, with their checkouts and an "Open in T3 Code" link. Never threads. |
 | `monitors.list` | read | Uptime monitors and recent drifts. |

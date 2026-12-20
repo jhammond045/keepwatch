@@ -12,6 +12,41 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `contrib/discovery`: a discovery feed producer for Linux hosts (network interfaces, Tailscale, running systemd
   services, Caddy host names, mDNS adverts).
 - `contrib/wyze`: exports the Wyze account device list for `fleet.wyze`.
+- The unit reference forms (`user/<user>/<unit>`, `user/<unit>`, a plain name) work everywhere a unit is named: an
+  application's `services` list now names units too (a user unit matches only that user's), and an
+  `actions.ssh.hosts[].user_units` entry may be `user/<user>/<unit>`, restarted as root with
+  `systemctl --machine=<user>@ --user` (needs `sudo: true`; plain entries stay `unit_user`'s, word for word as
+  before). Choices and plan steps say whose user unit it is (`syncthing.service (user alice)`).
+- Not in git: T3 Code projects and apps' source code whose folder isn't a git repo or has no remote, from what the
+  agents and T3 Code report (never deploy or data folders), at `GET /api/code/unversioned`, on the App map
+  (**Not in git**) and each host's Code tab, and over MCP `code.unversioned` (read, on by default), with one info
+  finding for all of them. Folders no scan covers are listed apart as unknown. The Fleet map's `unversionedIgnore`
+  (with Ignore and Restore buttons) keeps folders meant to stay out of git off the list.
+- Agent `inventory.user_units` (`lingering` or a list of users): a root agent also reads lingering users' systemd
+  user units through `systemctl --machine=<user>@ --user`, only for users passwd lists whose manager runs (others are
+  counted as skipped); at most 32 users and 100 units each. Root's own user units only when the list names root:
+  `lingering` leaves root out. Units carry their `user`, and the inventory says whose
+  were read. App unit components take `user: <name>` or `user/<name>` / `user/<user>/<name>`; a user unit matches only
+  user units, and the app page and host Code tab show the user. Older agents and servers keep working with either side.
+- MCP `apps.where`: where an app lives, for agents: code copies with links to open them (T3 Code, editor, SSH),
+  deployments with components and endpoints per host, monitors, log commands and log pages. With `applications: true`,
+  `apps.search` also finds apps by alias, unit, container, folder or T3 Code title, appended after launcher apps
+  with `kind: "application"` and without folders; by default it returns launcher apps only, as before.
+- App map (`/applications`) and app pages: code with branch, last commit, uncommitted-changes dot and moved badge;
+  deployments by host with components and endpoints; suggestions to accept or ignore; activity. Open code in T3 Code,
+  an editor (`fleet.editor_url`, VS Code over SSH by default), a `file://` link on the same host, or copy the path and
+  an SSH command (`ssh -t -- host …`, refused for a host id that could read as an option). An editor for aliases,
+  code links and deployments that saves against the revision it opened (a save made meanwhile is a conflict) and
+  keeps the fields it doesn't show. Search covers aliases, units, folders and T3
+  titles; Services and host pages show app chips and a "Not in any app" filter.
+- Apps across hosts: Fleet map applications take `aliases`, a `description`, `deployments` (units, containers,
+  Compose projects, deploy and data folders on any hosts, and endpoints marked public, tailnet or LAN) and `code`
+  links to folders and T3 Code projects. Units and containers join an app by folder and by name. Code is recognised
+  by T3 project id, root commit, marker, then path, and followed when it moves (info finding for a day); a clone
+  that shares only the root commit is suggested, never followed. Code gone for over an hour, confirmed by a complete
+  scan (or a full T3 Code read) on every run of that hour, is a warning; an offline host or environment is just
+  unknown. Names match whole aliases at word boundaries, longest first, and `exclude` applies before any inference. Suggestions for unclaimed units under known folders and for matching repos. Served
+  at `GET /api/fleet/apps`; state is kept in `inventory.db`, with no `keepwatch.db` migration.
 - T3 Code connector (`t3code`): reads environments and projects (never threads) from one or more T3 Code servers
   over their MCP with a read-only token, groups them as T3 Code does, and links to each project. Findings 30 days
   before the token expires and when it is refused. Served at `GET /api/t3/environments` and `/api/t3/projects` and

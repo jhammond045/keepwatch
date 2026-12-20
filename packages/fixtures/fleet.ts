@@ -33,6 +33,7 @@ export const fleet: FleetInventory = {
     { id: 'media', kind: 'host', location: rack },
     { id: 'home', kind: 'host', location: rack },
     { id: 'devbox', kind: 'host', location: rack },
+    { id: 'edge', kind: 'host', location: rack },
     {
       id: 'cams',
       kind: 'device',
@@ -115,8 +116,79 @@ export const fleet: FleetInventory = {
       dependsOn: [],
       development: true,
     },
+    {
+      id: 'site-builder',
+      name: 'Site builder',
+      aliases: ['sites', 'builder'],
+      description: 'Builds and serves the small business sites.',
+      host: 'edge',
+      appId: 'builder',
+      services: [],
+      dependsOn: [],
+      deployments: [
+        {
+          name: 'prod',
+          components: [
+            { kind: 'unit', host: 'edge', name: 'site-builder.service' },
+            { kind: 'deploy', host: 'edge', path: '/srv/site-builder' },
+            { kind: 'data', host: 'nas', path: '/volume1/sites' },
+          ],
+          endpoints: [
+            { url: 'https://www.example.net', network: 'public', monitor: 'site-own', proxy: 'www.example.net' },
+            { host: 'edge', port: 8080, network: 'lan' },
+          ],
+        },
+        {
+          name: 'dev',
+          components: [{ kind: 'unit', host: 'devbox', name: 'site-builder-dev.service' }],
+          endpoints: [{ url: 'http://devbox.tail-example.ts.net:3105', network: 'tailnet', monitor: 'builder' }],
+        },
+      ],
+      code: [
+        { role: 'source', kind: 't3-project', key: 'git.example.test/lab/site-builder' },
+        { role: 'deploy', kind: 'directory', host: 'edge', path: '/srv/site-builder', marker: 'site-builder' },
+      ],
+    },
+    {
+      id: 'field-notes',
+      name: 'Field notes',
+      host: 'devbox',
+      services: [],
+      dependsOn: [],
+      code: [
+        {
+          role: 'source',
+          kind: 'directory',
+          host: 'devbox',
+          path: '/home/dev/notes',
+          rootCommit: '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c',
+        },
+      ],
+    },
+    {
+      id: 'status-feed',
+      name: 'Status feed',
+      host: 'edge',
+      appId: 'feed',
+      services: [],
+      dependsOn: [],
+      deployments: [
+        {
+          name: 'prod',
+          components: [
+            { kind: 'unit', host: 'edge', name: 'status-feed.service' },
+            // A user unit of the lingering `deploy` user, read by the root agent's `inventory.user_units`.
+            { kind: 'unit', host: 'edge', name: 'status-feed-digest.timer', user: 'deploy' },
+          ],
+          endpoints: [],
+        },
+      ],
+    },
   ],
   serviceNames: { 'media-plex': 'Plex' },
+  unversionedIgnore: [
+    { host: 'edge', path: '/opt/edge-config', note: 'Generated on the box; the nightly backup keeps it' },
+  ],
 };
 
 /** A waiting assistant proposal for the demo: move the printer to the living room. */
@@ -277,10 +349,12 @@ export function hostInventories(now = Date.now()): HostInventory[] {
       seen: ago(4),
       hash: '5eed0000000000000000000000000001',
       roots: ['/home/dev/src', '/home/dev/code'],
+      unitUsers: ['dev'],
       units: [
         {
           name: 'site-builder-dev.service',
           scope: 'user',
+          user: 'dev',
           state: 'active',
           sub: 'running',
           enabled: 'enabled',
@@ -335,6 +409,7 @@ export function hostInventories(now = Date.now()): HostInventory[] {
       seen: ago(4),
       hash: '5eed0000000000000000000000000002',
       roots: ['/srv', '/opt'],
+      unitUsers: ['deploy'],
       units: [
         {
           name: 'site-builder.service',
@@ -370,6 +445,25 @@ export function hostInventories(now = Date.now()): HostInventory[] {
           enabled: 'enabled',
           workingDirectory: '/opt/status-feed',
           exec: '/opt/status-feed/status-feed',
+        },
+        {
+          name: 'status-feed-digest.timer',
+          scope: 'user',
+          user: 'deploy',
+          state: 'active',
+          sub: 'waiting',
+          enabled: 'enabled',
+          triggers: 'status-feed-digest.service',
+        },
+        {
+          name: 'status-feed-digest.service',
+          scope: 'user',
+          user: 'deploy',
+          state: 'inactive',
+          sub: 'dead',
+          enabled: 'static',
+          workingDirectory: '/home/deploy/digest',
+          exec: '/usr/bin/python3',
         },
       ],
       locations: [
@@ -410,8 +504,8 @@ export function t3Read(now = Date.now()) {
   return {
     server: { id: 't3', origin, readAt: new Date(now - 3 * 60_000).toISOString() },
     environments: [
-      { server: 't3', environmentId: dev, label: 'devbox', os: 'linux', local: true, projects: 3 },
-      { server: 't3', environmentId: edge, label: 'edge', os: 'linux', local: false, status: 'reachable', projects: 1 },
+      { server: 't3', environmentId: dev, label: 'devbox', os: 'linux', local: true, projects: 4 },
+      { server: 't3', environmentId: edge, label: 'edge', os: 'linux', local: false, status: 'reachable', projects: 2 },
     ],
     projects: [
       {
@@ -439,6 +533,24 @@ export function t3Read(now = Date.now()) {
         title: 'field-notes',
         workspaceRoot: '/home/dev/.t3/projects/field-notes',
         ...link(`${dev}:/home/dev/.t3/projects/field-notes`, dev, '/home/dev/.t3/projects/field-notes'),
+      },
+      // Not a repo, in a folder the dev box's agent scans: listed as "Not in git".
+      {
+        server: 't3',
+        environmentId: dev,
+        projectId: 'proj-label-printer',
+        title: 'label-printer',
+        workspaceRoot: '/home/dev/src/label-printer',
+        ...link(`${dev}:/home/dev/src/label-printer`, dev, '/home/dev/src/label-printer'),
+      },
+      // Not a repo either, but the Fleet map's unversionedIgnore keeps it off the list.
+      {
+        server: 't3',
+        environmentId: edge,
+        projectId: 'proj-edge-config',
+        title: 'edge-config',
+        workspaceRoot: '/opt/edge-config',
+        ...link(`${edge}:/opt/edge-config`, edge, '/opt/edge-config'),
       },
       {
         server: 't3',

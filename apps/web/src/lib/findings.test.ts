@@ -22,10 +22,13 @@ describe('findingNextStep', () => {
       ['backups', '/backups?item='],
       ['network', '/network?tab=exposure&forward='],
       ['app', '/apps?app='],
+      ['application', '/applications/'],
     ] as const) {
       const f = finding({ title: page === 'backups' ? 'Never backed up' : 'Alert', link: { page, id: 'a/b&c' } });
       expect(findingNextStep(f, name, none)).toMatchObject({ to: `${url}a%2Fb%26c` });
     }
+    const unversioned = finding({ title: "2 projects aren't in git", link: { page: 'unversioned' } });
+    expect(findingNextStep(unversioned, name, none)).toMatchObject({ to: '/applications?show=unversioned' });
   });
   it('only attaches a trend with matching host and metric', () => {
     const disk = {

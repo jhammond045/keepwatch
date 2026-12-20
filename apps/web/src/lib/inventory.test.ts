@@ -6,6 +6,7 @@ import {
   assignService,
   documentDiff,
   documentOf,
+  inventoryEdit,
   maxUndo,
   mergeDevices,
   pushStep,
@@ -37,6 +38,7 @@ test('a document copy carries only the document fields', () => {
     'links',
     'locations',
     'serviceNames',
+    'unversionedIgnore',
   ]);
 });
 test('assigning a service moves it between groups and excludes it from a Compose project', () => {
@@ -108,4 +110,35 @@ test('the inbox leaves out claimed and ignored observations', () => {
     observations: [seen('a'), seen('b'), seen('c'), seen('x')],
   });
   expect(inbox.map((o) => o.id)).toEqual(['c']);
+});
+
+test('concurrent editor saves: the second editor submits the revision it opened, so it conflicts', () => {
+  const opened: InventoryState = {
+    revision: 3,
+    history: [],
+    warnings: [],
+    editable: true,
+    observations: [],
+    workloads: [],
+    devices: [{ id: 'alpha', kind: 'host', location: ['Rack'] }],
+    applications: [{ id: 'shop', name: 'Shop', host: 'alpha', services: [], dependsOn: [] }],
+  };
+  // A tiny server: a save must name the latest revision.
+  let stored = { revision: 3, doc: documentOf(opened) };
+  const post = (body: ReturnType<typeof inventoryEdit>) => {
+    if (body.revision !== stored.revision) return 409;
+    stored = { revision: stored.revision + 1, doc: body.inventory };
+    return 200;
+  };
+  const rename = (name: string) => (doc: typeof stored.doc) => ({
+    ...doc,
+    applications: doc.applications.map((a) => ({ ...a, name })),
+  });
+  // Two editors open on revision 3; A saves first.
+  expect(post(inventoryEdit(opened, rename('Shop A'), 'A'))).toBe(200);
+  const second = inventoryEdit(opened, rename('Shop B'), 'B');
+  expect(second.revision).toBe(3);
+  expect(post(second)).toBe(409);
+  expect(stored.doc.applications[0]?.name).toBe('Shop A');
+  expect(inventoryEdit(opened, (d) => d, 'x'.repeat(300)).message).toHaveLength(180);
 });

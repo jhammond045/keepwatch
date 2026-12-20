@@ -48,7 +48,8 @@ const target: SshTarget = {
   ssh: 'keepwatch@web1',
   sudo: true,
   units: ['nginx.service'],
-  userUnits: ['syncthing.service'],
+  // A plain entry is unit_user's; one that names its user is that user's. The sample covers both.
+  userUnits: ['syncthing.service', 'user/bob/notes.service'],
   unitUser: 'alice',
   docker: true,
   ...SSH_FILES,
@@ -90,7 +91,7 @@ async function rootCommands() {
       await step.reconcile?.(ctx);
     }
   };
-  for (const unit of ['nginx.service', 'user/syncthing.service'])
+  for (const unit of ['nginx.service', 'user/syncthing.service', 'user/bob/notes.service'])
     await all((await restartUnit.plan(ctx, 'web1', { unit })).steps);
   for (const size of JOURNAL_SIZES) await all((await vacuumJournal.plan(ctx, 'web1', { size })).steps);
   await all((await restartContainer.plan(ctx, 'web1', { container: 'app' })).steps);
@@ -104,7 +105,7 @@ test('the sudoers samples allow every root command the runbooks send, word for w
     return { bin, pattern: new RegExp(pattern.join(' ')) };
   });
   const commands = await rootCommands();
-  expect(commands.length).toBe(13);
+  expect(commands.length).toBe(17);
   for (const argv of commands) {
     if (argv[0] === 'docker') {
       const args = argv.slice(1).join(' ');

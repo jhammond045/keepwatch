@@ -152,7 +152,24 @@ export async function withFallback<T>(liveCall: () => Promise<T>, demoCall: () =
   }
 }
 
+const noFleetApps: ApiRoutes['GET /api/fleet/apps'] = {
+  apps: [],
+  suggestions: [],
+  unattributed: [],
+  unversioned: { items: [], unknown: [], ignored: [] },
+};
+
 export const apiClient = {
+  /**
+   * Fleet map applications resolved with their code, deployments and endpoints. The browser-only demo has no server
+   * to resolve them, so it has none; the server's demo mode has a full set.
+   */
+  getFleetApps(): Promise<ApiRoutes['GET /api/fleet/apps']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/fleet/apps']>('/api/fleet/apps'),
+      () => noFleetApps,
+    );
+  },
   /** A host's agent inventory, or null when its agent sends none. */
   async getHostInventory(id: string): Promise<ApiRoutes['GET /api/hosts/:id/inventory'] | null> {
     return withFallback(
