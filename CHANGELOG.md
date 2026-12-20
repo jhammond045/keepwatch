@@ -14,6 +14,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `contrib/wyze`: exports the Wyze account device list for `fleet.wyze`.
 - `contrib/agent/install-agent.sh`: builds and installs `keepwatch-agent` on Linux (systemd) or macOS (launchd),
   locally or over ssh, as root or with sudo, with an optional inventory block; keeps an existing config and token.
+- `contrib/ingest`: an agent-only Caddy front door that passes only `POST /api/agent/report` with a bearer token.
 - The unit reference forms (`user/<user>/<unit>`, `user/<unit>`, a plain name) work everywhere a unit is named: an
   application's `services` list now names units too (a user unit matches only that user's), and an
   `actions.ssh.hosts[].user_units` entry may be `user/<user>/<unit>`, restarted as root with

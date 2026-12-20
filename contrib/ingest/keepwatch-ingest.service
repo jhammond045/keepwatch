@@ -1,0 +1,20 @@
+# User unit: ~/.config/systemd/user/keepwatch-ingest.service, next to the user unit that runs Keepwatch.
+# Set KEEPWATCH_DIR and KEEPWATCH_INGEST_BIND (and CADDY when caddy isn't on the user manager's PATH) in
+# ~/.config/keepwatch/ingest.env. See README.md.
+[Unit]
+Description=Keepwatch agent-only ingest (POST /api/agent/report only)
+# If the listen addresses aren't up yet (a VPN that starts later), the bind fails and the unit retries every 5 s.
+After=network-online.target keepwatch.service
+Wants=network-online.target
+
+[Service]
+Environment=KEEPWATCH_DIR=%h/keepwatch
+Environment=CADDY=caddy
+EnvironmentFile=%h/.config/keepwatch/ingest.env
+ExecStart=/usr/bin/env ${CADDY} run --adapter caddyfile --config ${KEEPWATCH_DIR}/contrib/ingest/Caddyfile
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

@@ -8,6 +8,7 @@ Each folder has its README, the tool, its tests and example units.
 | [`discovery/`](discovery/) | Discovery feed producer: interfaces, Tailscale, systemd services, Caddy host names, mDNS | `fleet.discovery` ([docs](../docs/discovery.md)) |
 | [`wyze/`](wyze/) | Wyze account device export | `fleet.wyze` ([docs](../docs/discovery.md#wyze-inventory)) |
 | [`agent/`](agent/) | Build and install `keepwatch-agent` on Linux (systemd) or macOS (launchd), locally or over ssh | the agent ([docs](../apps/agent/README.md)) |
+| [`ingest/`](ingest/) | Agent-only ingest front door: a Caddy listener that passes only `POST /api/agent/report` | agent reports ([docs](../docs/security.md#agents-on-another-network)) |
 
 The Python tools need Python 3.10 or later and the standard library only (the discovery producer's mDNS also needs
 zeroconf). Each declares its needs in [inline script metadata](https://peps.python.org/pep-0723/), so
@@ -24,6 +25,6 @@ them again after you update Keepwatch.
 uv run --no-project --with pytest --with zeroconf pytest contrib
 ```
 
-CI runs them too. Some tools' expected output also lives in
+CI runs them too. The ingest test needs `caddy` and is skipped without it. Some tools' expected output also lives in
 `testdata/`, which `apps/server/test/contrib-feeds.test.ts` parses with the server's own parsers, so a producer and
 the server can't drift apart. Shell scripts are checked with `shellcheck`.

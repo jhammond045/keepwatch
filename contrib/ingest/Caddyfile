@@ -1,0 +1,41 @@
+# Keepwatch agent-only ingest: a second listener that passes exactly one call to Keepwatch, POST /api/agent/report
+# with a bearer token (which Keepwatch checks). Everything else gets 404, so hosts that may reach this port can't reach
+# the UI, the API, MCP or anything else behind the same proxy. See README.md.
+#
+# Set in the environment (the unit reads ~/.config/keepwatch/ingest.env):
+#   KEEPWATCH_INGEST_BIND      addresses to listen on, space separated (required; e.g. a tailnet or VLAN address)
+#   KEEPWATCH_INGEST_PORT      port (default 8763)
+#   KEEPWATCH_UPSTREAM         Keepwatch (default 127.0.0.1:8762)
+#
+# Plain HTTP: use it only on a network that already encrypts (a tailnet, WireGuard) or that you trust, since the agent
+# token travels in the Authorization header. Bun agents speak HTTP/1.1.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		protocols h1
+	}
+}
+
+http://:{$KEEPWATCH_INGEST_PORT:8763} {
+	bind {$KEEPWATCH_INGEST_BIND:KEEPWATCH_INGEST_BIND-is-not-set.invalid}
+	request_body {
+		max_size 4MB
+	}
+	@report {
+		method POST
+		path /api/agent/report
+		header Authorization "Bearer *"
+	}
+	handle @report {
+		reverse_proxy {$KEEPWATCH_UPSTREAM:127.0.0.1:8762} {
+			# Retry dial failures for 10 s, so a Keepwatch restart doesn't drop a report (agents wait 15 s).
+			lb_try_duration 10s
+			lb_try_interval 250ms
+		}
+	}
+	handle {
+		respond 404
+	}
+}

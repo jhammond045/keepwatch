@@ -14,6 +14,15 @@ open a public issue.
   request from a browser page on another origin is refused.
 - Keep it on your LAN or tailnet. Don't forward a port to it from the internet.
 
+### Agents on another network
+
+An agent only needs `POST /api/agent/report`. When agent hosts sit where they shouldn't reach the rest of Keepwatch
+(a public VPS, a guest VLAN, a restricted tailnet tag), don't open Keepwatch's port to them:
+
+give them an [agent-only ingest front door](../contrib/ingest/), a second listener that forwards that one call with a
+bearer token and answers 404 to everything else, and allow only that port to them. Each host still uses its own agent
+token, which Keepwatch checks.
+
 ## Owner login
 
 There is one account, the owner.
