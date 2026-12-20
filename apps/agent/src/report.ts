@@ -91,6 +91,8 @@ export interface HostMetrics {
 export interface Unit {
   name: string;
   scope: 'system' | 'user';
+  /** For a user unit: whose service manager runs it (`inventory.user_units`, or the agent's own user). */
+  user?: string;
   /** ActiveState: active, inactive, failed... */
   state: string;
   sub?: string;
@@ -133,6 +135,11 @@ export interface Inventory {
   hash: string;
   roots?: string[];
   units?: Unit[];
+  /**
+   * The users whose user units were read in full: the agent's own user, or as root those `inventory.user_units`
+   * names whose manager runs. A user unit of anyone else is unknown, never missing.
+   */
+  unitUsers?: string[];
   locations?: CodeLocation[];
   /** The scan stopped at a limit (500 locations, depth 2, the time budget). */
   truncated?: boolean;

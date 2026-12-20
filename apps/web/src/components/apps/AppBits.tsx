@@ -44,6 +44,16 @@ export function AppTags({ apps }: { apps: FleetAppView[] | undefined }) {
   );
 }
 
+/** `user: dev` beside a user unit; `user` alone when the agent didn't say whose. Nothing for a system unit. */
+export function UserBadge({ scope, user }: { scope?: 'system' | 'user'; user?: string }) {
+  if (scope !== 'user') return null;
+  return (
+    <span className="kw-chip kw-user-chip" title="A user unit">
+      {user ? `user: ${user}` : 'user'}
+    </span>
+  );
+}
+
 const networkLabel = { public: 'Public', tailnet: 'Tailnet', lan: 'LAN' } as const;
 export function NetworkBadge({ network }: { network: AppEndpointView['network'] }) {
   return <span className={`kw-chip kw-net kw-net-${network}`}>{networkLabel[network]}</span>;

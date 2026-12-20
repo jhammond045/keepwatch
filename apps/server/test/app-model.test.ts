@@ -510,6 +510,121 @@ test('authored components show live state, and endpoints carry their monitor', (
   expect(view.deployments[0]?.endpoints[0]).toMatchObject({ status: 'down', monitorName: 'Shop site' });
 });
 
+test('user units: a user unit matches only user units, of the user it names; a plain name prefers the system unit', () => {
+  const store = new MemoryAppState();
+  const units: HostInventory['units'] = [
+    { name: 'pack.service', scope: 'system', state: 'failed' },
+    { name: 'pack.service', scope: 'user', user: 'dev', state: 'active' },
+    { name: 'pack.service', scope: 'user', user: 'ops', state: 'inactive' },
+    { name: 'ocr.timer', scope: 'user', user: 'dev', state: 'active' },
+  ];
+  const hosts = [host('alpha', [], { units, unitUsers: ['dev', 'ops'] })];
+  const unit = (name: string, user?: string) => ({
+    kind: 'unit' as const,
+    host: 'alpha',
+    name,
+    ...(user ? { user } : {}),
+  });
+  const deployments = [
+    {
+      name: 'prod',
+      components: [
+        unit('pack'),
+        unit('pack', 'ops'),
+        unit('user/pack.service'),
+        unit('user/dev/pack.service'),
+        unit('ocr.timer'),
+        unit('gone.service', 'dev'),
+        unit('gone.service', 'stranger'),
+        unit('user/gone.service'),
+      ],
+      endpoints: [],
+    },
+  ];
+  const inventory = { devices: [], applications: [app({ deployments })] };
+  const result = resolveApps(input({ inventory, hosts }), store);
+  const shown = only(result).deployments[0]?.hosts[0]?.components.map((c) => [c.name, c.scope, c.user, c.state]);
+  expect(shown).toEqual([
+    ['pack.service', 'system', undefined, 'failed'],
+    ['pack.service', 'user', 'ops', 'inactive'],
+    // Any user's: the first one reported.
+    ['pack.service', 'user', 'dev', 'active'],
+    ['pack.service', 'user', 'dev', 'active'],
+    // A plain name with no system unit of that name finds any user's.
+    ['ocr.timer', 'user', 'dev', 'active'],
+    ['gone.service', 'user', 'dev', 'missing'],
+    // Nobody read stranger's units: unknown, never missing.
+    ['gone.service', 'user', 'stranger', undefined],
+    ['gone.service', 'user', undefined, 'missing'],
+  ]);
+  // The same unit authored twice (by `user/` and by plain name) is one claim; every pack.service is claimed.
+  expect(result.unattributed[0]?.units).toEqual([]);
+});
+
+test('user units from older agents (no user, no unitUsers) still match, and are never missing', () => {
+  const store = new MemoryAppState();
+  const hosts = [host('alpha', [], { units: [{ name: 'notes.service', scope: 'user', state: 'active' }] })];
+  const deployments = [
+    {
+      name: 'prod',
+      components: [
+        { kind: 'unit' as const, host: 'alpha', name: 'user/notes.service' },
+        { kind: 'unit' as const, host: 'alpha', name: 'user/other.service' },
+        { kind: 'unit' as const, host: 'alpha', name: 'other.service' },
+      ],
+      endpoints: [],
+    },
+  ];
+  const inventory = { devices: [], applications: [app({ deployments })] };
+  const view = only(resolveApps(input({ inventory, hosts }), store));
+  expect(view.deployments[0]?.hosts[0]?.components.map((c) => [c.name, c.state])).toEqual([
+    ['notes.service', 'active'],
+    ['other.service', undefined],
+    // A system unit stays missing as before: the agent reports system units.
+    ['other.service', 'missing'],
+  ]);
+});
+
+test('user units join apps by folder and by name, are suggested with their user, and can be excluded', () => {
+  const store = new MemoryAppState();
+  const units: HostInventory['units'] = [
+    { name: 'shop-worker.service', scope: 'user', user: 'dev', state: 'active' },
+    { name: 'indexer.service', scope: 'user', user: 'dev', state: 'active', workingDirectory: '/home/dev/src/shop' },
+    { name: 'shop-cron.timer', scope: 'user', user: 'ops', state: 'active' },
+    { name: 'tool.service', scope: 'user', user: 'dev', state: 'active', workingDirectory: '/home/dev/src/tool/bin' },
+  ];
+  const hosts = [host('alpha', [{ path: '/home/dev/src/shop' }, { path: '/home/dev/src/tool' }], { units })];
+  const shop = app({ code: [dirLink], exclude: ['user/ops/shop-cron.timer'] });
+  const result = resolveApps(input({ inventory: { devices: [], applications: [shop] }, hosts }), store);
+  const comps = only(result).deployments.flatMap((d) => d.hosts.flatMap((h) => h.components));
+  expect(comps.map((c) => [c.name, c.user, c.match])).toEqual([
+    ['shop-worker.service', 'dev', 'name'],
+    ['indexer.service', 'dev', 'path'],
+  ]);
+  expect(result.unattributed[0]?.units).toEqual(['user/ops/shop-cron.timer', 'user/dev/tool.service']);
+  const tool = result.suggestions.find((s) => s.kind === 'component' && s.component.name === 'tool.service');
+  expect(tool?.kind === 'component' && tool.component).toEqual({
+    kind: 'unit',
+    host: 'alpha',
+    name: 'tool.service',
+    user: 'dev',
+  });
+});
+
+test('the schema takes a unit component with a user, and only a unit', () => {
+  const doc = (component: object) => ({
+    devices: [{ id: 'alpha', location: [], kind: 'host' }],
+    applications: [
+      { ...app(), deployments: [{ name: 'prod', components: [{ kind: 'unit', host: 'alpha', ...component }] }] },
+    ],
+  });
+  expect(
+    validateInventory(doc({ name: 'pack.service', user: 'dev' })).applications[0]?.deployments?.[0]?.components[0],
+  ).toMatchObject({ user: 'dev' });
+  expect(() => validateInventory(doc({ name: 'pack.service', user: 'Dev Ops' }))).toThrow();
+  expect(() => validateInventory(doc({ kind: 'container', name: 'pack', user: 'dev' }))).toThrow();
+});
+
 test('suggestions: unclaimed units under known folders, and repos or T3 projects named like an app; ignored stay away', () => {
   const store = new MemoryAppState();
   const hosts = [
@@ -604,6 +719,17 @@ test('the demo serves apps over /api/fleet/apps, one app spanning two hosts', as
     expect(builder?.deployments.map((d) => d.name)).toEqual(['prod', 'dev']);
     expect(new Set(builder?.deployments.flatMap((d) => d.hosts.map((h) => h.hostId))).size).toBeGreaterThan(1);
     expect(all.apps.find((a) => a.id === 'field-notes')?.code[0]?.state).toBe('moved');
+    // The edge box's root agent reads the lingering `deploy` user's units.
+    const feed = all.apps.find((a) => a.id === 'status-feed')?.deployments[0]?.hosts[0]?.components ?? [];
+    expect(feed.map((c) => [c.name, c.scope, c.user, c.state])).toContainEqual([
+      'status-feed-digest.timer',
+      'user',
+      'deploy',
+      'active',
+    ]);
+    const edge = (await (await api.request('/api/hosts/edge/inventory')).json()) as HostInventory;
+    expect(edge.unitUsers).toEqual(['deploy']);
+    expect(edge.units?.filter((u) => u.user === 'deploy').length).toBe(2);
     const one = await api.request('/api/fleet/apps/site-builder');
     expect(one.status).toBe(200);
     expect((await api.request('/api/fleet/apps/nothing')).status).toBe(404);

@@ -1,9 +1,9 @@
-import type { FleetAppView, HostInventory, HostLocation, HostUnit } from '@keepwatch/shared';
+import { type FleetAppView, type HostInventory, type HostLocation, type HostUnit, unitRef } from '@keepwatch/shared';
 import { useState } from 'react';
 import { useHostInventory } from '../api/queries';
 import { rootsLine } from '../lib/code';
 import { formatTimeAgo, type Tone } from '../lib/format';
-import { AppChips, useMembership } from './apps/AppBits';
+import { AppChips, UserBadge, useMembership } from './apps/AppBits';
 import { Icon } from './Icon';
 import { StatusIcon } from './Ring';
 import '../styles/code.css';
@@ -44,12 +44,10 @@ function UnitRow({ unit, apps }: { unit: HostUnit; apps?: FleetAppView[] }) {
     <div className="kw-list-row kw-code-row">
       <StatusIcon tone={unitTone(unit)} />
       <span>
-        <b>{unit.name}</b>
-        <small>
-          {[unit.scope === 'user' ? 'user' : undefined, unit.sub ?? unit.state, unit.enabled, unit.triggers]
-            .filter(Boolean)
-            .join(' · ')}
-        </small>
+        <b>
+          {unit.name} <UserBadge scope={unit.scope} user={unit.user} />
+        </b>
+        <small>{[unit.sub ?? unit.state, unit.enabled, unit.triggers].filter(Boolean).join(' · ')}</small>
         <AppChips apps={apps} />
       </span>
       {(unit.workingDirectory || unit.exec) && (
@@ -81,7 +79,7 @@ export function HostCode({ hostId }: { hostId: string }) {
 export function HostCodeView({ inventory }: { inventory: HostInventory }) {
   const member = useMembership();
   const [orphans, setOrphans] = useState(false);
-  const appsOf = (unit: HostUnit) => member.units.get(`${inventory.hostId}|${unit.name}`);
+  const appsOf = (unit: HostUnit) => member.units.get(`${inventory.hostId}|${unitRef(unit)}`);
   const here = member.hosts.get(inventory.hostId);
   const units = (inventory.units ?? []).filter((unit) => !orphans || !appsOf(unit));
   const locations = inventory.locations ?? [];
@@ -140,7 +138,7 @@ export function HostCodeView({ inventory }: { inventory: HostInventory }) {
             </button>
           </div>
           {units.length ? (
-            units.map((unit) => <UnitRow key={`${unit.scope}:${unit.name}`} unit={unit} apps={appsOf(unit)} />)
+            units.map((unit) => <UnitRow key={unitRef(unit)} unit={unit} apps={appsOf(unit)} />)
           ) : (
             <p>None.</p>
           )}

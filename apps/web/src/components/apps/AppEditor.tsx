@@ -258,6 +258,11 @@ export function AppEditor({
                 <input
                   aria-label={c.kind === 'deploy' || c.kind === 'data' ? 'Folder' : 'Name'}
                   placeholder={c.kind === 'deploy' || c.kind === 'data' ? '/srv/app' : 'app.service'}
+                  title={
+                    c.kind === 'unit'
+                      ? 'A user unit: user/<user>/app.service, or user/app.service for any user'
+                      : undefined
+                  }
                   value={c.value}
                   maxLength={512}
                   onChange={(e) =>

@@ -35,13 +35,38 @@ export interface FleetDevice {
   note?: string;
 }
 
-/** A runtime piece of an app on one host. `name` names a Compose project, unit or container; `path` a folder. */
+/**
+ * A runtime piece of an app on one host. `name` names a Compose project, unit or container; `path` a folder. A unit
+ * is a system unit unless it is a user unit: `user` names whose (`user: dev`), or the name says `user/<unit>` (any
+ * user's) or `user/<user>/<unit>`, as `services` and runbooks write them.
+ */
 export interface FleetComponent {
   kind: 'compose' | 'unit' | 'container' | 'deploy' | 'data';
   host: string;
   name?: string;
   path?: string;
+  /** A unit only: the user whose service manager runs it. */
+  user?: string;
 }
+
+/** A unit as an app names it: its unit name, and whether it must be a user unit (and whose). */
+export interface UnitRef {
+  name: string;
+  /** `user`: only a user unit matches. Unset: a system unit, else any user's unit of that name. */
+  scope?: 'user';
+  user?: string;
+}
+
+/** `user/<unit>` and `user/<user>/<unit>` (unit names never hold a `/`), plus a component's `user` field. */
+export function parseUnitRef(name: string, user?: string): UnitRef {
+  const match = /^user\/(?:([^/]+)\/)?([^/]+)$/.exec(name);
+  if (match) return { name: match[2] as string, scope: 'user', user: user ?? match[1] };
+  return user ? { name, scope: 'user', user } : { name };
+}
+
+/** A unit's one-line id on its host: `name` for a system unit, `user/<user>/<name>` (or `user/<name>`) for a user's. */
+export const unitRef = (unit: { name: string; scope?: 'system' | 'user'; user?: string }) =>
+  unit.scope === 'user' ? `user/${unit.user ? `${unit.user}/` : ''}${unit.name}` : unit.name;
 
 /** Where an app answers: a URL, or a port on a host, on one network. */
 export interface FleetEndpoint {
@@ -206,6 +231,8 @@ export interface InventoryProposal {
 export interface HostUnit {
   name: string;
   scope: 'system' | 'user';
+  /** For a user unit: whose service manager runs it. Older agents leave it out. */
+  user?: string;
   /** systemd ActiveState: active, inactive, failed... */
   state: string;
   sub?: string;
@@ -247,6 +274,11 @@ export interface HostInventory {
   hash: string;
   roots?: string[];
   units?: HostUnit[];
+  /**
+   * Users whose user units the agent read in full (`inventory.user_units`, or a user agent's own). Only their units
+   * can be missing; anyone else's are unknown. Older agents leave it out.
+   */
+  unitUsers?: string[];
   locations?: HostLocation[];
   truncated?: boolean;
   skipped?: { source: 'units' | 'locations' | 'git'; reason: string }[];
@@ -299,6 +331,9 @@ export interface AppComponentView {
   hostId: string;
   name?: string;
   path?: string;
+  /** A unit: `user` for a user unit, with whose when known. Unset: a system unit (or not found). */
+  scope?: 'system' | 'user';
+  user?: string;
   /** Running, active, failed, missing... `missing`: an agent reports the host and doesn't see it. */
   state?: string;
   /** How it was found: written in the app, or matched by folder or name. */
@@ -356,7 +391,7 @@ export type AppSuggestionLink = {
 export interface FleetAppsState {
   apps: FleetAppView[];
   suggestions: AppSuggestionLink[];
-  /** Units and containers on hosts with an agent that no app claims, by host. */
+  /** Units (as `unitRef` writes them) and containers on hosts with an agent that no app claims, by host. */
   unattributed: { hostId: string; units: string[]; services: string[] }[];
   /** `fleet.editor_url`: opens a folder in an editor, with `{host}` and `{path}`. Unset: the web app's default. */
   editorUrl?: string;

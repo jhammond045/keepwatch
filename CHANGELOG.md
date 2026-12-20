@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Agent `inventory.user_units` (`lingering` or a list of users): a root agent also reads lingering users' systemd
+  user units through `systemctl --machine=<user>@ --user`, only for users passwd lists whose manager runs (others are
+  counted as skipped); at most 32 users and 100 units each. Units carry their `user`, and the inventory says whose
+  were read. App unit components take `user: <name>` or `user/<name>` / `user/<user>/<name>`; a user unit matches only
+  user units, and the app page and host Code tab show the user. Older agents and servers keep working with either side.
 - MCP `apps.where`: where an app lives, for agents: code copies with links to open them (T3 Code, editor, SSH),
   deployments with components and endpoints per host, monitors, log commands and log pages. With `applications: true`,
   `apps.search` also finds apps by alias, unit, container, folder or T3 Code title, appended after launcher apps

@@ -12,6 +12,7 @@ import {
   type FleetInventory,
   shellQuote,
   sshCommand,
+  unitRef,
 } from '@keepwatch/shared';
 
 export { editorLink, shellQuote, sshCommand };
@@ -90,7 +91,7 @@ export interface Membership {
   services: Map<string, FleetAppView[]>;
   /** Apps by host id, from components and code copies. */
   hosts: Map<string, FleetAppView[]>;
-  /** Apps by `host|unit name`. */
+  /** Apps by `host|unit` (`unitRef`: `name`, or `user/<user>/<name>` for a user unit). */
   units: Map<string, FleetAppView[]>;
 }
 
@@ -106,7 +107,7 @@ export function membership(apps: FleetAppView[]): Membership {
         add(out.hosts, h.hostId, app);
         for (const c of h.components) {
           for (const id of c.services ?? []) add(out.services, id, app);
-          if (c.kind === 'unit' && c.name) add(out.units, `${h.hostId}|${c.name}`, app);
+          if (c.kind === 'unit' && c.name) add(out.units, `${h.hostId}|${unitRef({ ...c, name: c.name })}`, app);
         }
       }
     for (const c of app.code) for (const copy of c.copies) if (copy.hostId) add(out.hosts, copy.hostId, app);
@@ -256,7 +257,9 @@ const endpointAddress = (e: FleetEndpoint) => e.url ?? (e.host && e.port ? `${e.
 function componentOf(c: ComponentDraft, value: string): FleetComponent {
   const field = byPath(c.kind) ? 'path' : 'name';
   const keep = c.original && byPath(c.original.kind) === byPath(c.kind) ? c.original : { kind: c.kind, host: c.host };
-  return { ...keep, kind: c.kind, host: c.host, [field]: value };
+  // Only a unit has a user: a unit turned into a container drops it.
+  const { user, ...rest } = keep as FleetComponent;
+  return { ...rest, ...(c.kind === 'unit' && user ? { user } : {}), kind: c.kind, host: c.host, [field]: value };
 }
 
 /** Turns form rows back into the document's shape. Rows left blank are dropped; the rest must be complete. */

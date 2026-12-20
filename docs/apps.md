@@ -33,7 +33,8 @@ applications:
 
 Each deployment has a unique `name` and lists `components` and `endpoints`.
 
-- **Components** run on any host: `unit` (a systemd service or timer; `name` with or without `.service`),
+- **Components** run on any host: `unit` (a systemd service or timer; `name` with or without `.service`; see
+  [User units](#user-units)),
   `container`, `compose` (a Compose project), or a `deploy` or `data` folder (`path`). Units show their state from the
   agent's inventory, containers and Compose projects from the services Keepwatch already collects.
 - **Endpoints** are a `url`, or a `host` and `port`, with a `network`: `public`, `tailnet` or `lan`. `monitor` names
@@ -48,6 +49,27 @@ the longest match wins. Containers must match in full (`shop`, not `shop-db-1`).
 joins neither and is suggested instead. Anything in the app's `exclude` list never joins it by inference, whether by
 folder, by name or by Compose project; services the app lists by name still do. They join the
 deployment that already runs on their host. The app's launcher URLs become endpoints of the first deployment.
+
+### User units
+
+A unit component is a system unit unless it says it is a user unit, the way `services` and the restart runbook
+write them:
+
+```yaml
+components:
+  - { kind: unit, host: edge, name: status-feed-digest.timer, user: deploy }   # deploy's user unit
+  - { kind: unit, host: edge, name: user/deploy/status-feed-digest.timer }      # the same
+  - { kind: unit, host: edge, name: user/notes.service }                        # any user's notes.service
+  - { kind: unit, host: edge, name: notes.service }                             # the system unit, else any user's
+```
+
+A user unit matches only a user unit on that host, of the user it names. A plain name matches the system unit of
+that name, else any user's. Units found by folder or by name include user units too, and `exclude` takes
+`user/<name>` and `user/<user>/<name>`. The app page shows a `user: deploy` badge next to a user unit, as the host's
+**Code** tab does. User units show up once the host's agent reads them (`inventory.user_units` for a root agent,
+see the [agent README](../apps/agent/README.md#user-units)). A user unit is `missing` only when the agent read that
+user's units in full (any user's, for one that names nobody); otherwise its state is unknown. An older agent
+doesn't say whose units it read, so its user units never count as missing.
 
 ## Code links
 

@@ -1,17 +1,18 @@
-import type {
-  AppCodeCopy,
-  AppCodeView,
-  AppDeploymentView,
-  AppSuggestionLink,
-  FleetAppsState,
-  FleetAppView,
-  HostSummary,
+import {
+  type AppCodeCopy,
+  type AppCodeView,
+  type AppDeploymentView,
+  type AppSuggestionLink,
+  type FleetAppsState,
+  type FleetAppView,
+  type HostSummary,
+  parseUnitRef,
 } from '@keepwatch/shared';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { useEditInventory, useFleetApps, useHosts, useInventory } from '../api/queries';
-import { CodeStateBadge, componentTone, kindLabel, NetworkBadge } from '../components/apps/AppBits';
+import { CodeStateBadge, componentTone, kindLabel, NetworkBadge, UserBadge } from '../components/apps/AppBits';
 import { AppEditor } from '../components/apps/AppEditor';
 import { LinkSettingsSheet } from '../components/apps/LinkSettings';
 import { Hoot } from '../components/Hoot';
@@ -182,10 +183,12 @@ function Deployment({ deployment, hosts }: { deployment: AppDeploymentView; host
             <Icon name="server" size={15} /> {hostName(hosts, h.hostId)}
           </Link>
           {h.components.map((c) => (
-            <div className="kw-list-row kw-code-row" key={`${c.kind}:${c.name ?? c.path}`}>
+            <div className="kw-list-row kw-code-row" key={`${c.kind}:${c.user ?? ''}:${c.name ?? c.path}`}>
               <StatusIcon tone={componentTone(c)} />
               <span>
-                <b>{c.name ?? c.path}</b>
+                <b>
+                  {c.name ?? c.path} <UserBadge scope={c.scope} user={c.user} />
+                </b>
                 <small>
                   {[
                     kindLabel[c.kind],
@@ -242,7 +245,7 @@ function Deployment({ deployment, hosts }: { deployment: AppDeploymentView; host
 function suggestionText(s: AppSuggestionLink) {
   return s.kind === 'code'
     ? `Link ${s.title} as ${s.code.role} code`
-    : `Add ${s.component.name ?? s.component.path} (${kindLabel[s.component.kind]})`;
+    : `Add ${s.component.name ?? s.component.path}${s.component.user ? ` (user ${s.component.user})` : ''} (${kindLabel[s.component.kind]})`;
 }
 
 function Suggestions({ list, appName }: { list: AppSuggestionLink[]; appName?: string }) {
@@ -482,15 +485,20 @@ function NotInAnyApp({ state, hosts }: { state: FleetAppsState; hosts: HostSumma
             <h3>{hostName(hosts, u.hostId)}</h3>
             <small className="kw-muted">{u.units.length + u.services.length}</small>
           </div>
-          {u.units.map((name) => (
-            <div className="kw-list-row kw-code-row" key={name}>
-              <Icon name="gear" size={15} />
-              <span>
-                <b>{name}</b>
-                <small>Unit</small>
-              </span>
-            </div>
-          ))}
+          {u.units.map((ref) => {
+            const unit = parseUnitRef(ref);
+            return (
+              <div className="kw-list-row kw-code-row" key={ref}>
+                <Icon name="gear" size={15} />
+                <span>
+                  <b>
+                    {unit.name} <UserBadge scope={unit.scope} user={unit.user} />
+                  </b>
+                  <small>Unit</small>
+                </span>
+              </div>
+            );
+          })}
           {u.services.map((sid) => (
             <Link className="kw-list-row kw-code-row" key={sid} to={`/services?service=${encodeURIComponent(sid)}`}>
               <Icon name="cube" size={15} />

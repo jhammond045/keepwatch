@@ -5,29 +5,32 @@
  * sure of. The authored document stays in `inventory.db` revisions; what was observed (where each link was last
  * found, and move events) is kept beside it (see `AppStateStore`).
  */
-import type {
-  App,
-  AppCodeCopy,
-  AppCodeView,
-  AppComponentView,
-  AppDeploymentView,
-  AppEndpointView,
-  AppEvent,
-  AppSuggestionLink,
-  Finding,
-  FleetApplication,
-  FleetAppsState,
-  FleetAppView,
-  FleetCodeLink,
-  FleetComponent,
-  FleetInventory,
-  HostInventory,
-  HostUnit,
-  Monitor,
-  ServiceSummary,
-  T3Environment,
-  T3Project,
-  T3Server,
+import {
+  type App,
+  type AppCodeCopy,
+  type AppCodeView,
+  type AppComponentView,
+  type AppDeploymentView,
+  type AppEndpointView,
+  type AppEvent,
+  type AppSuggestionLink,
+  type Finding,
+  type FleetApplication,
+  type FleetAppsState,
+  type FleetAppView,
+  type FleetCodeLink,
+  type FleetComponent,
+  type FleetInventory,
+  type HostInventory,
+  type HostUnit,
+  type Monitor,
+  parseUnitRef,
+  type ServiceSummary,
+  type T3Environment,
+  type T3Project,
+  type T3Server,
+  type UnitRef,
+  unitRef,
 } from '@keepwatch/shared';
 import { stableKey } from './apps';
 
@@ -393,6 +396,41 @@ export function nameOwner(
 const excludes = (app: FleetApplication, ...names: (string | undefined)[]) =>
   names.some((n) => n && (app.exclude ?? []).some((x) => x === n || x === n.replace(/\.(service|timer)$/, '')));
 
+/** The names `exclude` may give a unit: its name, and for a user unit `user/<name>` and `user/<user>/<name>`. */
+const unitAliases = (u: Pick<HostUnit, 'name' | 'scope' | 'user'>) =>
+  u.scope === 'user' ? [u.name, `user/${u.name}`, unitRef(u)] : [u.name];
+
+/**
+ * The unit an authored name means on a host. A user unit (`user:`, `user/…`) matches only a user unit, of that user
+ * when one is named. A plain name is the system unit, else any user's unit of that name.
+ */
+function findUnit(units: Runtime['units'], hostId: string, ref: UnitRef) {
+  const names = unitNames(ref.name);
+  const here = units.filter((u) => u.hostId === hostId && names.includes(u.name));
+  if (ref.scope === 'user') return here.find((u) => u.scope === 'user' && (!ref.user || u.user === ref.user));
+  return here.find((u) => u.scope === 'system') ?? here.find((u) => u.scope === 'user');
+}
+
+/**
+ * True when the host's agent would have reported the unit: it reports units, and for a user unit it read that user's
+ * (or, for any user's, someone's) units in full. Older agents never say whose units they read: user units stay
+ * unknown there.
+ */
+function unitsScanned(host: HostInventory | undefined, ref: UnitRef) {
+  if (!host?.units) return false;
+  if (ref.scope !== 'user') return true;
+  if (host.truncated) return false;
+  return ref.user ? Boolean(host.unitUsers?.includes(ref.user)) : Boolean(host.unitUsers?.length);
+}
+
+/** How a suggestion names a unit: a user unit with its user, or `user/<name>` when the agent didn't say whose. */
+const unitComponent = (u: Runtime['units'][number]): FleetComponent =>
+  u.scope === 'user'
+    ? u.user
+      ? { kind: 'unit', host: u.hostId, name: u.name, user: u.user }
+      : { kind: 'unit', host: u.hostId, name: `user/${u.name}` }
+    : { kind: 'unit', host: u.hostId, name: u.name };
+
 interface Runtime {
   units: (HostUnit & { hostId: string })[];
   services: ServiceSummary[];
@@ -419,10 +457,12 @@ function componentView(c: FleetComponent, rt: Runtime, input: AppModelInput, mat
   const view: AppComponentView = { kind: c.kind, hostId: c.host, name: c.name, path: c.path, match };
   const reported = fresh(input, c.host);
   if (c.kind === 'unit' && c.name) {
-    const names = unitNames(c.name);
-    const unit = rt.units.find((u) => u.hostId === c.host && names.includes(u.name));
-    if (unit) view.name = unit.name;
-    view.state = unit?.state ?? (reported?.units ? 'missing' : undefined);
+    const ref = parseUnitRef(c.name, c.user);
+    const unit = findUnit(rt.units, c.host, ref);
+    view.name = unit?.name ?? ref.name;
+    view.scope = unit?.scope ?? ref.scope;
+    view.user = unit ? unit.user : ref.user;
+    view.state = unit?.state ?? (unitsScanned(reported, ref) ? 'missing' : undefined);
   } else if (c.kind === 'compose' || c.kind === 'container') {
     const list = rt.services.filter(
       (s) => s.hostId === c.host && (c.kind === 'compose' ? s.composeProject === c.name : s.name === c.name),
@@ -437,8 +477,12 @@ function componentView(c: FleetComponent, rt: Runtime, input: AppModelInput, mat
   return view;
 }
 
-const componentId = (c: Pick<AppComponentView, 'kind' | 'hostId' | 'name' | 'path'>) =>
-  `${c.kind}|${c.hostId}|${c.name ?? ''}|${c.path ?? ''}`;
+const componentId = (c: Pick<AppComponentView, 'kind' | 'hostId' | 'name' | 'path' | 'scope' | 'user'>) =>
+  `${c.kind}|${c.hostId}|${c.scope ?? ''}|${c.user ?? ''}|${c.name ?? ''}|${c.path ?? ''}`;
+
+/** A unit's key on its host, as claimed and as `unattributed` lists it. */
+const unitKey = (hostId: string, u: { name: string; scope?: 'system' | 'user'; user?: string }) =>
+  `${hostId}|${unitRef(u)}`;
 
 /**
  * Units and containers that belong to the app without being written in it: running from one of its code folders
@@ -453,12 +497,20 @@ function matched(
 ): AppComponentView[] {
   const out: AppComponentView[] = [];
   for (const u of rt.units) {
-    if (excludes(app, u.name)) continue;
+    if (excludes(app, ...unitAliases(u))) continue;
     const byPath = folders.some(
       (f) => f.hostId === u.hostId && (under(u.workingDirectory, f.path) || under(u.exec, f.path)),
     );
     if (byPath || nameOwner(applications, u.name).appId === app.id)
-      out.push({ kind: 'unit', hostId: u.hostId, name: u.name, state: u.state, match: byPath ? 'path' : 'name' });
+      out.push({
+        kind: 'unit',
+        hostId: u.hostId,
+        name: u.name,
+        scope: u.scope,
+        user: u.user,
+        state: u.state,
+        match: byPath ? 'path' : 'name',
+      });
   }
   const projects = new Map<string, ServiceSummary[]>();
   for (const s of rt.services) {
@@ -561,7 +613,7 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
     for (const d of deployments)
       for (const h of d.hosts)
         for (const c of h.components) {
-          if (c.kind === 'unit' && c.name) claimedUnits.add(`${c.hostId}|${c.name}`);
+          if (c.kind === 'unit' && c.name) claimedUnits.add(unitKey(c.hostId, { ...c, name: c.name }));
           for (const id of c.services ?? []) claimedServices.add(id);
         }
     const launcher = launcherApp(app, input.apps);
@@ -624,7 +676,7 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
     suggestions: suggest(input, all, rt, views, claimedUnits, claimedServices, claimedFolders, ambiguous),
     unattributed: input.hosts.map((h) => ({
       hostId: h.hostId,
-      units: (h.units ?? []).filter((u) => !claimedUnits.has(`${h.hostId}|${u.name}`)).map((u) => u.name),
+      units: (h.units ?? []).filter((u) => !claimedUnits.has(unitKey(h.hostId, u))).map((u) => unitRef(u)),
       services: input.services.filter((s) => s.hostId === h.hostId && !claimedServices.has(s.id)).map((s) => s.id),
     })),
     findings,
@@ -661,13 +713,13 @@ function suggest(
   };
   // A unit several apps answer to by name joins none: suggest it, for the owner to place.
   for (const u of rt.units) {
-    if (claimedUnits.has(`${u.hostId}|${u.name}`)) continue;
+    if (claimedUnits.has(unitKey(u.hostId, u))) continue;
     const tie = nameOwner(input.inventory.applications, u.name).ambiguous;
     if (tie)
       push({
-        id: `suggest:${stableKey(`unit|${u.hostId}|${u.name}`)}`,
+        id: `suggest:${stableKey(`unit|${u.hostId}|${unitRef(u)}`)}`,
         kind: 'component',
-        component: { kind: 'unit', host: u.hostId, name: u.name },
+        component: unitComponent(u),
         reason: `${u.name} matches ${tie.join(', ')}`,
       });
   }
@@ -694,7 +746,7 @@ function suggest(
   const folderOf = (hostId: string, path: string | undefined) =>
     path ? all.find((p) => p.hostId === hostId && under(path, p.path)) : undefined;
   for (const u of rt.units) {
-    if (claimedUnits.has(`${u.hostId}|${u.name}`)) continue;
+    if (claimedUnits.has(unitKey(u.hostId, u))) continue;
     const place = folderOf(u.hostId, u.workingDirectory) ?? folderOf(u.hostId, u.exec);
     if (!place) continue;
     const owner =
@@ -702,10 +754,10 @@ function suggest(
       byName(base(place.path))?.id ??
       byName(place.remote?.split('/').pop())?.id;
     push({
-      id: `suggest:${stableKey(`unit|${u.hostId}|${u.name}`)}`,
+      id: `suggest:${stableKey(`unit|${u.hostId}|${unitRef(u)}`)}`,
       appId: owner,
       kind: 'component',
-      component: { kind: 'unit', host: u.hostId, name: u.name },
+      component: unitComponent(u),
       reason: `${u.name} runs from ${place.path}`,
     });
   }

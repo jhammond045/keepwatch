@@ -50,6 +50,20 @@ test('apps.where finds an app by alias and says where its code, runtime, monitor
   });
 });
 
+test('apps.where gives a user unit its user and reads its log as that user', async () => {
+  await withMcp('', async (call) => {
+    const [feed] = JSON.parse((await call('apps.where', { app: 'status-feed' })).text);
+    const timer = feed.deployments[0].hosts[0].components.find(
+      (c: { name: string }) => c.name === 'status-feed-digest.timer',
+    );
+    expect(timer).toMatchObject({
+      scope: 'user',
+      user: 'deploy',
+      logs: "sudo -u 'deploy' journalctl --user -u 'status-feed-digest.timer' -n 200",
+    });
+  });
+});
+
 test('apps.where finds an app by unit or folder, and never more than five', async () => {
   await withMcp('', async (call) => {
     const byUnit = JSON.parse((await call('apps.where', { app: 'site-builder-backup.service' })).text);

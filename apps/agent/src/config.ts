@@ -8,7 +8,7 @@
  *   interval: 60s
  *   tools:                                 # macOS only, optional: absolute paths (as root, root-owned)
  *     smartctl: /opt/homebrew/bin/smartctl
- *   inventory:                             # optional, off by default (see inventory.ts)
+ *   inventory:                             # optional, off by default (see inventory.ts; user_units for root)
  *     units: true
  *     compose_dirs: true
  *     locations: { roots: [~/src, /srv] }

@@ -191,6 +191,24 @@ test('membership maps services, hosts and units to their apps', () => {
   expect([...m.hosts.keys()].sort()).toEqual(['alpha', 'beta']);
 });
 
+test('membership keys a user unit by its user, apart from a system unit of the same name', () => {
+  const view = (components: FleetAppView['deployments'][number]['hosts'][number]['components']): FleetAppView => ({
+    id: 'pack',
+    name: 'Pack',
+    aliases: [],
+    events: [],
+    code: [],
+    deployments: [{ name: 'prod', endpoints: [], hosts: [{ hostId: 'alpha', components }] }],
+  });
+  const pack = view([
+    { kind: 'unit', hostId: 'alpha', name: 'pack.service', scope: 'user', user: 'dev', match: 'authored' },
+    { kind: 'unit', hostId: 'alpha', name: 'old.service', scope: 'user', match: 'authored' },
+  ]);
+  const m = membership([pack]);
+  expect([...m.units.keys()]).toEqual(['alpha|user/dev/pack.service', 'alpha|user/old.service']);
+  expect(m.units.get('alpha|pack.service')).toBeUndefined();
+});
+
 test('accepting a suggestion adds it once, to the deployment on its host', () => {
   const unit: AppSuggestionLink = {
     id: 'suggest:1',

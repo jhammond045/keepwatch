@@ -15,10 +15,16 @@ import {
   limits,
   parseInventoryConfig,
   parsePasswd,
+  parsePasswdNames,
   parseUnitList,
   parseUnitShow,
   type RootCommits,
+  readUnits,
   scanInventory,
+  type UserUnitsFs,
+  unitListArgv,
+  unitShowArgv,
+  userUnitsFsAt,
   type WalkFs,
   walkFs,
 } from '../src/inventory';
@@ -501,4 +507,227 @@ test('sendReport passes on the server asking for the whole inventory', async () 
     resend: true,
   });
   expect(await sendReport(config, report, answer({}))).toEqual({ status: 204, resend: false });
+});
+
+/* ------------------------------------------------------------ user units */
+
+const userShow = (name: string, dir: string) =>
+  `Id=${name}\nActiveState=active\nSubState=running\nUnitFileState=enabled\nWorkingDirectory=${dir}\nExecStart={ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 secret.py --token x ; ignore_errors=no }\n`;
+
+const users = (lingering: string[], running: number[]): UserUnitsFs => ({
+  lingering: async (max) => lingering.slice(0, max),
+  managerRuns: async (uid) => running.includes(uid),
+});
+
+test('user_units config: off by default, lingering, or a list of plain user names', () => {
+  expect(parseInventoryConfig({ units: true }, 'linux')?.userUnits).toBeUndefined();
+  expect(parseInventoryConfig({ units: true, user_units: false }, 'linux')?.userUnits).toBeUndefined();
+  expect(parseInventoryConfig({ units: true, user_units: 'lingering' }, 'linux')?.userUnits).toBe('lingering');
+  expect(parseInventoryConfig({ units: true, user_units: ['dev', 'deploy', 'dev'] }, 'linux')?.userUnits).toEqual([
+    'dev',
+    'deploy',
+  ]);
+  for (const bad of ['all', true, ['Dev'], ['dev; rm'], ['-dev'], ['a'.repeat(40)], [1]])
+    expect(() => parseInventoryConfig({ user_units: bad }, 'linux')).toThrow('user_units');
+});
+
+test('user units: argv reaches each user through the system bus, never their env', () => {
+  expect(unitListArgv(true, 'dev')).toEqual([
+    'systemctl',
+    '--machine=dev@',
+    '--user',
+    'list-units',
+    '--all',
+    '--type=service,timer',
+    '--no-legend',
+    '--plain',
+    '--no-pager',
+  ]);
+  expect(unitShowArgv(false, ['a.service'], 'dev').slice(0, 4)).toEqual([
+    'systemctl',
+    '--machine=dev@',
+    '--user',
+    'show',
+  ]);
+  expect(unitListArgv(false)).toEqual(unitListArgv(false, undefined));
+  expect(unitListArgv(false).includes('--user')).toBe(false);
+});
+
+test('as root, lingering users with a running manager are read, each unit carries its user', async () => {
+  const calls: string[][] = [];
+  const run = fakeRun(
+    {
+      'systemctl list-units': done(
+        'nginx.service loaded active running Web\nuser@1000.service loaded active running U\n',
+      ),
+      'systemctl show': done('Id=nginx.service\nActiveState=active\nUnitFileState=enabled\n'),
+      'systemctl --machine=dev@ --user list-units': done(
+        'history-pack.service loaded inactive dead Pack\npublish-ocr.timer loaded active waiting Publish\n',
+      ),
+      'systemctl --machine=dev@ --user show': done(
+        `${userShow('history-pack.service', '/home/dev/history')}\nId=publish-ocr.timer\nActiveState=active\nSubState=waiting\nUnitFileState=enabled\nTriggers=publish-ocr.service\n`,
+      ),
+      'systemctl --machine=ops@ --user list-units': done('nginx.service loaded active running Same name\n'),
+      'systemctl --machine=ops@ --user show': done(userShow('nginx.service', '/home/ops/web')),
+    },
+    calls,
+  );
+  const read = await readUnits(run, {
+    root: true,
+    users: 'lingering',
+    uids: new Map([
+      ['dev', 1000],
+      ['ops', 1001],
+      ['idle', 1002],
+    ]),
+    // `ghost` lingers but passwd doesn't know it; `idle` has no manager; `Bad.Name` is never a user name.
+    fs: users(['ops', 'dev', 'idle', 'ghost', 'Bad.Name'], [1000, 1001]),
+  });
+  expect(read.units.map((u) => [u.scope, u.user, u.name])).toEqual([
+    ['system', undefined, 'nginx.service'],
+    ['user', 'dev', 'history-pack.service'],
+    ['user', 'dev', 'publish-ocr.timer'],
+    ['user', 'ops', 'nginx.service'],
+  ]);
+  const pack = read.units.find((u) => u.name === 'history-pack.service');
+  expect(pack).toMatchObject({ workingDirectory: '/home/dev/history', exec: '/usr/bin/python3', enabled: 'enabled' });
+  expect(JSON.stringify(read)).not.toContain('secret.py');
+  expect(read.unitUsers).toEqual(['dev', 'ops']);
+  expect(read.skipped).toEqual(['1 users not in passwd', '1 users skipped (no manager running)']);
+  // Only users passwd lists and whose manager runs are asked; never `--user` without `--machine` as root.
+  expect(calls.filter((c) => c.includes('--user')).every((c) => /^--machine=(dev|ops)@$/.test(c[1] ?? ''))).toBe(true);
+});
+
+test('as root, named users only, a failed read is counted, and without user_units nothing but system units', async () => {
+  const run = fakeRun({
+    'systemctl list-units': done(''),
+    'systemctl --machine=dev@ --user list-units': { ok: false, reason: 'timed out' },
+  });
+  const uids = new Map([['dev', 1000]]);
+  const read = await readUnits(run, { root: true, users: ['dev'], uids, fs: users(['other'], [1000]) });
+  expect(read.units).toEqual([]);
+  expect(read.unitUsers).toBeUndefined();
+  expect(read.skipped).toEqual(["1 users' units not read"]);
+  const calls: string[][] = [];
+  await readUnits(fakeRun({ 'systemctl list-units': done('') }, calls), {
+    root: true,
+    uids,
+    fs: users(['dev'], [1000]),
+  });
+  expect(calls).toEqual([unitListArgv(false)]);
+});
+
+test('user units are bounded per user and in all, and a cut user no longer counts as read in full', async () => {
+  const many = (n: number, prefix: string) =>
+    Array.from({ length: n }, (_, i) => `${prefix}-${String(i).padStart(3, '0')}.service loaded active running x`).join(
+      '\n',
+    );
+  const shows = (n: number, prefix: string) =>
+    Array.from(
+      { length: n },
+      (_, i) => `Id=${prefix}-${String(i).padStart(3, '0')}.service\nActiveState=active\n`,
+    ).join('\n');
+  const outputs: Record<string, ReturnType<typeof done>> = {
+    'systemctl list-units': done(many(350, 'web')),
+    'systemctl show': done(shows(350, 'web')),
+    'systemctl --machine=big@ --user list-units': done(many(150, 'big')),
+    'systemctl --machine=big@ --user show': done(shows(limits.userUnits, 'big')),
+    'systemctl --machine=dev@ --user list-units': done(many(3, 'dev')),
+    'systemctl --machine=dev@ --user show': done(shows(3, 'dev')),
+  };
+  const read = await readUnits(fakeRun(outputs), {
+    root: true,
+    users: ['big', 'dev'],
+    uids: new Map([
+      ['big', 1000],
+      ['dev', 1001],
+    ]),
+    fs: users([], [1000, 1001]),
+  });
+  expect(read.units).toHaveLength(limits.units);
+  expect(read.units.filter((u) => u.scope === 'system')).toHaveLength(350);
+  // big lists 150: only 100 are shown, and the total cut takes the rest of big's and all of dev's.
+  expect(read.unitUsers).toBeUndefined();
+  expect(read.skipped).toEqual(['1 users with over 100 units', '53 units over the limit']);
+});
+
+test('as a user, its own units carry its name; macOS reads no units at all', async () => {
+  const run = fakeRun({
+    'systemctl list-units': done(''),
+    'systemctl --user list-units': done('notes.service loaded active running Notes\n'),
+    'systemctl --user show': done(userShow('notes.service', '/home/dev/notes')),
+  });
+  const scan = await scanInventory({
+    run,
+    config: { units: true, composeDirs: false, userUnits: ['other'] },
+    platform: 'linux',
+    uid: 1000,
+    self: 'dev',
+  });
+  expect(scan.units?.map((u) => [u.scope, u.user, u.name])).toEqual([['user', 'dev', 'notes.service']]);
+  expect(scan.unitUsers).toEqual(['dev']);
+  const calls: string[][] = [];
+  const mac = await scanInventory({
+    run: fakeRun({}, calls),
+    config: { units: true, composeDirs: false, userUnits: 'lingering' },
+    platform: 'darwin',
+    uid: 0,
+  });
+  expect(calls).toEqual([]);
+  expect(mac.units).toBeUndefined();
+  expect(mac.unitUsers).toBeUndefined();
+});
+
+test('a root scan with user_units reads passwd names and sends unitUsers under the hash', async () => {
+  const run = fakeRun({
+    'systemctl list-units': done(''),
+    'systemctl --machine=dev@ --user list-units': done('notes.service loaded active running Notes\n'),
+    'systemctl --machine=dev@ --user show': done(userShow('notes.service', '/home/dev/notes')),
+  });
+  const scan = await scanInventory({
+    run,
+    config: { units: true, composeDirs: false, userUnits: 'lingering' },
+    platform: 'linux',
+    uid: 0,
+    uids: parsePasswdNames('root:x:0:0::/root:/bin/sh\ndev:x:1000:1000::/home/dev:/bin/sh\n'),
+    userUnitsFs: users(['dev'], [1000]),
+  });
+  expect(scan.units?.[0]).toMatchObject({ scope: 'user', user: 'dev', name: 'notes.service' });
+  expect(scan.unitUsers).toEqual(['dev']);
+  const { at: _at, hash, ...body } = scan;
+  expect(inventoryHash(body)).toBe(hash);
+  expect(inventoryHash({ ...body, unitUsers: undefined })).not.toBe(hash);
+});
+
+test('passwd names: plain login names only, first entry wins', () => {
+  const names = parsePasswdNames(
+    'root:x:0:0::/root:/bin/sh\ndev:x:1000:1000::/home/dev:/bin/sh\ndev:x:2000:2000::/x:/bin/sh\nWeird.Name:x:5:5::/:/bin/sh\nbad:x:nope:1::/:/bin/sh\n',
+  );
+  expect([...names]).toEqual([
+    ['root', 0],
+    ['dev', 1000],
+  ]);
+});
+
+test('lingering users: the files in the linger folder; a runtime folder counts only when its user owns it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-linger-'));
+  try {
+    await mkdir(join(dir, 'linger'));
+    await mkdir(join(dir, 'run'));
+    await writeFile(join(dir, 'linger', 'dev'), '');
+    await writeFile(join(dir, 'linger', 'ops'), '');
+    await mkdir(join(dir, 'linger', 'not-a-user'));
+    const uid = process.getuid?.() ?? 0;
+    await mkdir(join(dir, 'run', String(uid)));
+    const fs = userUnitsFsAt(join(dir, 'linger'), join(dir, 'run'));
+    expect((await fs.lingering(10)).sort()).toEqual(['dev', 'ops']);
+    expect(await fs.lingering(1)).toHaveLength(1);
+    expect(await fs.managerRuns(uid)).toBe(true);
+    expect(await fs.managerRuns(uid + 1)).toBe(false);
+    await writeFile(join(dir, 'run', String(uid + 2)), '');
+    expect(await fs.managerRuns(uid + 2)).toBe(false);
+    await expect(userUnitsFsAt(join(dir, 'missing')).lingering(10)).rejects.toThrow();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

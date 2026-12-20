@@ -175,6 +175,9 @@ Accepts reports from [keepwatch-agent](../apps/agent/README.md) at `POST /api/ag
 | `interval` | duration | `30s` | How often Keepwatch reads the latest reports. Set the agents to the same or a longer interval. |
 | `listen` | `{ host, port }` | none | A second listener (for example a LAN address) that serves only `POST /api/agent/report`, for hosts that can't reach the main address. Everything else on it answers 404. |
 
+What an agent reports about units and code is set in the agent's own config (`inventory:`, including `user_units`
+for systemd user units of other users); see [keepwatch-agent](../apps/agent/README.md#inventory-opt-in).
+
 ### `collectors.checks`
 
 Uptime checks. Every app URL is checked without extra config.

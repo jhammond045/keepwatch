@@ -47,11 +47,14 @@ const component = z
     host: id,
     name: label.optional(),
     path: folder.optional(),
+    /** A unit's user (see FleetComponent): a plain login name. */
+    user: z
+      .string()
+      .regex(/^[a-z_][a-z0-9_-]{0,31}$/)
+      .optional(),
   })
-  .refine(
-    (c) => (c.kind === 'deploy' || c.kind === 'data' ? c.path : c.name),
-    'Name the component, or give its folder',
-  );
+  .refine((c) => (c.kind === 'deploy' || c.kind === 'data' ? c.path : c.name), 'Name the component, or give its folder')
+  .refine((c) => !c.user || c.kind === 'unit', 'Only a unit has a user');
 const endpoint = z
   .strictObject({
     url: webUrl.optional(),

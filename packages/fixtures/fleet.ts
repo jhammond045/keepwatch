@@ -165,7 +165,25 @@ export const fleet: FleetInventory = {
         },
       ],
     },
-    { id: 'status-feed', name: 'Status feed', host: 'edge', appId: 'feed', services: [], dependsOn: [] },
+    {
+      id: 'status-feed',
+      name: 'Status feed',
+      host: 'edge',
+      appId: 'feed',
+      services: [],
+      dependsOn: [],
+      deployments: [
+        {
+          name: 'prod',
+          components: [
+            { kind: 'unit', host: 'edge', name: 'status-feed.service' },
+            // A user unit of the lingering `deploy` user, read by the root agent's `inventory.user_units`.
+            { kind: 'unit', host: 'edge', name: 'status-feed-digest.timer', user: 'deploy' },
+          ],
+          endpoints: [],
+        },
+      ],
+    },
   ],
   serviceNames: { 'media-plex': 'Plex' },
 };
@@ -328,10 +346,12 @@ export function hostInventories(now = Date.now()): HostInventory[] {
       seen: ago(4),
       hash: '5eed0000000000000000000000000001',
       roots: ['/home/dev/src', '/home/dev/code'],
+      unitUsers: ['dev'],
       units: [
         {
           name: 'site-builder-dev.service',
           scope: 'user',
+          user: 'dev',
           state: 'active',
           sub: 'running',
           enabled: 'enabled',
@@ -386,6 +406,7 @@ export function hostInventories(now = Date.now()): HostInventory[] {
       seen: ago(4),
       hash: '5eed0000000000000000000000000002',
       roots: ['/srv', '/opt'],
+      unitUsers: ['deploy'],
       units: [
         {
           name: 'site-builder.service',
@@ -421,6 +442,25 @@ export function hostInventories(now = Date.now()): HostInventory[] {
           enabled: 'enabled',
           workingDirectory: '/opt/status-feed',
           exec: '/opt/status-feed/status-feed',
+        },
+        {
+          name: 'status-feed-digest.timer',
+          scope: 'user',
+          user: 'deploy',
+          state: 'active',
+          sub: 'waiting',
+          enabled: 'enabled',
+          triggers: 'status-feed-digest.service',
+        },
+        {
+          name: 'status-feed-digest.service',
+          scope: 'user',
+          user: 'deploy',
+          state: 'inactive',
+          sub: 'dead',
+          enabled: 'static',
+          workingDirectory: '/home/deploy/digest',
+          exec: '/usr/bin/python3',
         },
       ],
       locations: [

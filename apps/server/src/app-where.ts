@@ -20,9 +20,11 @@ export interface WhereOptions {
   editorUrl?: string;
 }
 
-/** Log commands for a component, to run on its host. */
-function logHint(kind: string, name: string | undefined) {
+/** Log commands for a component, to run on its host. A user unit's log is read as its user. */
+function logHint(kind: string, name: string | undefined, scope?: 'system' | 'user', user?: string) {
   if (!name) return;
+  if (kind === 'unit' && scope === 'user')
+    return `${user ? `sudo -u ${shellQuote(user)} ` : ''}journalctl --user -u ${shellQuote(name)} -n 200`;
   if (kind === 'unit') return `journalctl -u ${shellQuote(name)} -n 200`;
   if (kind === 'container') return `docker logs --tail 200 ${shellQuote(name)}`;
   if (kind === 'compose') return `docker compose -p ${shellQuote(name)} logs --tail 200`;
@@ -68,7 +70,7 @@ export function whereApp(app: FleetAppView, launcher: App | undefined, options: 
       hosts: d.hosts.map((h) => ({
         hostId: h.hostId,
         page: page(`/hosts/${encodeURIComponent(h.hostId)}`),
-        components: h.components.map((c) => ({ ...c, logs: logHint(c.kind, c.name) })),
+        components: h.components.map((c) => ({ ...c, logs: logHint(c.kind, c.name, c.scope, c.user) })),
       })),
       endpoints: d.endpoints,
     })),
