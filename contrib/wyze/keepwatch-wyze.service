@@ -1,0 +1,17 @@
+# User unit: ~/.config/systemd/user/keepwatch-wyze.service, with keepwatch-wyze.timer.
+# Set KEEPWATCH_DIR (your Keepwatch checkout) in ~/.config/keepwatch/wyze.env. It does nothing until you have
+# logged in once (session.json exists). See README.md.
+[Unit]
+Description=Keepwatch Wyze inventory export
+ConditionPathExists=%h/.local/state/keepwatch/wyze/session.json
+
+[Service]
+Type=oneshot
+Environment=KEEPWATCH_DIR=%h/keepwatch
+Environment=WYZE_ARGS=
+EnvironmentFile=-%h/.config/keepwatch/wyze.env
+UMask=0077
+ExecStart=/usr/bin/python3 -I ${KEEPWATCH_DIR}/contrib/wyze/wyze_inventory.py $WYZE_ARGS
+TimeoutStartSec=70
+NoNewPrivileges=yes
+LimitCORE=0

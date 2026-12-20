@@ -6,6 +6,7 @@ Each folder has its README, the tool, its tests and example units.
 | Folder | What | Feeds |
 | --- | --- | --- |
 | [`discovery/`](discovery/) | Discovery feed producer: interfaces, Tailscale, systemd services, Caddy host names, mDNS | `fleet.discovery` ([docs](../docs/discovery.md)) |
+| [`wyze/`](wyze/) | Wyze account device export | `fleet.wyze` ([docs](../docs/discovery.md#wyze-inventory)) |
 
 The Python tools need Python 3.10 or later and the standard library only (the discovery producer's mDNS also needs
 zeroconf). Each declares its needs in [inline script metadata](https://peps.python.org/pep-0723/), so

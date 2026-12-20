@@ -64,8 +64,8 @@ the inventory leaves them blank, and its details show in the inspector.
 
 ## Wyze inventory
 
-`fleet.wyze` points at a JSON export of Wyze account devices, written by a program of your own. Keepwatch doesn't talk
-to Wyze. It joins each device to every observation with the same MAC, whatever its ID (`lan:…` from the Deco collector,
+`fleet.wyze` points at a JSON export of Wyze account devices, written by a program of your own such as
+[`contrib/wyze`](../contrib/wyze/). Keepwatch doesn't talk to Wyze. It joins each device to every observation with the same MAC, whatever its ID (`lan:…` from the Deco collector,
 `interface:…` or anything else from the discovery feed), when the map loads, so the inbox and inspector show the Wyze name, model, firmware, status and groups next to what the
 LAN saw. A device with no LAN address (a hub accessory) needs a stable `sourceId` instead and shows as a Wyze-only
 observation.

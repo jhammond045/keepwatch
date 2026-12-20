@@ -1,0 +1,20 @@
+{
+  "updated": 1767268800000,
+  "devices": [
+    {
+      "name": "Garage camera",
+      "model": "WYZE_CAKP2JFUS",
+      "product": "Camera",
+      "firmware": "4.36.11",
+      "groups": ["Garage"],
+      "mac": "02:00:5E:10:00:61",
+      "status": "online"
+    },
+    {
+      "name": "Side door lock",
+      "product": "Lock",
+      "sourceId": "wyze:3991c18e7b99838ea6b0c8bdd5d5f32d95539804133551a68ecd42db0bed1f71",
+      "status": "offline"
+    }
+  ]
+}

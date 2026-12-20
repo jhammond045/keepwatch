@@ -11,6 +11,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   their Python tests, and the server's tests parse the producers' sample output.
 - `contrib/discovery`: a discovery feed producer for Linux hosts (network interfaces, Tailscale, running systemd
   services, Caddy host names, mDNS adverts).
+- `contrib/wyze`: exports the Wyze account device list for `fleet.wyze`.
 - The unit reference forms (`user/<user>/<unit>`, `user/<unit>`, a plain name) work everywhere a unit is named: an
   application's `services` list now names units too (a user unit matches only that user's), and an
   `actions.ssh.hosts[].user_units` entry may be `user/<user>/<unit>`, restarted as root with
