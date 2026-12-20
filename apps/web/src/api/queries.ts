@@ -77,6 +77,15 @@ export function useHostDetail(id: string | undefined) {
   });
 }
 
+export function useHostInventory(id: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['hosts', id ?? '', 'inventory'],
+    queryFn: () => apiClient.getHostInventory(id ?? ''),
+    enabled: Boolean(id) && enabled,
+    staleTime: 60_000,
+  });
+}
+
 export function useServices() {
   return useQuery({
     queryKey: queryKeys.services,

@@ -29,7 +29,17 @@ export const darwinToolDirs: Record<string, string[]> = {
   smartctl: ['/opt/homebrew/bin', '/usr/local/bin', '/opt/homebrew/sbin', '/usr/local/sbin'],
   docker: ['/usr/local/bin'],
 };
-const env = { PATH: trustedDirs.join(':'), LANG: 'C', LC_ALL: 'C' };
+/**
+ * As a user, also that user's runtime folder (from the user id, never the inherited env), so `systemctl --user` can
+ * reach the user's own service manager. Root gets none: it reads system units only.
+ */
+const uid = process.getuid?.();
+const env: Record<string, string> = {
+  PATH: trustedDirs.join(':'),
+  LANG: 'C',
+  LC_ALL: 'C',
+  ...(uid !== undefined && uid !== 0 && process.platform === 'linux' ? { XDG_RUNTIME_DIR: `/run/user/${uid}` } : {}),
+};
 const killGraceMs = 2000;
 
 export const currentPlatform = (): Platform => (process.platform === 'darwin' ? 'darwin' : 'linux');

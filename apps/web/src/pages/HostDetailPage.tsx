@@ -5,6 +5,7 @@ import { ActionsBoard } from '../components/actions/ActionsBoard';
 import { useCloudBackup } from '../components/actions/CloudBackup';
 import { BackupRow } from '../components/BackupRow';
 import { Hoot } from '../components/Hoot';
+import { HostCode } from '../components/HostCode';
 import { HostMetrics } from '../components/HostMetrics';
 import { HostAgent, HostService, HostSummaryPanel } from '../components/HostSummaryPanel';
 import { Icon } from '../components/Icon';
@@ -17,11 +18,21 @@ import { useAppContext } from '../context/AppContext';
 import { formatBytes, formatDuration, hostDisplayName, hostGlyph, hostKindLabel, statusToTone } from '../lib/format';
 import { nodeDisplayName, nodeGlyph } from '../lib/network';
 
-type HostTab = 'overview' | 'actions' | 'containers' | 'metrics' | 'logs' | 'backups' | 'connections' | 'agent';
+type HostTab =
+  | 'overview'
+  | 'actions'
+  | 'containers'
+  | 'code'
+  | 'metrics'
+  | 'logs'
+  | 'backups'
+  | 'connections'
+  | 'agent';
 const tabs: [HostTab, string][] = [
   ['overview', 'Summary'],
   ['metrics', 'Metrics'],
   ['containers', 'Containers'],
+  ['code', 'Code'],
   ['logs', 'Logs'],
   ['backups', 'Backups'],
   ['connections', 'Connections'],
@@ -360,6 +371,7 @@ export function HostDetailPage() {
         />
       )}
       {activeTab === 'agent' && <HostAgent host={host} />}
+      {activeTab === 'code' && <HostCode hostId={host.id} />}
       {activeTab === 'actions' &&
         (actionsView ? (
           <ActionsBoard view={actionsView} hostId={host.id} />

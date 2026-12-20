@@ -45,15 +45,19 @@ const plainIp = (ip: string) =>
 
 /* ------------------------------------------------------------- docker */
 
-/** Only the two Compose identity labels. Never print the full set, command, mounts or env. */
-export const dockerArgv = [
+/**
+ * Only the two Compose identity labels, plus the project's working folder when `inventory.compose_dirs` is on. Never
+ * print the full set, command, mounts or env.
+ */
+export const dockerArgvFor = (composeDirs = false) => [
   'docker',
   'ps',
   '--all',
   '--no-trunc',
   '--format',
-  '{"id":{{json .ID}},"name":{{json .Names}},"image":{{json .Image}},"state":{{json .State}},"ports":{{json .Ports}},"composeProject":{{json (.Label "com.docker.compose.project")}},"composeService":{{json (.Label "com.docker.compose.service")}}}',
+  `{"id":{{json .ID}},"name":{{json .Names}},"image":{{json .Image}},"state":{{json .State}},"ports":{{json .Ports}},"composeProject":{{json (.Label "com.docker.compose.project")}},"composeService":{{json (.Label "com.docker.compose.service")}}${composeDirs ? ',"composeDir":{{json (.Label "com.docker.compose.project.working_dir")}}' : ''}}`,
 ];
+export const dockerArgv = dockerArgvFor();
 
 const portPattern = /^(?:(\[[^\]]+\]|[^:[\]]+):)?(\d+)(?:-(\d+))?->\d+(?:-\d+)?\/(tcp|udp)$/;
 
@@ -77,6 +81,11 @@ export function dockerPorts(value: string): Container['ports'] {
 const composeName = (value: unknown) =>
   typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(value) ? value : undefined;
 
+const folder = (value: unknown) =>
+  typeof value === 'string' && /^\/[^\0\r\n]{0,510}$/.test(value) && !value.split('/').includes('..')
+    ? value
+    : undefined;
+
 export function parseDocker(stdout: string): Container[] {
   return jsonLines(stdout)
     .flatMap((row) => {
@@ -90,6 +99,7 @@ export function parseDocker(stdout: string): Container[] {
           image: str(row.image, 256),
           composeProject: composeName(row.composeProject),
           composeService: composeName(row.composeService),
+          composeDir: folder(row.composeDir),
           state: str(row.state, 20) ?? 'unknown',
           ports: dockerPorts(str(row.ports, 4096) ?? ''),
         },

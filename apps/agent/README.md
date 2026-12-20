@@ -29,7 +29,8 @@ On macOS (Apple silicon and Intel), the same report from macOS tools:
 
 On both platforms the agent reads local interface names, IP addresses and available MAC addresses with
 `os.networkInterfaces()`. It skips loopback and Linux veth pairs and sends at most 64 addresses.
-Docker labels are restricted to `com.docker.compose.project` and `com.docker.compose.service`.
+Docker labels are restricted to `com.docker.compose.project` and `com.docker.compose.service` (and, with
+`inventory.compose_dirs`, `com.docker.compose.project.working_dir`).
 
 It never sends environment variables, command lines, other container labels or mounts, firewall rule comments, disk serial
 numbers, or secret values. The docker template only asks for the listed fields. journald only returns the time,
@@ -276,6 +277,68 @@ tail -f /var/log/keepwatch-agent.log
 
 To stop it: `sudo launchctl bootout system/keepwatch-agent`.
 
+## Inventory (opt-in)
+
+The agent can also tell Keepwatch which systemd units a host runs and where code lives on it, so Keepwatch can tie
+an app's units, containers and folders to its source. It is off unless the config has an `inventory` block:
+
+```yaml
+inventory:
+  units: true          # systemd services and timers (Linux)
+  compose_dirs: true   # each Compose project's folder
+  locations:
+    roots: [~/src, /srv/apps, /www]   # where code lives on this host
+```
+
+| Part | Command | What is sent |
+| --- | --- | --- |
+| Units | `systemctl list-units --all --type=service,timer`, then `systemctl show --property=Id,ActiveState,SubState,UnitFileState,WorkingDirectory,ExecStart,Triggers` | name, system or user, state, enabled state, `WorkingDirectory`, the program path of the first `ExecStart` (never its arguments), a timer's target unit |
+| Compose folders | the docker template above plus one label, `com.docker.compose.project.working_dir` | each container's Compose project folder |
+| Locations | reads folders under the roots; in each git repo `git symbolic-ref`, `git log -1`, `git rev-list --max-parents=0 HEAD`, `git config --get-regexp ^remote\..*\.url$`, `git status --porcelain -uno` | path, scan root, root commit, canonical remote (`host/owner/name`), branch, last commit time, a dirty flag; for a folder with a `.keepwatch-app` file, the app id in it |
+
+It never sends file contents, environment variables, command lines, other labels, remote URLs (only the
+`host/owner/name` part, so credentials in a URL never leave the host) or untracked file names. Units skip the
+plumbing every machine has (`systemd-*`, `getty@`, `user@` and the like), units that are neither active nor enabled
+and have no working directory, and desktop autostart entries. As a user, the agent reads the system's units and its
+own (`systemctl --user`, with `XDG_RUNTIME_DIR` set to that user's runtime folder); as root, system units only.
+
+**Set `roots` for each host.** Folder names vary: `~/Documents/workspace`, `/opt/<company>`, `/www`, a T3 Code
+projects folder. When `locations: true` or `roots` is left out, these are used:
+
+- Linux: `~/src`, `~/code`, `~/projects`, `/opt`, `/srv`, `/www`
+- macOS: `~/Developer`, `~/Projects`, `~/src`, `~/code`
+
+`~` is the agent user's home (root's, for a root agent: list users' folders by their full path). A root that
+doesn't exist is skipped. Each root is walked two levels down. A git repo (a `.git` folder or file) or a folder with a
+`.keepwatch-app` file is a location, and the walk doesn't go inside it. Hidden folders, `node_modules`, `vendor`,
+`target`, `dist`, `build`, symlinks and folders on another file system than the root are skipped. A scan stops at
+500 locations or after 30 s and then says it is truncated. The Keepwatch host page (**Code** tab) shows what was
+found, so you can check the roots.
+
+A `.keepwatch-app` file holds one Keepwatch app id (letters, digits and `._:@/-`). Use it for a deploy or data
+folder that isn't a git repo, so Keepwatch can follow it when it moves.
+
+Git can start programs a repo's config names (filters, an fsmonitor), so the agent runs git only as the owner of the
+repo's `.git`: as itself for its own repos, and as root on Linux through `setpriv --reuid=<owner> --regid=<gid>
+--clear-groups --reset-env`, where `<gid>` is the owner's primary group from `/etc/passwd`, so a repo can't make root
+run anything its owner couldn't. An owner `/etc/passwd` doesn't list (a directory-service user) gets no git details.
+`git status`, the one read that can run a repo's filters, never runs as root: a root agent's root-owned repos get
+`dirty: null` (not checked) and every other git field. A repo of another user, as a non-root agent or as root on
+macOS, is still listed but without git details (`skipped` says how many). Git always runs with
+`--no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false`, from `/usr/bin` like every other tool,
+four at a time.
+
+The walk opens each folder without following a symlink and checks it is the folder it saw (same device and inode)
+before reading it, reads at most 2000 entries of one folder and the first 256 bytes of a `.keepwatch-app` file (which
+must be a regular file, not a symlink), and checks the 30 s budget between entries. A path over 512 characters or with
+a control character is left out (`skipped` counts them) rather than sent. When a report has to trim the inventory to
+fit, the trimmed inventory is marked truncated and hashed as sent.
+
+The agent scans in the background every 10 minutes and sends the result with its next report. When nothing changed
+since the server last took it, it sends only the scan time and a hash; once an hour, or when the server answers
+`keepwatch-inventory: resend` (it doesn't know the hash, e.g. after its database was reset), it sends it all.
+`--print` and `--once` scan first and include it.
+
 ## On the server
 
 The server checks the bearer token against `collectors.keepwatch_agent.tokens_file` (names and SHA-256 hashes only;
@@ -292,6 +355,9 @@ already knows (any host Keepwatch shows). Usage only fills what another collecto
 host's disk and the others show as pools. Its history is kept under its own id, so it never mixes with Proxmox or
 Beszel history for the same host. A host goes `unknown` after three missed intervals and is dropped after ten, or
 as soon as its token is revoked.
+
+Inventories are kept apart from reports, in `inventory.db` in the data dir, so they survive a restart: the latest one
+per host, dropped after 30 days without a report. A hash-only inventory just confirms the stored one.
 
 ## Develop
 

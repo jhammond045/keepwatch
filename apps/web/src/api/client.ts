@@ -1,5 +1,6 @@
 import type { DemoSet } from '@keepwatch/fixtures';
 import { metricRange as demoMetricRange, security as demoSecurity } from '@keepwatch/fixtures/api';
+import { hostInventories as demoHostInventories } from '@keepwatch/fixtures/fleet';
 import type { ApiRoutes, HistoryMetric, HistoryRange, MuteInput } from '@keepwatch/shared';
 import {
   acceptDemoSuggestion,
@@ -152,6 +153,22 @@ export async function withFallback<T>(liveCall: () => Promise<T>, demoCall: () =
 }
 
 export const apiClient = {
+  /** A host's agent inventory, or null when its agent sends none. */
+  async getHostInventory(id: string): Promise<ApiRoutes['GET /api/hosts/:id/inventory'] | null> {
+    return withFallback(
+      async () => {
+        try {
+          return await fetchJson<ApiRoutes['GET /api/hosts/:id/inventory']>(
+            `/api/hosts/${encodeURIComponent(id)}/inventory`,
+          );
+        } catch (error) {
+          if (error instanceof ApiError && error.fromServer && error.status === 404) return null;
+          throw error;
+        }
+      },
+      () => demoHostInventories().find((host) => host.hostId === id) ?? null,
+    );
+  },
   getSession(): Promise<ApiRoutes['GET /api/auth/me']> {
     return withFallback(
       async () => {

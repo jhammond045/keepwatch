@@ -158,3 +158,53 @@ export interface InventoryProposal {
   revision: number;
   inventory: FleetInventory;
 }
+
+/** A systemd service or timer a keepwatch-agent reported (`inventory.units`). Never its command line or env. */
+export interface HostUnit {
+  name: string;
+  scope: 'system' | 'user';
+  /** systemd ActiveState: active, inactive, failed... */
+  state: string;
+  sub?: string;
+  /** systemd UnitFileState: enabled, disabled, static... */
+  enabled?: string;
+  workingDirectory?: string;
+  /** The program path of the first ExecStart, without arguments. */
+  exec?: string;
+  /** For a timer: the unit it starts. */
+  triggers?: string;
+}
+
+/** A git repo or `.keepwatch-app` folder a keepwatch-agent found under one of its scan roots. */
+export interface HostLocation {
+  path: string;
+  /** The scan root it was found under. */
+  root: string;
+  git: boolean;
+  /** The app id in the folder's `.keepwatch-app`. */
+  marker?: string;
+  /** The repo's oldest root commit: the same in every clone and copy. */
+  rootCommit?: string;
+  /** Canonical remote, `host/owner/name`. */
+  remote?: string;
+  branch?: string;
+  /** ISO 8601. */
+  lastCommit?: string;
+  /** Null when not checked. */
+  dirty?: boolean | null;
+}
+
+/** `GET /api/hosts/:id/inventory`: a host's latest agent inventory. */
+export interface HostInventory {
+  hostId: string;
+  /** ISO 8601: when the agent scanned, when Keepwatch took it, and when it last confirmed it unchanged. */
+  at: string;
+  receivedAt: string;
+  seen: string;
+  hash: string;
+  roots?: string[];
+  units?: HostUnit[];
+  locations?: HostLocation[];
+  truncated?: boolean;
+  skipped?: { source: 'units' | 'locations' | 'git'; reason: string }[];
+}

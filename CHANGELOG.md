@@ -12,6 +12,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `contrib/discovery`: a discovery feed producer for Linux hosts (network interfaces, Tailscale, running systemd
   services, Caddy host names, mDNS adverts).
 - `contrib/wyze`: exports the Wyze account device list for `fleet.wyze`.
+- keepwatch-agent inventory (opt-in, `inventory:` in the agent config): systemd units and timers, each Compose
+  project's folder, and the git repos and `.keepwatch-app` folders under configurable scan roots (two levels deep, at
+  most 500, same file system), with root commit, canonical remote, branch, last commit time and a dirty flag. Sent
+  every 10 minutes with a content hash; git runs only as each repo's owner. Shown on the host's new **Code** tab and
+  at `GET /api/hosts/:id/inventory`, kept in `inventory.db`.
 - Pushover notification channel. Priority follows severity; emergency alerts for `crit` are opt-in.
 - Configurable history: a `history` block sets how long one-minute samples, hourly and daily rollups, check results,
   collector runs and logs are kept. Rollups now keep each hour's and day's min and max, so spikes survive.

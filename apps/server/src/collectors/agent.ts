@@ -38,6 +38,72 @@ const address = text(64);
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const bytes = z.object({ used: count, total: count });
 const load = z.number().nonnegative().max(1_000_000);
+/** An absolute path with no `..`, newline or NUL. */
+const folder = z
+  .string()
+  .max(512)
+  .regex(/^\/[^\0\r\n]*$/)
+  .refine((value) => !value.split('/').includes('..'));
+const unitName = z
+  .string()
+  .max(204)
+  .regex(/^[\w@.:\\-]+\.(?:service|timer)$/);
+
+/** Opt-in inventory (agent `inventory:`). Only `at` and `hash` when nothing changed since the server last took it. */
+export const agentInventory = z.object({
+  at: z.iso.datetime({ offset: true }),
+  hash: z.string().regex(/^[a-f0-9]{16,64}$/),
+  roots: z.array(folder).max(32).optional(),
+  units: z
+    .array(
+      z.object({
+        name: unitName,
+        scope: z.enum(['system', 'user']),
+        state: text(20),
+        sub: text(20).optional(),
+        enabled: text(20).optional(),
+        workingDirectory: folder.optional(),
+        exec: folder.optional(),
+        triggers: unitName.optional(),
+      }),
+    )
+    .max(400)
+    .optional(),
+  locations: z
+    .array(
+      z.object({
+        path: folder,
+        root: folder,
+        git: z.boolean(),
+        marker: z
+          .string()
+          .regex(/^[\w.:@/-]{1,180}$/)
+          .refine((value) => !value.split('/').includes('..'))
+          .optional(),
+        rootCommit: z
+          .string()
+          .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/)
+          .optional(),
+        remote: z
+          .string()
+          .max(200)
+          .regex(/^[\w.-]+(?:\/[\w.@~+-]+)+$/)
+          .optional(),
+        branch: text(120).optional(),
+        lastCommit: z.iso.datetime({ offset: true }).optional(),
+        /** Null: not checked (the agent never runs `git status` as root). */
+        dirty: z.boolean().nullable().optional(),
+      }),
+    )
+    .max(500)
+    .optional(),
+  truncated: z.boolean().optional(),
+  skipped: z
+    .array(z.object({ source: z.enum(['units', 'locations', 'git']), reason: text(120) }))
+    .max(10)
+    .optional(),
+});
+export type AgentInventory = z.infer<typeof agentInventory>;
 
 export const agentReport = z.object({
   hostId: agentHostId,
@@ -70,6 +136,7 @@ export const agentReport = z.object({
         composeService: text(128)
           .regex(/^[a-zA-Z0-9_.-]+$/)
           .optional(),
+        composeDir: folder.optional(),
         state: text(20),
         ports: z.array(z.object({ port, protocol, ip: address.optional() })).max(100),
       }),
@@ -162,9 +229,20 @@ export const agentReport = z.object({
     )
     .max(10)
     .optional(),
+  inventory: agentInventory.optional(),
 });
 
 export type AgentReport = z.infer<typeof agentReport>;
+
+/**
+ * Where inventories go (`InventoryStore.recordHostInventory`). `unknown`: a hash-only inventory whose hash isn't the
+ * stored one, so the agent is asked to send it whole.
+ */
+export type InventorySink = (
+  hostId: string,
+  inventory: AgentInventory,
+  now: number,
+) => 'stored' | 'unchanged' | 'unknown';
 
 interface Entry {
   report: AgentReport;
@@ -184,8 +262,11 @@ export class AgentInbox {
   private readonly attempts = new Map<string, number>();
   private readonly inFlight = new Set<string>();
 
-  /** `minGapMs`: half the server's agent interval. */
-  constructor(private readonly minGapMs = 15_000) {}
+  /** `minGapMs`: half the server's agent interval. `inventory` keeps each host's inventory (it isn't kept here). */
+  constructor(
+    private readonly minGapMs = 15_000,
+    private readonly inventory?: InventorySink,
+  ) {}
 
   /** Rate check, then a per-host and a global slot. Call the returned `release` when the request is done. */
   admit(hostId: string, now: number): { release: () => void } | Refusal {
@@ -201,9 +282,19 @@ export class AgentInbox {
     return { release: () => this.inFlight.delete(hostId) };
   }
 
-  /** Stores a parsed report for the token's host (`hostId`), whatever the report says. */
-  accept(hostId: string, report: AgentReport, now = Date.now()) {
-    this.entries.set(hostId, { report: { ...report, hostId }, receivedAt: now, logs: report.journal });
+  /**
+   * Stores a parsed report for the token's host (`hostId`), whatever the report says. Its inventory goes to the
+   * sink; the answer says whether the agent should send it whole next time.
+   */
+  accept(hostId: string, report: AgentReport, now = Date.now()): { resend: boolean } {
+    const { inventory, ...rest } = report;
+    this.entries.set(hostId, { report: { ...rest, hostId }, receivedAt: now, logs: report.journal });
+    if (!inventory || !this.inventory) return { resend: false };
+    try {
+      return { resend: this.inventory(hostId, inventory, now) === 'unknown' };
+    } catch {
+      return { resend: false };
+    }
   }
 
   /** Forgets hosts whose token is gone (`enrolled`, when known) or that missed ten of their intervals. */
@@ -263,8 +354,8 @@ export async function handleAgentReport(
     const report = agentReport.safeParse(value);
     if (!report.success) return reply(400, { error: 'Invalid report' });
     if (report.data.hostId !== hostId) return reply(403, { error: 'Token is for another host' });
-    options.inbox.accept(hostId, report.data, now);
-    return reply(204);
+    const { resend } = options.inbox.accept(hostId, report.data, now);
+    return reply(204, undefined, resend ? { 'keepwatch-inventory': 'resend' } : undefined);
   } finally {
     slot.release();
   }
@@ -322,6 +413,7 @@ function services(report: AgentReport): ServiceSummary[] {
       image: c.image,
       composeProject: c.composeProject,
       composeService: c.composeService,
+      composeDir: c.composeDir,
       state: containerState[c.state.toLowerCase()] ?? 'unknown',
       ports: bindings(c.ports),
       source: 'agent',
