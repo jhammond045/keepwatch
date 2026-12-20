@@ -2,7 +2,7 @@
  * Fleet map inventory: the schema every revision, import and seed file must pass, plus the reference checks zod
  * can't express (unique IDs, known hosts, no uplink cycles today or in the plan).
  */
-import type { FleetInventory, FleetWorkload } from '@keepwatch/shared';
+import { type FleetInventory, type FleetWorkload, UNIT_USER } from '@keepwatch/shared';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { readBoundedFile } from './files';
@@ -48,10 +48,7 @@ const component = z
     name: label.optional(),
     path: folder.optional(),
     /** A unit's user (see FleetComponent): a plain login name. */
-    user: z
-      .string()
-      .regex(/^[a-z_][a-z0-9_-]{0,31}$/)
-      .optional(),
+    user: z.string().regex(UNIT_USER).optional(),
   })
   .refine((c) => (c.kind === 'deploy' || c.kind === 'data' ? c.path : c.name), 'Name the component, or give its folder')
   .refine((c) => !c.user || c.kind === 'unit', 'Only a unit has a user');

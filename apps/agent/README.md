@@ -311,8 +311,11 @@ Many apps run as systemd **user** units of a lingering user (`loginctl enable-li
 doesn't see by default. `user_units` adds them:
 
 - `false` (the default): system units only.
-- `lingering`: every user with a file in `/var/lib/systemd/linger/`.
+- `lingering`: every user with a file in `/var/lib/systemd/linger/`, except root.
 - a list of login names, such as `[dev, deploy]` (lower-case letters, digits, `_` and `-`, up to 32 characters).
+
+Root's own user units (`root`, or any user with uid 0) are read only when the list names that user: `lingering` leaves
+root out even when root lingers, since root's services belong in system units.
 
 For each user, the root agent checks that `/etc/passwd` lists them and that their manager runs (`/run/user/<uid>`
 is a folder they own), then runs `systemctl --machine=<user>@ --user list-units …` and `show …` with the same

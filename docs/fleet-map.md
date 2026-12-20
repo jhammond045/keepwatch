@@ -129,7 +129,7 @@ applications:
   second collector's host ID; an ID belongs to one device only.
 - **Applications.** Each has a unique `id`, a `name` and a `host` (its home). Set `project` to follow a Compose
   project on that host (keepwatch-agent reports it), `exclude` for exceptions and `services` for other members by
-  name. `dependsOn` lists the application IDs it needs. An existing Keepwatch app matches by ID or by name; `appId`
+  name: containers, and units as [components](apps.md#user-units) name them (`user/<user>/<unit>` for a user's). `dependsOn` lists the application IDs it needs. An existing Keepwatch app matches by ID or by name; `appId`
   picks one explicitly and `url` overrides its address. An app can span hosts: `deployments` lists where it runs
   (units, containers, Compose projects, deploy and data folders on any host, plus its endpoints), and `code` links its
   repos and T3 Code projects. `aliases` and `description` help search. See [Apps](apps.md).

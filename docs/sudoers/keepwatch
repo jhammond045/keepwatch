@@ -20,13 +20,22 @@
 # Restart a service: one line per unit in `units`.
 keepwatch ALL=(root) NOPASSWD: /usr/bin/systemctl --no-pager restart -- nginx.service
 
-# Restart another user's service (`unit_user: alice`, `user_units`): show, restart and check, per unit. The second
-# `show` is the read-only check after a timeout or a lost connection.
+# Restart another user's service: show, restart and check, per unit. The second `show` is the read-only check after
+# a timeout or a lost connection. These lines serve a plain entry with `unit_user: alice` (`user_units:
+# [syncthing.service]`) and an entry that names its user (`user_units: [user/alice/syncthing.service]`) alike: both
+# run the same commands. Copy the block for each user and unit, changing `alice@` and the unit name.
 keepwatch ALL=(root) NOPASSWD: \
   /usr/bin/systemctl --no-pager --machine\=alice@ --user show --property\=LoadState --value -- syncthing.service, \
   /usr/bin/systemctl --no-pager --machine\=alice@ --user show --property\=ActiveState\,SubState\,Job -- syncthing.service, \
   /usr/bin/systemctl --no-pager --machine\=alice@ --user restart -- syncthing.service, \
   /usr/bin/systemctl --no-pager --machine\=alice@ --user is-active -- syncthing.service
+
+# The same for a second user's unit on the same host (`user_units: [user/bob/notes.service]`).
+keepwatch ALL=(root) NOPASSWD: \
+  /usr/bin/systemctl --no-pager --machine\=bob@ --user show --property\=LoadState --value -- notes.service, \
+  /usr/bin/systemctl --no-pager --machine\=bob@ --user show --property\=ActiveState\,SubState\,Job -- notes.service, \
+  /usr/bin/systemctl --no-pager --machine\=bob@ --user restart -- notes.service, \
+  /usr/bin/systemctl --no-pager --machine\=bob@ --user is-active -- notes.service
 
 # Shrink the journal: read its size, and vacuum to one of the fixed sizes in a transient unit, so systemd can tell
 # when every process of it has exited. Checking that unit (`systemctl show`) needs no line here.

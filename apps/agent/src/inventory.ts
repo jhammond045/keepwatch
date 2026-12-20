@@ -273,7 +273,8 @@ async function readScope(run: Run, user: boolean, max: number, machine?: string)
 
 /**
  * System units, then user units. As a user, its own. As root, those of `users` (every lingering user, or a list),
- * each through `systemctl --machine=<user>@ --user`, only for a user passwd lists whose manager runs. At most
+ * each through `systemctl --machine=<user>@ --user`, only for a user passwd lists whose manager runs. Root's own user
+ * units (uid 0) only when `users` lists it by name: a lingering root is left out. At most
  * `limits.userUnits` per user and `limits.units` in all, system units first.
  */
 export async function readUnits(run: Run, scope: boolean | UnitScope): Promise<UnitRead> {
@@ -299,7 +300,8 @@ export async function readUnits(run: Run, scope: boolean | UnitScope): Promise<U
               return [];
             })
           )
-            .filter((name) => userName.test(name))
+            // Root's own manager (uid 0, whatever its name) only when the list names it: lingering leaves it out.
+            .filter((name) => userName.test(name) && name !== 'root' && opts.uids?.get(name) !== 0)
             .sort()
         : opts.users;
     let unknown = 0;

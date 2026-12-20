@@ -115,7 +115,7 @@ What can run on an SSH host:
 
 | Runbook | Runs | Rollback |
 | --- | --- | --- |
-| Restart a service | `systemctl --no-pager restart -- <unit>` for a unit in `units` or `user_units`, then `systemctl --no-pager is-active`. | None: a restart can't be undone. |
+| Restart a service | `systemctl --no-pager restart -- <unit>` for a unit in `units` or `user_units`, then `systemctl --no-pager is-active`. Another user's unit (`unit_user`, or a `user_units` entry `user/<user>/<unit>`) runs as root with `--machine=<user>@ --user` added; the plan names whose unit it is. | None: a restart can't be undone. |
 | Shrink the journal | `journalctl --no-pager --vacuum-size=<100M, 250M, 500M or 1G>` in a transient unit (`systemd-run --unit=keepwatch-journal-vacuum.service --collect --wait`, stopped by systemd after 4 minutes), then `journalctl --no-pager --disk-usage`. After an unknown result the host is free again only once systemd reports that unit gone or stopped: systemd tracks all of its processes by cgroup, so this holds with `hidepid` on `/proc` and whatever became of `sudo` or `timeout`. | None: old logs are deleted. |
 | Restart a container | With `docker: true`: only a running container reported there by `keepwatch-agent` or the Docker or Beszel collector. The plan records its full ID; immediately before the restart, the run checks it is still that container and running, then `docker restart -- <id>` and `docker inspect`. A container found stopped is refused. The check and the restart are separate commands, so if something else stops the container in between, the restart starts it again. | None. |
 
@@ -133,6 +133,28 @@ sudo visudo -cf keepwatch-docker && sudo install -m 0440 keepwatch-docker /etc/s
 The sample [`docs/sudoers/keepwatch`](sudoers/keepwatch) has one exact line per command, each `systemctl` and
 `journalctl` with `--no-pager`, so no pager (a shell escape as root) can start. Keep only what you use. It is plain
 sudoers syntax and works with upstream sudo and with sudo-rs, the default on Ubuntu 26.04.
+
+Another user's user units take four lines per unit, the same whether the user comes from `unit_user` or from the
+entry. With this host config:
+
+```yaml
+- host_id: web1
+  ssh: keepwatch@web1
+  unit_user: alice
+  user_units: [syncthing.service, user/bob/notes.service]
+```
+
+the plan for bob's unit shows `Restart notes.service (user bob)` and runs
+`sudo -n systemctl --no-pager --machine=bob@ --user restart -- notes.service`, which this line allows (with the
+`show` and `is-active` lines next to it in the sample):
+
+```sudoers
+keepwatch ALL=(root) NOPASSWD: /usr/bin/systemctl --no-pager --machine\=bob@ --user restart -- notes.service
+```
+
+The user name must be a plain login name (lower-case letters, digits, `_` and `-`, as the agent requires), so it
+can't carry sudoers or shell syntax. An entry that names a user always runs as root through `--machine`, even when it
+names the SSH user: list the SSH user's own units plainly, with no `unit_user`, to run them without sudo.
 
 Restarting containers needs the second file, [`docs/sudoers/keepwatch-docker`](sudoers/keepwatch-docker). Its lines
 are sudoers regular expressions, which need upstream sudo (sudo.ws) 1.9.10 or later: Debian 12 or 13, Ubuntu 24.04,

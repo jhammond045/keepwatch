@@ -52,8 +52,8 @@ deployment that already runs on their host. The app's launcher URLs become endpo
 
 ### User units
 
-A unit component is a system unit unless it says it is a user unit, the way `services` and the restart runbook
-write them:
+A unit component is a system unit unless it says it is a user unit, the way an app's `services` list and the
+restart runbook's `user_units` write them too:
 
 ```yaml
 components:
@@ -65,7 +65,10 @@ components:
 
 A user unit matches only a user unit on that host, of the user it names. A plain name matches the system unit of
 that name, else any user's. Units found by folder or by name include user units too, and `exclude` takes
-`user/<name>` and `user/<user>/<name>`. The app page shows a `user: deploy` badge next to a user unit, as the host's
+`user/<name>` and `user/<user>/<name>`. In the legacy `services` list (on the app's `host`) the same forms name
+units: `user/deploy/status-feed-digest.timer` is deploy's unit and only deploy's; a plain name is the system unit,
+else any user's, and still names a container of that name too. A plain name that is no unit there is left to the
+containers; a user unit that isn't there shows as missing or unknown, as a component would. The app page shows a `user: deploy` badge next to a user unit, as the host's
 **Code** tab does. User units show up once the host's agent reads them (`inventory.user_units` for a root agent,
 see the [agent README](../apps/agent/README.md#user-units)). A user unit is `missing` only when the agent read that
 user's units in full (any user's, for one that names nobody); otherwise its state is unknown. An older agent

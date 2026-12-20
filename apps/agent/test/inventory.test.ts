@@ -709,6 +709,39 @@ test('passwd names: plain login names only, first entry wins', () => {
   ]);
 });
 
+test("as root, root's own user units only when the list names root: lingering leaves them out", async () => {
+  const calls: string[][] = [];
+  const run = fakeRun(
+    {
+      'systemctl list-units': done(''),
+      'systemctl --machine=dev@ --user list-units': done('a.service loaded active running A\n'),
+      'systemctl --machine=dev@ --user show': done(userShow('a.service', '/home/dev/a')),
+      'systemctl --machine=root@ --user list-units': done('r.service loaded active running R\n'),
+      'systemctl --machine=root@ --user show': done(userShow('r.service', '/root/r')),
+      'systemctl --machine=toor@ --user list-units': done('t.service loaded active running T\n'),
+      'systemctl --machine=toor@ --user show': done(userShow('t.service', '/root/t')),
+    },
+    calls,
+  );
+  const uids = new Map([
+    ['root', 0],
+    ['toor', 0],
+    ['dev', 1000],
+  ]);
+  const fs = users(['root', 'toor', 'dev'], [0, 1000]);
+  const lingering = await readUnits(run, { root: true, users: 'lingering', uids, fs });
+  expect(lingering.units.map((u) => u.user)).toEqual(['dev']);
+  expect(lingering.unitUsers).toEqual(['dev']);
+  expect(lingering.skipped).toEqual([]);
+  expect(calls.some((c) => c[1] === '--machine=root@' || c[1] === '--machine=toor@')).toBe(false);
+  const listed = await readUnits(run, { root: true, users: ['root', 'dev'], uids, fs });
+  expect(listed.units.map((u) => [u.user, u.name])).toEqual([
+    ['dev', 'a.service'],
+    ['root', 'r.service'],
+  ]);
+  expect(listed.unitUsers).toEqual(['dev', 'root']);
+});
+
 test('lingering users: the files in the linger folder; a runtime folder counts only when its user owns it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'kw-linger-'));
   try {

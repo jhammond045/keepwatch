@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The unit reference forms (`user/<user>/<unit>`, `user/<unit>`, a plain name) work everywhere a unit is named: an
+  application's `services` list now names units too (a user unit matches only that user's), and an
+  `actions.ssh.hosts[].user_units` entry may be `user/<user>/<unit>`, restarted as root with
+  `systemctl --machine=<user>@ --user` (needs `sudo: true`; plain entries stay `unit_user`'s, word for word as
+  before). Choices and plan steps say whose user unit it is (`syncthing.service (user alice)`).
 - Not in git: T3 Code projects and apps' source code whose folder isn't a git repo or has no remote, from what the
   agents and T3 Code report (never deploy or data folders), at `GET /api/code/unversioned`, on the App map
   (**Not in git**) and each host's Code tab, and over MCP `code.unversioned` (read, on by default), with one info
@@ -14,7 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   (with Ignore and Restore buttons) keeps folders meant to stay out of git off the list.
 - Agent `inventory.user_units` (`lingering` or a list of users): a root agent also reads lingering users' systemd
   user units through `systemctl --machine=<user>@ --user`, only for users passwd lists whose manager runs (others are
-  counted as skipped); at most 32 users and 100 units each. Units carry their `user`, and the inventory says whose
+  counted as skipped); at most 32 users and 100 units each. Root's own user units only when the list names root:
+  `lingering` leaves root out. Units carry their `user`, and the inventory says whose
   were read. App unit components take `user: <name>` or `user/<name>` / `user/<user>/<name>`; a user unit matches only
   user units, and the app page and host Code tab show the user. Older agents and servers keep working with either side.
 - MCP `apps.where`: where an app lives, for agents: code copies with links to open them (T3 Code, editor, SSH),

@@ -343,8 +343,8 @@ and `user@host` for the same machine can't be told apart.
 | `ssh` | string | required | `user@host` or a `~/.ssh/config` alias. |
 | `sudo` | bool | `true` | Run root commands as `sudo -n <exact command>`. Off: the SSH user must already be allowed to run them. |
 | `units` | list | `[]` | System units it may restart, with their type: `nginx.service`. |
-| `user_units` | list | `[]` | `systemctl --user` units it may restart. |
-| `unit_user` | string | the SSH user | Whose user units those are. Another user needs `sudo: true` (`systemctl --machine=<user>@ --user`). |
+| `user_units` | list | `[]` | `systemctl --user` units it may restart: `syncthing.service` (`unit_user`'s), or `user/<user>/<unit>` for a given user's, restarted as root with `systemctl --machine=<user>@ --user` (needs `sudo: true`). |
+| `unit_user` | string | the SSH user | Whose plain `user_units` entries those are. Another user needs `sudo: true` (`systemctl --machine=<user>@ --user`). |
 | `docker` | bool | `false` | May restart running Docker containers reported on this host by `keepwatch-agent` or the Docker or Beszel collector. |
 | `identity_file` | path | `actions.ssh.identity_file` | This host's own key. |
 | `known_hosts_file` | path | `actions.ssh.known_hosts_file` | This host's own known_hosts file. |

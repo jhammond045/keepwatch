@@ -57,9 +57,18 @@ export interface UnitRef {
   user?: string;
 }
 
-/** `user/<unit>` and `user/<user>/<unit>` (unit names never hold a `/`), plus a component's `user` field. */
+/** A local login name, as the agent, components and `actions.ssh` accept it (useradd's default rule). */
+export const UNIT_USER = /^[a-z_][a-z0-9_-]{0,31}$/;
+const UNIT_REF = new RegExp(`^user/(?:(${UNIT_USER.source.slice(1, -1)})/)?([^/]+)$`);
+
+/**
+ * How every place that names a unit reads it (components, `exclude`, an app's `services`, the SSH restart runbook):
+ * `user/<unit>` (a user unit), `user/<user>/<unit>` (that user's), or a plain name. Unit names never hold a `/`; a
+ * user name that isn't a plain login name leaves the whole text a plain name, which matches no unit. `user` is a
+ * component's `user` field.
+ */
 export function parseUnitRef(name: string, user?: string): UnitRef {
-  const match = /^user\/(?:([^/]+)\/)?([^/]+)$/.exec(name);
+  const match = UNIT_REF.exec(name);
   if (match) return { name: match[2] as string, scope: 'user', user: user ?? match[1] };
   return user ? { name, scope: 'user', user } : { name };
 }

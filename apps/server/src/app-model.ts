@@ -488,16 +488,26 @@ const unitKey = (hostId: string, u: { name: string; scope?: 'system' | 'user'; u
 
 /**
  * Units and containers that belong to the app without being written in it: running from one of its code folders
- * (or deploy and data folders), or named after it. Plus the legacy single-host `project` and `services`. What the app
- * excludes is left out first; a name several apps answer to equally joins none of them (see `nameOwner`).
+ * (or deploy and data folders), or named after it. Plus the legacy single-host `project` and `services` (containers
+ * and units). What the app excludes is left out first; a name several apps answer to equally joins none of them
+ * (see `nameOwner`).
  */
 function matched(
   app: FleetApplication,
   folders: { hostId: string; path: string }[],
   rt: Runtime,
-  applications: FleetApplication[],
+  input: AppModelInput,
 ): AppComponentView[] {
+  const applications = input.inventory.applications;
   const out: AppComponentView[] = [];
+  // The legacy `services` list names units too, as components do (`user/<user>/<unit>`, `user/<unit>`, plain), on
+  // the app's host. A user unit always shows (missing, or unknown, when absent); a plain name only when a unit has it,
+  // since it may as well name a container.
+  for (const name of app.services) {
+    const ref = parseUnitRef(name);
+    if (ref.scope !== 'user' && !findUnit(rt.units, app.host, ref)) continue;
+    out.push(componentView({ kind: 'unit', host: app.host, name }, rt, input, 'authored'));
+  }
   for (const u of rt.units) {
     if (excludes(app, ...unitAliases(u))) continue;
     const byPath = folders.some(
@@ -603,7 +613,7 @@ export function resolveApps(input: AppModelInput, store: AppStateStore): AppMode
         add(deployments[i] as AppDeploymentView, view);
       }
     });
-    for (const c of matched(app, folders, rt, input.inventory.applications)) {
+    for (const c of matched(app, folders, rt, input)) {
       if (seen.has(componentId(c))) continue;
       seen.add(componentId(c));
       const target =

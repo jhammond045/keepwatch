@@ -2,14 +2,15 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type {
-  FleetApplication,
-  FleetAppsState,
-  FleetAppView,
-  HostInventory,
-  HostLocation,
-  ServiceSummary,
-  T3Project,
+import {
+  type FleetApplication,
+  type FleetAppsState,
+  type FleetAppView,
+  type HostInventory,
+  type HostLocation,
+  parseUnitRef,
+  type ServiceSummary,
+  type T3Project,
 } from '@keepwatch/shared';
 import { createApi } from '../src/api';
 import { type AppModelInput, linkKey, MemoryAppState, missingAfterMs, movedForMs, resolveApps } from '../src/app-model';
@@ -559,6 +560,73 @@ test('user units: a user unit matches only user units, of the user it names; a p
   ]);
   // The same unit authored twice (by `user/` and by plain name) is one claim; every pack.service is claimed.
   expect(result.unattributed[0]?.units).toEqual([]);
+});
+
+test('parseUnitRef: user/<user>/<unit>, user/<unit> and a plain name; a bad user name leaves a plain name', () => {
+  expect(parseUnitRef('nginx.service')).toEqual({ name: 'nginx.service' });
+  expect(parseUnitRef('pack')).toEqual({ name: 'pack' });
+  expect(parseUnitRef('user/pack.service')).toEqual({ name: 'pack.service', scope: 'user', user: undefined });
+  expect(parseUnitRef('user/dev/pack.service')).toEqual({ name: 'pack.service', scope: 'user', user: 'dev' });
+  expect(parseUnitRef('user/_svc-1/pack')).toEqual({ name: 'pack', scope: 'user', user: '_svc-1' });
+  // A component's `user` field wins over a user written in the name, and makes a plain name a user unit.
+  expect(parseUnitRef('pack.service', 'ops')).toEqual({ name: 'pack.service', scope: 'user', user: 'ops' });
+  expect(parseUnitRef('user/dev/pack.service', 'ops')).toEqual({ name: 'pack.service', scope: 'user', user: 'ops' });
+  // Not the user form: these stay whole plain names, which no unit is called (unit names never hold a `/`).
+  for (const name of [
+    'user/Dev/pack.service',
+    'user/a;id/pack.service',
+    'user/dev ops/pack.service',
+    `user/${'a'.repeat(33)}/pack.service`,
+    'user/dev/ops/pack.service',
+    'user//pack.service',
+    'user/',
+    'users/pack.service',
+  ])
+    expect(parseUnitRef(name)).toEqual({ name });
+});
+
+test("an app's services list names units as components do: user/<user>/<unit> matches only that user's", () => {
+  const store = new MemoryAppState();
+  const units: HostInventory['units'] = [
+    { name: 'pack.service', scope: 'system', state: 'failed' },
+    { name: 'pack.service', scope: 'user', user: 'dev', state: 'active' },
+    { name: 'pack.service', scope: 'user', user: 'ops', state: 'inactive' },
+    { name: 'ocr.timer', scope: 'user', user: 'dev', state: 'active' },
+  ];
+  const hosts = [
+    host('alpha', [], { units, unitUsers: ['dev', 'ops'] }),
+    host('beta', [], { units: [{ name: 'pack.service', scope: 'user', user: 'ops', state: 'active' }] }),
+  ];
+  const services: ServiceSummary[] = [
+    { id: 'alpha:web', hostId: 'alpha', name: 'web', state: 'running', ports: [], source: 'agent' },
+  ];
+  const view = (list: string[], extra: Partial<FleetApplication> = {}) => {
+    const shop = app({ services: list, ...extra });
+    const result = resolveApps(input({ inventory: { devices: [], applications: [shop] }, hosts, services }), store);
+    return {
+      shown: only(result).deployments.flatMap((d) =>
+        d.hosts.flatMap((h) => h.components.map((c) => [c.kind, h.hostId, c.name, c.user, c.state, c.match])),
+      ),
+      unattributed: result.unattributed.find((u) => u.hostId === 'alpha')?.units,
+    };
+  };
+  const ops = view(['user/ops/pack.service']);
+  expect(ops.shown).toEqual([['unit', 'alpha', 'pack.service', 'ops', 'inactive', 'authored']]);
+  // Only ops's unit is claimed: the system unit and dev's stay unattributed.
+  expect(ops.unattributed).toEqual(['pack.service', 'user/dev/pack.service', 'user/dev/ocr.timer']);
+  expect(view(['user/pack.service']).shown).toEqual([['unit', 'alpha', 'pack.service', 'dev', 'active', 'authored']]);
+  // A plain name: the system unit first; a container name still names the container.
+  expect(view(['pack', 'web']).shown).toEqual([
+    ['unit', 'alpha', 'pack.service', undefined, 'failed', 'authored'],
+    ['container', 'alpha', 'web', undefined, 'running', 'authored'],
+  ]);
+  // A user unit that isn't there: missing when that user's units were read in full, else unknown.
+  expect(view(['user/ops/gone.service', 'user/stranger/gone.service', 'gone']).shown).toEqual([
+    ['unit', 'alpha', 'gone.service', 'ops', 'missing', 'authored'],
+    ['unit', 'alpha', 'gone.service', 'stranger', undefined, 'authored'],
+  ]);
+  // Listed by name, it joins even when exclude names it; and only on the app's own host.
+  expect(view(['user/ops/pack.service'], { exclude: ['user/ops/pack.service'] }).shown).toEqual(ops.shown);
 });
 
 test('user units from older agents (no user, no unitUsers) still match, and are never missing', () => {
