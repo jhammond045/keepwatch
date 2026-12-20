@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createCipheriv, createDecipheriv, createHash, generateKeyPairSync } from 'node:crypto';
-import type { PortForward } from '@keepwatch/shared';
+import type { FleetObservation, PortForward } from '@keepwatch/shared';
 import {
   aesDecrypt,
   aesEncrypt,
@@ -12,6 +12,7 @@ import {
 } from '../src/collectors/deco-api';
 import { type Fetch, readCapped } from '../src/collectors/http';
 import {
+  associateClients,
   decodeName,
   parseClients,
   parseDevices,
@@ -96,7 +97,13 @@ const SEQ = 373_690_649;
 type Call = { form: string; operation?: string; params?: unknown };
 
 /** A fake Deco that speaks the local API: RSA/AES login, signed and encrypted reads, sysauth cookie and stok. */
-function deco(options: { reply?: (form: string) => unknown; loginCode?: number | string; password?: string } = {}) {
+function deco(
+  options: {
+    reply?: (form: string, params?: Record<string, unknown>) => unknown;
+    loginCode?: number | string;
+    password?: string;
+  } = {},
+) {
   const calls: Call[] = [];
   let session: { key: string; iv: string; stok: string; cookie: string } | undefined;
   const password = options.password ?? SECRET;
@@ -158,7 +165,7 @@ function deco(options: { reply?: (form: string) => unknown; loginCode?: number |
         data: fakeEncrypt(JSON.stringify({ error_code: 0 }), { key: '0'.repeat(16), iv: '0'.repeat(16) }),
       });
     }
-    const result = options.reply ? options.reply(form) : recorded[form];
+    const result = options.reply ? options.reply(form, request.params) : recorded[form];
     const answer = result === undefined ? { error_code: -1 } : (result as object);
     const envelope = 'error_code' in answer ? answer : { error_code: 0, result: answer };
     return Response.json({ data: fakeEncrypt(JSON.stringify(envelope), session) });
@@ -601,4 +608,89 @@ test('the Deco client closes the connection of an answer it will not read', asyn
       await server.stop();
     }
   }
+});
+
+test('node reports associate only unambiguous online wireless clients', () => {
+  const clients = Array.from({ length: 4 }, (_, i) => ({ mac: String(i), wired: i === 1, online: i !== 2 }));
+  const reports = new Map([
+    ['a', clients],
+    ['b', clients.slice(3)],
+  ]);
+  expect(associateClients(clients, reports).map((c) => c.ap)).toEqual(['a', undefined, undefined, undefined]);
+  expect(associateClients(clients, new Map([['b', clients]]))[0]?.ap).toBe('b');
+  // A missing node report voids every association: the client could be on that node.
+  expect(associateClients(clients, new Map([['b', clients]]), false).map((c) => c.ap)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
+test('a failed node report gives no access points, and a failed fleet map write keeps the router collection', async () => {
+  const clients = recorded['admin/client?form=client_list']?.client_list as Record<string, unknown>[];
+  const laptop = clients.find((c) => c.wire_type === 'wireless' && c.online);
+  const fake = deco({
+    reply: (form, params) => {
+      if (!form.includes('client_list') || params?.device_mac === 'default') return recorded[form];
+      // The satellite's report fails; the main unit reports the laptop as its own.
+      if (params?.device_mac === '02-00-5E-10-00-02') return { error_code: -1 };
+      return { client_list: [laptop] };
+    },
+  });
+  const seen: FleetObservation[][] = [];
+  const polls: number[] = [];
+  const result = await tplinkCollector(config(), {
+    fetcher: fake.fetcher,
+    observe: (items, polled) => {
+      seen.push(items);
+      polls.push(polled);
+    },
+  }).run(ctx(start));
+  expect(polls).toEqual([start.getTime()]);
+  expect((seen[0] ?? []).filter((o) => o.id.startsWith('lan:') && o.via)).toEqual([]);
+  const failing = await tplinkCollector(config(), {
+    fetcher: deco().fetcher,
+    observe: () => {
+      throw Error('database is locked');
+    },
+  }).run(ctx(start));
+  expect(result.hosts?.length).toBeGreaterThan(0);
+  expect(failing.hosts?.length).toBe(result.hosts?.length);
+});
+
+test('with the fleet map, reads each online node and reports clients with their access point', async () => {
+  const clients = recorded['admin/client?form=client_list']?.client_list as Record<string, unknown>[];
+  const laptop = clients.find((c) => c.wire_type === 'wireless' && c.online);
+  const fake = deco({
+    reply: (form, params) => {
+      if (!form.includes('client_list') || params?.device_mac === 'default') return recorded[form];
+      // The satellite reports the laptop; the main unit reports only its wired client.
+      return { client_list: params?.device_mac === '02-00-5E-10-00-02' ? [laptop] : [clients[0]] };
+    },
+  });
+  const seen: FleetObservation[][] = [];
+  await tplinkCollector(config(), { fetcher: fake.fetcher, observe: (items) => seen.push(items) }).run(ctx(start));
+  // The offline node is not asked.
+  expect(
+    fake.calls
+      .filter((c) => c.form.includes('client_list'))
+      .map((c) => (c.params as { device_mac?: string } | undefined)?.device_mac),
+  ).toEqual(['default', '02-00-5E-10-00-01', '02-00-5E-10-00-02']);
+  const items = seen[0] ?? [];
+  expect(items.find((o) => o.id === 'lan:02:00:00:00:00:02')).toMatchObject({
+    source: 'Deco',
+    medium: 'Wi-Fi',
+    via: 'deco:02005e100002',
+    expires: start.getTime() + 2 * 600_000,
+  });
+  expect(items.find((o) => o.id === 'lan:02:00:00:00:00:01')).toMatchObject({ medium: 'Ethernet', via: undefined });
+  expect(items.some((o) => o.id === 'lan:02:00:00:00:00:05')).toBe(false);
+  expect(items.find((o) => o.id === 'deco:02005e100003')).toMatchObject({ via: 'deco:02005e100002' });
+});
+
+test('without the fleet map, the collector makes no per-node reads', async () => {
+  const fake = deco();
+  await tplinkCollector(config(), { fetcher: fake.fetcher }).run(ctx(start));
+  expect(fake.calls.filter((c) => c.form.includes('client_list'))).toHaveLength(1);
 });

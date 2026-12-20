@@ -14,7 +14,7 @@
  */
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
-import type { HostDetail, PortForward, SecurityEvent, TopologyEdge } from '@keepwatch/shared';
+import type { FleetObservation, HostDetail, PortForward, SecurityEvent, TopologyEdge } from '@keepwatch/shared';
 import { z } from 'zod';
 import { type Config, readSecret } from '../config';
 import { EVENT_DAYS } from '../network';
@@ -150,9 +150,30 @@ export function parseWan(data: RecordData) {
   return { wanIp: ipv4(info.ip), lanIp: ipv4(obj(obj(data.lan).ip_info).ip) };
 }
 
+/**
+ * Which Deco node each online wireless client is associated with. Per-node reads can overlap during roaming, or return
+ * the entire mesh on older firmware: a client two nodes both report gets no access point rather than a guess. When
+ * any online node's report is missing (`complete` false), nobody gets one: the client could be on that node.
+ */
+export function associateClients(clients: LanDevice[], reports: Map<string, LanDevice[]>, complete = true) {
+  const access = new Map<string, string | undefined>();
+  const all = new Map(clients.map((c) => [c.mac, c]));
+  for (const [node, rows] of reports)
+    for (const c of rows) {
+      if (!c.online || c.wired) continue;
+      if (!all.has(c.mac)) all.set(c.mac, c);
+      if (access.has(c.mac) && access.get(c.mac) !== node) access.set(c.mac, undefined);
+      else access.set(c.mac, node);
+    }
+  return [...all.values()].map((c) => ({
+    ...c,
+    ap: complete && c.online && !c.wired ? access.get(c.mac) : undefined,
+  }));
+}
+
 interface RouterRead {
   nodes: DecoNode[];
-  clients: LanDevice[];
+  clients: (LanDevice & { ap?: string })[];
   wanIp?: string;
   lanIp?: string;
   cpuPct?: number;
@@ -163,6 +184,7 @@ async function readRouter(
   login: DecoCredentials,
   fetcher: Fetch,
   signal: AbortSignal,
+  inventory: boolean,
 ): Promise<RouterRead> {
   const client = new DecoClient({
     url: config.url,
@@ -181,10 +203,30 @@ async function readRouter(
       return {};
     });
     const clients = parseClients(await client.read('admin/client?form=client_list', { device_mac: 'default' }));
+    const reports = new Map<string, LanDevice[]>();
+    let complete = true;
+    if (inventory)
+      for (const node of nodes) {
+        if (!node.online) continue;
+        if (signal.aborted) {
+          complete = false;
+          break;
+        }
+        try {
+          const data = await client.read('admin/client?form=client_list', {
+            device_mac: node.mac.replaceAll(':', '-'),
+          });
+          reports.set(node.mac, parseClients(data));
+        } catch (error) {
+          // A missing node report must not discard the main router snapshot, but it voids this poll's associations.
+          complete = false;
+          if (error instanceof DecoSessionError || signal.aborted) break;
+        }
+      }
     const usage = num(cpu.cpu_usage);
     return {
       nodes,
-      clients,
+      clients: associateClients(clients, reports, complete),
       ...wan,
       cpuPct: usage !== undefined && usage >= 0 && usage <= 1 ? Math.round(usage * 100) : undefined,
     };
@@ -246,7 +288,7 @@ function hostsFor(read: RouterRead, url: string) {
       via: 'Deco mesh',
     };
   });
-  return { routerId, hosts, edges };
+  return { routerId, hosts, edges, accessPoints: new Map(read.nodes.map((n) => [n.mac, nodeId(n)])) };
 }
 
 /** Where the rejected-credentials marker lives. The server keeps it in its database so it survives a restart. */
@@ -256,6 +298,11 @@ export interface RejectionStore {
 }
 
 export interface TplinkDeps {
+  /**
+   * Receives LAN clients (with their access point) and mesh links for the fleet map, and the poll time: anything this
+   * poll left out loses its association. Also turns on per-node reads.
+   */
+  observe?: (items: FleetObservation[], polled: number) => void;
   fetcher?: Fetch;
   upnp?: (signal: AbortSignal, preferHost?: string) => Promise<PortForward[]>;
   rejections?: RejectionStore;
@@ -339,7 +386,7 @@ export function tplinkCollector(config: TplinkConfig, deps: TplinkDeps = {}): Co
           throw new DecoAuthError('TP-Link router rejected these credentials; update the credentials file');
         }
         try {
-          read = await readRouter(config, login, fetcher, signal);
+          read = await readRouter(config, login, fetcher, signal, !!deps.observe);
         } catch (error) {
           if (error instanceof DecoAuthError) rejections.set(rejectionMarker(config.url, login));
           throw error;
@@ -353,9 +400,31 @@ export function tplinkCollector(config: TplinkConfig, deps: TplinkDeps = {}): Co
       }
 
       if (read) {
-        const { routerId, hosts, edges } = hostsFor(read, config.url);
+        const { routerId, hosts, edges, accessPoints } = hostsFor(read, config.url);
         Object.assign(state, { routerId, lanIp: read.lanIp, wanIp: read.wanIp, edges });
         const online = read.clients.filter((c) => c.online);
+        const expires = now.getTime() + Math.max(120, config.interval * 2) * 1000;
+        try {
+          deps.observe?.(
+            [
+              ...online.map((client) => ({
+                id: `lan:${client.mac.toLowerCase().replaceAll('-', ':')}`,
+                source: 'Deco',
+                via: client.ap ? accessPoints.get(client.ap) : undefined,
+                expires: client.ap ? expires : undefined,
+                name: client.name,
+                ip: client.ip,
+                mac: client.mac,
+                medium: client.wired ? 'Ethernet' : 'Wi-Fi',
+                seen: now.getTime(),
+              })),
+              ...edges.map((edge) => ({ id: edge.to, source: 'Deco', via: edge.from, expires, seen: now.getTime() })),
+            ],
+            now.getTime(),
+          );
+        } catch {
+          // The fleet map is a side output: a failed write there must not cost the router's own collection.
+        }
         const metrics: MetricSample[] = [{ hostId: routerId, metric: 'lanClients', ts, value: online.length }];
         if (state.knownMacs) {
           for (const client of read.clients) {

@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `contrib/`: optional tools that run beside Keepwatch, each with a README, tests and example user units. CI runs
+  their Python tests, and the server's tests parse the producers' sample output.
+- `contrib/discovery`: a discovery feed producer for Linux hosts (network interfaces, Tailscale, running systemd
+  services, Caddy host names, mDNS adverts).
+- `contrib/wyze`: exports the Wyze account device list for `fleet.wyze`.
 - Pushover notification channel. Priority follows severity; emergency alerts for `crit` are opt-in.
 - Configurable history: a `history` block sets how long one-minute samples, hourly and daily rollups, check results,
   collector runs and logs are kept. Rollups now keep each hour's and day's min and max, so spikes survive.
@@ -41,6 +46,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 - MCP tools for the fleet map: `inventory.list` and `plans.diff` read the inventory and its plan, and
   `inventory.propose` (off by default, HTTP only, needs an owner password) queues a whole new document for the owner
   to approve or dismiss under Fleet map → History. A proposal made from an older revision can't be approved.
+- Fleet map discovery: `fleet.discovery` reads a JSON feed from a program of your own (network observations,
+  services, apps). Unclaimed observations wait in the map's Inbox, to associate with a device, add or ignore, and two
+  devices can be merged. `inventory.list` includes observations only when asked (`observations: true`).
+- Fleet map Wyze details: `fleet.wyze` reads a JSON export of Wyze devices and joins it to LAN observations by MAC,
+  so the inbox and inspector show their Wyze name, model, firmware, status and groups. Hidden after 20 minutes
+  without a fresh export.
+- Fleet map Development view: applications marked `development: true`, and running workloads such as preview builds
+  from a JSON file a local program keeps up to date (`fleet.development`). Workloads over three minutes old are hidden.
+- Fleet map Wi-Fi: the Deco collector reports each LAN client, and which Deco unit each Wi-Fi client is connected to,
+  as fleet map observations. Claimed clients get a Wi-Fi link to their unit in Wiring. This adds one read per online
+  Deco per run.
 - TP-Link Deco collector: reads the mesh, LAN clients, WAN address and UPnP mappings over the Deco's local web
   API. Read-only.
 - Mute a finding or a whole host, for 1, 7 or 30 days or until unmuted, with an optional note. Muted findings leave

@@ -100,14 +100,23 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
     'inventory.list',
     {
       description:
-        'Read the fleet map inventory document and its revision. Device IDs are Keepwatch host IDs. Preserve existing fields when proposing a change.',
-      inputSchema: none,
+        'Read the fleet map inventory document and its revision. Set observations to also get what discovery saw on the network (names, addresses, MACs). Device IDs are Keepwatch host IDs. A device claims an observation by listing its ID in device.sources. Preserve existing fields when proposing a change.',
+      inputSchema: z.strictObject({ observations: z.boolean().default(false) }),
       annotations: annotations('inventory.list'),
     },
-    guard('inventory.list', async () => {
+    guard('inventory.list', async ({ observations }) => {
       if (!watch.inventory) return failure('Inventory unavailable');
+      if (!observations) {
+        const { revision, inventory, warnings } = await watch.inventory.current();
+        return result({ revision, inventory: inventoryDocument(inventory), warnings });
+      }
       const state = await watch.inventory.state(false);
-      return result({ revision: state.revision, inventory: inventoryDocument(state), warnings: state.warnings });
+      return result({
+        revision: state.revision,
+        inventory: inventoryDocument(state),
+        observations: state.observations,
+        warnings: state.warnings,
+      });
     }),
   );
   server.registerTool(
@@ -120,15 +129,15 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
     },
     guard('plans.diff', async () => {
       if (!watch.inventory) return failure('Inventory unavailable');
-      const state = await watch.inventory.state(false);
-      return result({ revision: state.revision, ...planDiff(state), warnings: state.warnings });
+      const { revision, inventory, warnings } = await watch.inventory.current();
+      return result({ revision, ...planDiff(inventory), warnings });
     }),
   );
   server.registerTool(
     'inventory.propose',
     {
       description:
-        'Submit an entire edited inventory.list document for owner review. Reuse the current revision and all unchanged fields. Use applications for service groups and locations for rooms. This changes no infrastructure.',
+        'Submit an entire edited inventory.list document for owner review. Reuse the current revision and all unchanged fields. To merge devices, move their source IDs, update references and remove the duplicate. Use applications for service groups and locations for rooms. This changes no infrastructure.',
       inputSchema: z.strictObject({
         revision: z.number().int().positive(),
         message: z.string().trim().min(1).max(160),
@@ -142,8 +151,9 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
     guard('inventory.propose', async ({ revision, message, inventory }) => {
       if (options.inventoryReadOnly) return failure('Submit inventory proposals over authenticated HTTP MCP.');
       if (!assistant || !watch.inventory) return failure('Inventory unavailable');
-      const state = await watch.inventory.state(false);
-      if (state.revision !== revision) return failure('Inventory changed. Read inventory.list again.');
+      // The stored revision only: a proposal check never reads the feeds.
+      if ((await watch.inventory.current()).revision !== revision)
+        return failure('Inventory changed. Read inventory.list again.');
       try {
         validateInventory(inventory);
       } catch {

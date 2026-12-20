@@ -191,6 +191,9 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
   const devices = new Map(state.devices.map((x) => [x.id, x.name ?? x.id]));
   for (const m of list) devices.set(m.id, m.label);
   const currentPath = pathParts(id);
+  const observations =
+    type === 'device' ? state.observations.filter((o) => o.id === id || d?.sources?.includes(o.id)) : [];
+  const auto = observations[0];
   const title =
     d?.name ??
     host?.label ??
@@ -265,6 +268,7 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
           };
           const name = field('name');
           if (!id && !name) throw Error('Enter a device name.');
+          const sources = multiple('source');
           const device: FleetDevice = {
             ...d,
             id: itemId,
@@ -276,15 +280,19 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
             via: field('via'),
             medium: field('medium'),
             note: field('note'),
-            sources: d?.sources,
+            sources: sources.length ? sources : undefined,
             planned: flag('planned'),
             plan: !plannedOnly && Object.values(plan).some(Boolean) ? plan : undefined,
             pinned: flag('unpin') ? undefined : d?.pinned,
           };
-          next = withAnchors({ ...existing, devices: upsert(existing.devices, device) }, [
-            device.via,
-            device.plan?.via,
-          ]);
+          next = withAnchors(
+            {
+              ...existing,
+              devices: upsert(existing.devices, device),
+              ignored: existing.ignored?.filter((x) => !sources.includes(x)),
+            },
+            [device.via, device.plan?.via],
+          );
           description = name ?? title;
         }
       } else {
@@ -315,6 +323,7 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
             url: field('url'),
             note: field('note'),
             planned: flag('planned'),
+            development: flag('development'),
           };
           if (application.moveTo === hostId) throw Error('Choose another destination for the move.');
           next = withAnchors({ ...existing, applications: upsert(existing.applications, application) }, [
@@ -353,6 +362,12 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
   const serviceNames = [
     ...new Set([...liveServices.map((s) => s.name), ...(a?.services ?? []), ...(a?.exclude ?? [])]),
   ].sort();
+  const sources = new Map(state.observations.map((o) => [o.id, o]));
+  const choices = [...new Set([...(d?.sources ?? []), ...sources.keys()])].filter(
+    (key) =>
+      key !== id &&
+      !state.devices.some((other) => other.id === key || (other.id !== id && other.sources?.includes(key))),
+  );
   const currentHost = host?.live;
   const affected = group ? impact(list, group.id) : [];
   const appUrl = a?.url ?? group?.check?.urls.find((u) => /^https?:\/\//i.test(u.url))?.url;
@@ -421,6 +436,32 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
             <Link to={`/hosts/${encodeURIComponent(currentHost.id)}`}>Open host →</Link>
           </div>
         )}
+        {observations.map((o) => (
+          <div className="ki-reading" key={o.id}>
+            <b>
+              {o.source} · {o.name || o.id}
+            </b>
+            <p>{[o.model, o.ip, o.mac, o.medium].filter(Boolean).join(' · ')}</p>
+            {o.via && <p>Connected via {devices.get(o.via) ?? o.via}</p>}
+            <small>Seen {new Date(o.seen).toLocaleString()}</small>
+            {o.wyze && (
+              <div>
+                <b>Wyze · {o.wyze.name ?? o.wyze.product ?? 'Device'}</b>
+                <p>
+                  {[
+                    o.wyze.model,
+                    o.wyze.status,
+                    o.wyze.firmware && `Firmware ${o.wyze.firmware}`,
+                    ...(o.wyze.groups ?? []),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+                <small>Synced {new Date(o.wyze.seen).toLocaleString()}</small>
+              </div>
+            )}
+          </div>
+        ))}
         <fieldset disabled={!state.editable || stale || busy}>
           {!id && (type === 'device' || type === 'app') && (
             <Field name="id" label="Identifier" hint="Generated if blank" />
@@ -506,7 +547,13 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
                   </>
                 )}
               </details>
-              <Field name="name" label="Display name" value={d?.name} hint={currentHost?.name ?? id} required={!id} />
+              <Field
+                name="name"
+                label="Display name"
+                value={d?.name}
+                hint={currentHost?.name ?? auto?.name ?? id}
+                required={!id}
+              />
               <div className="ki-pair">
                 <label>
                   Kind
@@ -549,9 +596,15 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
                   items={devices}
                   value={d?.via}
                   omit={id}
-                  blank="Automatic"
+                  blank={auto?.via ?? 'Automatic'}
                 />
-                <Field name="medium" label="Connection type" value={d?.medium} hint="Automatic" list="ki-media" />
+                <Field
+                  name="medium"
+                  label="Connection type"
+                  value={d?.medium}
+                  hint={auto?.medium ?? 'Automatic'}
+                  list="ki-media"
+                />
                 <datalist id="ki-media">
                   {['Ethernet', 'Wi-Fi', 'Wireless mesh', 'USB', 'Bluetooth', 'Guest'].map((x) => (
                     <option key={x} value={x} />
@@ -594,6 +647,27 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
                   Create application <Icon name="plus" size={14} />
                 </button>
               </details>
+              <details>
+                <summary>Source associations · {d?.sources?.length ?? 0}</summary>
+                <p>
+                  Check an interface to associate its reports. Uncheck to release it. Matching IDs are linked
+                  automatically.
+                </p>
+                <div className="ki-list">
+                  {choices.map((key) => {
+                    const o = sources.get(key);
+                    return (
+                      <Check
+                        key={key}
+                        name="source"
+                        value={key}
+                        label={[o?.name || key, o?.ip, o?.mac].filter(Boolean).join(' · ')}
+                        checked={d?.sources?.includes(key)}
+                      />
+                    );
+                  })}
+                </div>
+              </details>
             </>
           )}
           {type === 'app' && (
@@ -625,6 +699,7 @@ function Editor({ planning, target, state, list, services, apps, save, open, clo
               />
               <Field name="url" label="URL override" value={a?.url} hint={group?.check?.urls[0]?.url ?? 'https://…'} />
               <Note value={a?.note} />
+              <Check name="development" label="Development application" checked={a?.development} />
               <details open>
                 <summary>Services</summary>
                 <label>

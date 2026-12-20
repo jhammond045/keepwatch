@@ -143,3 +143,123 @@ test('in live mode without an owner password the inventory is read-only', async 
     await watch.close();
   }
 });
+
+test('a Deco access point association lapses when it expires or a later poll leaves the client out', () => {
+  const store = new InventoryStore('', true);
+  try {
+    const now = 1_000_000;
+    const client = { source: 'Deco', medium: 'Wi-Fi', via: 'deco:ap' };
+    store.observe(
+      [
+        { ...client, id: 'lan:fresh', seen: now, expires: now + 60_000 },
+        { ...client, id: 'lan:gone', seen: now - 600_000, expires: now + 60_000 },
+        { ...client, id: 'lan:expired', seen: now, expires: now - 1 },
+        { id: 'deco:ap2', source: 'Deco', via: 'deco:ap', seen: now, expires: now + 60_000 },
+      ],
+      now,
+      { source: 'Deco', at: now },
+    );
+    const via = Object.fromEntries(store.observations(now).map((o) => [o.id, o.via]));
+    expect(via).toEqual({
+      'lan:fresh': 'deco:ap',
+      'lan:gone': undefined,
+      'lan:expired': undefined,
+      'deco:ap2': 'deco:ap',
+    });
+  } finally {
+    store.close();
+  }
+});
+
+test('an empty Deco poll clears every association and mesh link before it', () => {
+  const store = new InventoryStore('', true);
+  try {
+    const now = 1_000_000;
+    store.observe(
+      [
+        { id: 'lan:a', source: 'Deco', via: 'deco:ap', seen: now, expires: now + 600_000 },
+        { id: 'deco:ap2', source: 'Deco', via: 'deco:ap', seen: now, expires: now + 600_000 },
+      ],
+      now,
+      { source: 'Deco', at: now },
+    );
+    expect(store.observations(now).filter((o) => o.via)).toHaveLength(2);
+    store.observe([], now + 1000, { source: 'Deco', at: now + 1000 });
+    expect(store.observations(now + 1000).filter((o) => o.via)).toEqual([]);
+    // A mesh link with no later poll still lapses on its own.
+    const other = new InventoryStore('', true);
+    try {
+      other.observe([{ id: 'deco:ap3', source: 'Deco', via: 'deco:ap', seen: now, expires: now + 1 }], now);
+      expect(other.observations(now + 2)[0]?.via).toBeUndefined();
+    } finally {
+      other.close();
+    }
+  } finally {
+    store.close();
+  }
+});
+
+test('demo mode never reads the live inventory files, even with every path set', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-demo-feeds-'));
+  const updated = new Date().toISOString();
+  const files = {
+    inventory: [join(dir, 'inventory.yaml'), 'devices: [{id: live-seed}]'],
+    discovery: [
+      join(dir, 'discovery.json'),
+      JSON.stringify({
+        updated,
+        observations: [{ id: 'mdns:live', source: 'mdns', seen: Date.now() }],
+        services: [],
+        apps: [],
+      }),
+    ],
+    development: [
+      join(dir, 'development.json'),
+      JSON.stringify({ updated, workloads: [{ id: 'live-run', host: 'h', name: 'Live', state: 'running' }] }),
+    ],
+    wyze: [
+      join(dir, 'wyze.json'),
+      JSON.stringify({ updated: Date.now(), devices: [{ mac: 'AA:BB:00:00:00:77', name: 'live-lamp' }] }),
+    ],
+  } as const;
+  for (const [path, body] of Object.values(files)) await writeFile(path, body);
+  const paths = Object.entries(files)
+    .map(([key, [path]]) => `${key}: ${path}`)
+    .join(', ');
+  const watch = new Keepwatch(parseConfig(`mode: demo\nserver: {data_dir: ${dir}}\nfleet: {${paths}}`));
+  try {
+    const state = await watch.inventory.state(true);
+    const text = JSON.stringify(state);
+    expect(text).not.toContain('live-seed');
+    expect(text).not.toContain('mdns:live');
+    expect(text).not.toContain('live-run');
+    expect(text).not.toContain('live-lamp');
+    expect(state.workloads.length).toBeGreaterThan(0);
+    expect(state.warnings).toEqual([]);
+  } finally {
+    await watch.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an unchanged development feed is not parsed again, and still goes stale', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kw-dev-'));
+  const file = join(dir, 'development.json');
+  const store = new InventoryStore('', true, { development: file });
+  try {
+    const at = Date.now();
+    const workloads = [{ id: 'run', host: 'h', name: 'Run', state: 'running' }];
+    await writeFile(file, JSON.stringify({ updated: new Date(at).toISOString(), workloads }));
+    expect((await store.state(true, at)).workloads).toEqual(workloads);
+    expect((await store.state(true, at + 1000)).workloads).toEqual(workloads);
+    expect(await store.state(true, at + 4 * 60_000)).toMatchObject({
+      workloads: [],
+      warnings: ['Development feed is stale. Workloads hidden.'],
+    });
+    await writeFile(file, '{');
+    expect((await store.state(true, at)).warnings).toEqual(['Development feed unavailable or invalid.']);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

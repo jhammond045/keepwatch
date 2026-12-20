@@ -11,6 +11,8 @@ lab.
   or use **Arrange** to pin its order. **Wiring** draws each device's uplink and any extra connections, and traces a
   device's path when you focus it. **List** shows the same devices as cards with their applications.
 - **Applications** shows only devices that run something, with their application groups and other services.
+- **Development** shows applications marked `development: true` and running workloads from the development feed
+  (see below), by device.
 - **Planned** shows the inventory as it will be: future devices, moved applications, new connections and changed
   uplinks or locations, in purple. **Changes only** hides everything else. **Compare & apply** lists the whole plan;
   select items, review them, and apply them as one saved revision. Applying never deploys, rewires or restarts
@@ -18,6 +20,44 @@ lab.
 
 Select a card to open the inspector. It shows the host's status, metrics and interfaces when a collector reports it,
 and edits the device's name, kind, location, uplink, plan and notes. **Interfaces** come from keepwatch-agent.
+
+## Discovery and the inbox
+
+A [discovery feed](discovery.md) adds network observations, services and apps from a program of your own (or
+[`contrib/discovery`](../contrib/discovery/)). Unclaimed
+observations wait in **Inbox**, where you associate each with a device, add it as a new device or ignore it. A device
+can own several observations through its `sources`. Prefer an agent host ID or a Compose project over copying
+observed properties: addresses and reported names change.
+
+## Development feed
+
+A local program of yours can list running development workloads, such as preview builds or test runs, in a JSON file
+that it replaces atomically. Point `fleet.development` at it and restart Keepwatch:
+
+```yaml
+fleet:
+  development: ~/.local/state/keepwatch/development.json
+```
+
+```json
+{"updated":"2026-01-01T12:00:00Z","workloads":[{"id":"run-42","host":"studio","name":"Docs preview","state":"running"}]}
+```
+
+Give each workload a unique `id`, its Keepwatch host ID, a display `name` and a short `state`. Use a UTC `updated`
+time and refresh at least once a minute; workloads more than three minutes old are hidden with a warning. Write an
+empty `workloads` list when nothing runs. Unknown fields make the file invalid, so environment variables, command lines
+or logs can't slip in. The file must be a regular file under 1 MB, not a symlink. Keepwatch parses it again only when
+it changed, and the open map keeps refreshing every 30 seconds, panels open or not. Demo mode never reads it (nor the
+inventory or discovery files) and shows its own sample workloads.
+
+## Wi-Fi associations
+
+With the TP-Link Deco collector on, each LAN client the Deco reports becomes an observation (`lan:<mac>`) in the
+Inbox, and each Wi-Fi client carries the Deco unit it is connected to. Claim a client for a device and **Wiring**
+draws a dashed Wi-Fi link to that unit, unless the device has an uplink of its own; **Wi-Fi only** shows just those.
+A client two units both report gets no link rather than a guess, and when any online unit's report fails, that poll
+links no client at all. A link (and a link between Deco units) disappears when a later poll, even one that found
+nothing, no longer reports it, or after two polling intervals. Placing a device in a room never decides its access point.
 
 ## Saving
 

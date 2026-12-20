@@ -6,7 +6,13 @@ import {
   security as demoSecurity,
   mutes as demoStartMutes,
 } from '@keepwatch/fixtures/api';
-import { fleet as demoFleet, fleetProposal as demoFleetProposal } from '@keepwatch/fixtures/fleet';
+import {
+  discovery as demoDiscovery,
+  fleet as demoFleet,
+  fleetProposal as demoFleetProposal,
+  workloads as demoWorkloads,
+  wyze as demoWyze,
+} from '@keepwatch/fixtures/fleet';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
   ActionPlan,
@@ -235,10 +241,20 @@ export class Keepwatch {
     this.aliasPairs = new Map(this.history.hostAliases().map((pair) => [pair.join('\n'), pair]));
     this.hostAliases = aliasMap(this.aliasPairs.values());
     // Demo edits last for this process only, like demo mutes.
-    this.inventory = new InventoryStore(dataDir, config.mode === 'demo' || option.memory, {
-      seed: config.fleet.inventory,
-      demo: config.mode === 'demo' ? demoFleet : undefined,
-    });
+    // Demo mode never reads the live files, even when their paths are set.
+    const demo = config.mode === 'demo';
+    this.inventory = new InventoryStore(
+      dataDir,
+      demo || option.memory,
+      demo
+        ? { demo: demoFleet, demoDiscovery: demoDiscovery(), demoWorkloads, demoWyze: () => demoWyze() }
+        : {
+            seed: config.fleet.inventory,
+            discovery: config.fleet.discovery,
+            development: config.fleet.development,
+            wyze: config.fleet.wyze,
+          },
+    );
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory, history.log_lines, history.logs / DAY);
     // One report per half server interval per host.
@@ -349,7 +365,12 @@ export class Keepwatch {
           get: () => this.history.collectorState(key),
           set: (marker: string | undefined) => this.history.setCollectorState(key, marker),
         };
-        enabled.push(tplinkCollector(tplink, { rejections }));
+        enabled.push(
+          tplinkCollector(tplink, {
+            rejections,
+            observe: (items, at) => this.inventory.observe(items, Date.now(), { source: 'Deco', at }),
+          }),
+        );
       }
       if (probe.enabled) enabled.push(probeCollector(probe));
       if (agents.enabled) enabled.push(agentsCollector(agents));

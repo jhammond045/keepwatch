@@ -77,3 +77,34 @@ test('a reported host joins its entry, and a reported guest hangs off its hyperv
   const guest = machines({ devices: [], applications: [] }, [{ ...host, id: 'vm' }], [], [], 'Physical');
   expect(guest[0]).toMatchObject({ id: 'vm', via: 'sw', medium: 'Guest' });
 });
+
+test('a claimed observation names the device and fills in its link', () => {
+  const state = {
+    devices: [{ id: 'a', kind: 'host' as const, location: [], sources: ['lan:device'] }],
+    applications: [],
+    observations: [{ id: 'lan:device', name: 'Router client', source: 'mdns', medium: 'LAN', seen: 10 }],
+  };
+  expect(machines(state, [], [], [], 'Physical')[0]).toMatchObject({ label: 'Router client', medium: 'LAN' });
+});
+
+test('the Development view keeps development applications and devices with workloads', () => {
+  const state = {
+    ...sample,
+    applications: sample.applications.map((a) => (a.id === 'db' ? { ...a, development: true } : a)),
+    workloads: [{ id: 'preview', host: 'sw', name: 'Preview', state: 'running' }],
+  };
+  const list = machines(state, [], [service], [], 'Development');
+  expect(list.map((d) => [d.id, d.groups.map((g) => g.id), d.jobs.length, d.loose.length])).toEqual([
+    ['sw', [], 1, 0],
+    ['a', ['db'], 0, 0],
+  ]);
+});
+
+test('a Wyze name wins over the LAN name of the same device', () => {
+  const state = {
+    devices: [{ id: 'cam', kind: 'device' as const, location: [], sources: ['lan:aa'] }],
+    applications: [],
+    observations: [{ id: 'lan:aa', name: 'WYZEC3', source: 'Deco', seen: 1, wyze: { name: 'Garage camera', seen: 1 } }],
+  };
+  expect(machines(state, [], [], [], 'Physical')[0]?.label).toBe('Garage camera');
+});

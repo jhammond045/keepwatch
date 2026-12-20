@@ -2,13 +2,12 @@
  * The demo lab's fleet map inventory: places, wiring, application groups and a small plan. Invented data only; the
  * device IDs are the demo lab's host IDs, plus equipment no collector sees.
  */
-import type { FleetInventory } from '@keepwatch/shared';
+import type { App, FleetInventory, FleetObservation, FleetWorkload, ServiceSummary } from '@keepwatch/shared';
 
 const office = ['Home', 'Office'];
 const rack = ['Home', 'Garage', 'Rack'];
 
 export const fleet: FleetInventory = {
-  locations: [['Home', 'Living room']],
   devices: [
     { id: 'modem', kind: 'device', location: rack, note: 'Cable modem from the provider' },
     { id: 'router', kind: 'router', location: rack, via: 'modem', medium: 'Ethernet' },
@@ -30,6 +29,7 @@ export const fleet: FleetInventory = {
     {
       id: 'cams',
       kind: 'device',
+      sources: ['lan:02:00:5e:10:00:61'],
       location: ['Home', 'Garage'],
       via: 'router',
       medium: 'Wi-Fi',
@@ -50,6 +50,7 @@ export const fleet: FleetInventory = {
       location: office,
       via: 'office-switch',
       medium: 'Ethernet',
+      sources: ['mdns:office-printer'],
     },
     {
       id: 'mini',
@@ -62,6 +63,13 @@ export const fleet: FleetInventory = {
       note: 'Quiet box for the media apps',
     },
     { id: 'offsite', name: 'Cloud storage', kind: 'cloud', location: ['Cloud'] },
+    {
+      id: 'tv',
+      name: 'Living room TV',
+      kind: 'device',
+      location: ['Home', 'Living room'],
+      sources: ['lan:02:00:5e:10:00:52', 'mdns:living-room-tv'],
+    },
   ],
   links: [{ id: 'backup-link', from: 'nas', to: 'offsite', label: 'Nightly backup' }],
   applications: [
@@ -91,7 +99,15 @@ export const fleet: FleetInventory = {
       dependsOn: [],
       url: 'https://home.example.test',
     },
-    { id: 'dev-stack', name: 'Dev stack', host: 'devbox', project: 'devstack', services: [], dependsOn: [] },
+    {
+      id: 'dev-stack',
+      name: 'Dev stack',
+      host: 'devbox',
+      project: 'devstack',
+      services: [],
+      dependsOn: [],
+      development: true,
+    },
   ],
   serviceNames: { 'media-plex': 'Plex' },
 };
@@ -107,3 +123,133 @@ export const fleetProposal = {
     devices: fleet.devices.map((d) => (d.id === 'printer' ? { ...d, location: ['Home', 'Living room'] } : d)),
   },
 } satisfies { client: string; message: string; revision: number; inventory: FleetInventory };
+
+const minute = 60_000;
+const day = 24 * 60 * minute;
+
+/** Wi-Fi clients as the Deco collector reports them, each with the mesh unit it is associated with. */
+const wifi = (now: number): FleetObservation[] =>
+  [
+    { mac: '02:00:5E:10:00:52', name: 'LivingRoomTV' },
+    { mac: '02:00:5E:10:00:70', name: 'Phone' },
+    { mac: '02:00:5E:10:00:71', name: 'Tablet' },
+    { mac: '02:00:5E:10:00:72', name: 'Laptop' },
+    { mac: '02:00:5E:10:00:61', name: 'WYZEC3' },
+  ].map(({ mac, name }) => ({
+    id: `lan:${mac.toLowerCase()}`,
+    source: 'Deco',
+    name,
+    mac,
+    medium: 'Wi-Fi',
+    via: 'router',
+    seen: now - minute,
+    // The demo never polls, so its associations last.
+    expires: now + 365 * day,
+  }));
+
+/** The demo discovery feed: interfaces, tailnet nodes and mDNS adverts, a systemd unit and a proxy hostname. */
+export function discovery(now = Date.now()): {
+  observations: FleetObservation[];
+  services: ServiceSummary[];
+  apps: App[];
+} {
+  return {
+    observations: [
+      ...wifi(now),
+      {
+        id: 'mdns:office-printer',
+        source: 'mdns',
+        name: 'Office Laser',
+        kind: 'device',
+        ip: '192.168.20.40',
+        model: 'LaserJet',
+        medium: 'LAN',
+        seen: now - 2 * minute,
+      },
+      {
+        id: 'mdns:living-room-tv',
+        source: 'mdns',
+        name: 'Living Room TV',
+        kind: 'device',
+        ip: '192.168.20.52',
+        model: 'AirPlay',
+        medium: 'LAN',
+        seen: now - 3 * minute,
+      },
+      {
+        id: 'tailscale:laptop',
+        source: 'tailscale',
+        name: 'laptop',
+        kind: 'host',
+        ip: '100.64.0.12',
+        medium: 'Tailscale',
+        seen: now - minute,
+      },
+      {
+        id: 'interface:nas-eth1',
+        source: 'interface',
+        name: 'nas · eth1',
+        kind: 'host',
+        ip: '192.168.20.96',
+        mac: '02:00:5E:10:00:96',
+        medium: 'Ethernet',
+        seen: now - minute,
+      },
+    ],
+    services: [
+      {
+        id: 'systemd:devbox:user:syncthing',
+        name: 'user/syncthing.service',
+        hostId: 'devbox',
+        state: 'running',
+        ports: [],
+        source: 'config',
+      },
+    ],
+    apps: [
+      {
+        id: 'caddy:edge:wiki',
+        name: 'wiki.example.test',
+        group: 'Caddy',
+        hostId: 'edge',
+        urls: [{ kind: 'lan', url: 'https://wiki.example.test' }],
+        status: 'unknown',
+        auth: 'unknown',
+        source: 'config',
+        pinned: false,
+      },
+    ],
+  };
+}
+
+/** Development workloads, as a local producer would report them. */
+export const workloads: FleetWorkload[] = [
+  { id: 'preview-a', host: 'devbox', name: 'Preview · riverside-cafe', state: 'running' },
+  { id: 'preview-b', host: 'devbox', name: 'Preview · harbour-physio', state: 'running' },
+  { id: 'e2e', host: 'devbox', name: 'Browser tests', state: 'queued' },
+];
+
+/** A Wyze inventory export: the garage camera (joined to its Deco client by MAC) and a lock accessory with no LAN address. */
+export function wyze(now = Date.now()) {
+  return {
+    updated: now,
+    devices: [
+      {
+        mac: '02:00:5E:10:00:61',
+        name: 'Garage camera',
+        model: 'WYZE_CAKP2JFUS',
+        product: 'Cam v3',
+        firmware: '4.36.11',
+        groups: ['Garage'],
+        status: 'online',
+      },
+      {
+        sourceId: `wyze:${'5e'.repeat(32)}`,
+        name: 'Side door lock',
+        model: 'Lock',
+        product: 'Lock',
+        status: 'offline',
+      },
+    ],
+  };
+}

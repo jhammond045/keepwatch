@@ -2,10 +2,11 @@
  * Fleet map inventory: the schema every revision, import and seed file must pass, plus the reference checks zod
  * can't express (unique IDs, known hosts, no uplink cycles today or in the plan).
  */
-import type { FleetInventory } from '@keepwatch/shared';
+import type { FleetInventory, FleetWorkload } from '@keepwatch/shared';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { readBoundedFile } from './files';
+import { readSmallFile } from './store/discovery';
 
 const label = z.string().trim().min(1).max(180);
 const id = label.regex(/^[\w.:@/-]+$/);
@@ -40,6 +41,7 @@ const application = z.strictObject({
   moveTo: id.optional(),
   services: z.array(label).default([]),
   dependsOn: z.array(id).default([]),
+  development: z.boolean().optional(),
   planned: z.boolean().optional(),
   url: z
     .httpUrl()
@@ -54,6 +56,7 @@ const schema = z.strictObject({
   serviceNames: z.record(label, label).optional(),
   locations: z.array(z.array(label).min(1).max(12)).optional(),
   links: z.array(z.strictObject({ id, from: id, to: id, label, planned: z.boolean().optional() })).optional(),
+  ignored: z.array(label).optional(),
   devices: z.array(mappedDevice).default([]),
   applications: z.array(application).default([]),
 });
@@ -117,5 +120,43 @@ export async function readSeed(path?: string): Promise<{ inventory?: FleetInvent
   } catch {
     // Never echo the path or the parse error: both can name private files.
     return { warnings: ['Inventory file unavailable or invalid.'] };
+  }
+}
+
+const developmentFeed = z.strictObject({
+  updated: z.iso.datetime(),
+  workloads: z.array(z.strictObject({ id: label, host: id, name: label, state: label })).max(1000),
+});
+/** A feed older than this hides its workloads: a dead producer must not leave previews looking alive. */
+export const developmentMaxAgeMs = 3 * 60 * 1000;
+
+/** Validates a development feed's text. Throws when invalid. */
+export function parseDevelopment(text: string): { updated: number; workloads: FleetWorkload[] } {
+  const data = developmentFeed.parse(JSON.parse(text));
+  return { updated: Date.parse(data.updated), workloads: data.workloads };
+}
+
+/** Workloads of a parsed feed, or none with a warning once it is three minutes from now. */
+export function developmentNow(
+  feed: { updated: number; workloads: FleetWorkload[] },
+  now = Date.now(),
+): { workloads: FleetWorkload[]; warning?: string } {
+  if (Math.abs(now - feed.updated) > developmentMaxAgeMs)
+    return { workloads: [], warning: 'Development feed is stale. Workloads hidden.' };
+  return { workloads: feed.workloads };
+}
+
+export const developmentUnavailable = 'Development feed unavailable or invalid.';
+export const maxDevelopmentBytes = 1024 * 1024;
+
+/** The development feed (`fleet.development`). Never throws: a problem becomes a short warning without the path. */
+export async function readDevelopment(
+  path: string,
+  now = Date.now(),
+): Promise<{ workloads: FleetWorkload[]; warning?: string }> {
+  try {
+    return developmentNow(parseDevelopment(await readSmallFile(path, maxDevelopmentBytes)), now);
+  } catch {
+    return { workloads: [], warning: developmentUnavailable };
   }
 }

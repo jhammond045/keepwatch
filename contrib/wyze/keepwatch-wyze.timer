@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the Keepwatch Wyze inventory every ten minutes
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=10min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

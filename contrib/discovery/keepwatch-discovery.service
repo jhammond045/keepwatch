@@ -1,0 +1,19 @@
+# User unit: ~/.config/systemd/user/keepwatch-discovery.service, with keepwatch-discovery.timer.
+# Set KEEPWATCH_DIR (your Keepwatch checkout) and DISCOVERY_ARGS in ~/.config/keepwatch/discovery.env, for example
+#   KEEPWATCH_DIR=/home/you/keepwatch
+#   DISCOVERY_ARGS=--host studio --mdns --caddy-admin
+# Run the producer once by hand first, so uv caches zeroconf and the unit can stay offline. See README.md.
+[Unit]
+Description=Keepwatch discovery feed
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=KEEPWATCH_DIR=%h/keepwatch
+Environment=UV=uv
+Environment=DISCOVERY_ARGS=
+EnvironmentFile=-%h/.config/keepwatch/discovery.env
+UMask=0077
+ExecStart=/usr/bin/env ${UV} run --quiet --offline --no-project --script ${KEEPWATCH_DIR}/contrib/discovery/keepwatch_discovery.py $DISCOVERY_ARGS
+TimeoutStartSec=60
+NoNewPrivileges=yes

@@ -48,6 +48,8 @@ export interface FleetApplication {
   moveTo?: string;
   services: string[];
   dependsOn: string[];
+  /** Shown in the Development view. */
+  development?: boolean;
   planned?: boolean;
   url?: string;
   note?: string;
@@ -69,8 +71,54 @@ export interface FleetInventory {
   /** Locations that exist without any device in them yet. */
   locations?: string[][];
   links?: FleetLink[];
+  /** Observation IDs dismissed from the inbox. */
+  ignored?: string[];
   devices: FleetDevice[];
   applications: FleetApplication[];
+}
+
+/**
+ * Something a discovery source saw on the network: an interface, a tailnet node, a LAN client. IDs are stable and
+ * scoped to the source; addresses are never identity keys. A device claims one by listing its ID in `sources`.
+ */
+export interface FleetObservation {
+  id: string;
+  /** Who saw it, e.g. "interface", "tailscale", "mdns". */
+  source: string;
+  name?: string;
+  ip?: string;
+  mac?: string;
+  medium?: string;
+  model?: string;
+  /** The device it connects through, when the source knows. */
+  via?: string;
+  kind?: FleetDeviceKind;
+  /** Epoch ms of the last sighting. */
+  seen: number;
+  /** Epoch ms after which `via` no longer holds (a Wi-Fi client roams). */
+  expires?: number;
+  /** Details from the Wyze inventory file, joined by MAC. */
+  wyze?: FleetWyzeDetails;
+}
+
+export interface FleetWyzeDetails {
+  name?: string;
+  model?: string;
+  product?: string;
+  firmware?: string;
+  groups?: string[];
+  status?: 'online' | 'offline';
+  /** Epoch ms of the Wyze export. */
+  seen: number;
+}
+
+/** A running development workload from the development feed, e.g. a preview build. */
+export interface FleetWorkload {
+  id: string;
+  /** Keepwatch host ID. */
+  host: string;
+  name: string;
+  state: string;
 }
 
 export interface InventoryRevision {
@@ -89,6 +137,13 @@ export interface InventoryState extends FleetInventory {
   /** Short, safe notes, e.g. an unreadable seed file. */
   warnings: string[];
   editable: boolean;
+  /** Everything discovery saw in the last 90 days, claimed or not. */
+  observations: FleetObservation[];
+  /** From the development feed; empty when it is off, stale or invalid. */
+  workloads: FleetWorkload[];
+  /** Services and apps from the discovery feed, shown on the map beside the collectors' own. */
+  discoveredServices?: import('./types').ServiceSummary[];
+  discoveredApps?: import('./types').App[];
 }
 
 /** An assistant's proposed inventory, waiting for the owner in Fleet map → History. */

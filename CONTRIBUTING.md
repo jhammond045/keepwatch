@@ -28,6 +28,7 @@ UI. To develop against your own lab, copy `keepwatch.example.yaml` to `keepwatch
 | `apps/probe-worker` | Outside probe, a Cloudflare Worker |
 | `packages/shared` | API types shared by server and web |
 | `packages/fixtures` | The synthetic demo lab |
+| `contrib` | Optional tools beside Keepwatch: feed producers, agent install, ingest and pull ([contrib/README.md](contrib/README.md)) |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit.
 
@@ -42,6 +43,12 @@ bunx tsc --noEmit -p apps/agent/tsconfig.json
 bun test apps
 bunx biome check .
 bun run --cwd apps/web build
+```
+
+For a change under `contrib`, also run its Python tests (CI does) and `shellcheck` on any shell script:
+
+```sh
+uv run --no-project --with pytest --with zeroconf pytest contrib
 ```
 
 `bun run format` fixes most formatting.
