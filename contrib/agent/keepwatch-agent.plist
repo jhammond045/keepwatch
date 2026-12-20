@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- /Library/LaunchDaemons/keepwatch-agent.plist (install-agent.sh puts it there). See apps/agent/README.md. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>keepwatch-agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Library/Keepwatch/keepwatch-agent</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>KEEPWATCH_AGENT_CONFIG</key>
+    <string>/etc/keepwatch/agent.yaml</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>StandardErrorPath</key>
+  <string>/var/log/keepwatch-agent.log</string>
+</dict>
+</plist>

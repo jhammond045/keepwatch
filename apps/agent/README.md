@@ -89,6 +89,9 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
 
 ## Set up
 
+[`contrib/agent/install-agent.sh`](../../contrib/agent/) does steps 2 and 3 and installs the unit or launchd daemon
+below, on this machine or over ssh, and keeps a host's config and token when you run it again to update. By hand:
+
 1. On the Keepwatch server, set `collectors.keepwatch_agent.tokens_file` in `keepwatch.yaml` (not the MCP tokens
    file). Then make a token for the host, named with the exact host id Keepwatch shows for it, such as
    `pve:qemu:122` for a Proxmox guest. Keepwatch never matches by name or IP: a token for an id it doesn't show
