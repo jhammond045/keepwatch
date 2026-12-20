@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `contrib/`: optional tools that run beside Keepwatch, each with a README, tests and example user units. CI runs
+  their Python tests, and the server's tests parse the producers' sample output.
+- `contrib/discovery`: a discovery feed producer for Linux hosts (network interfaces, Tailscale, running systemd
+  services, Caddy host names, mDNS adverts).
 - The unit reference forms (`user/<user>/<unit>`, `user/<unit>`, a plain name) work everywhere a unit is named: an
   application's `services` list now names units too (a user unit matches only that user's), and an
   `actions.ssh.hosts[].user_units` entry may be `user/<user>/<unit>`, restarted as root with

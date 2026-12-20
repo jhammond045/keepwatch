@@ -23,7 +23,8 @@ and edits the device's name, kind, location, uplink, plan and notes. **Interface
 
 ## Discovery and the inbox
 
-A [discovery feed](discovery.md) adds network observations, services and apps from a program of your own. Unclaimed
+A [discovery feed](discovery.md) adds network observations, services and apps from a program of your own (or
+[`contrib/discovery`](../contrib/discovery/)). Unclaimed
 observations wait in **Inbox**, where you associate each with a device, add it as a new device or ignore it. A device
 can own several observations through its `sources`. Prefer an agent host ID or a Compose project over copying
 observed properties: addresses and reported names change.

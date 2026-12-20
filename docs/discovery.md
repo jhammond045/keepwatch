@@ -2,8 +2,9 @@
 
 The [Fleet map](fleet-map.md) can read one more source: a JSON file that a local program of yours keeps up to date.
 It adds what Keepwatch's collectors don't see, such as network interfaces, tailnet nodes, mDNS adverts, systemd units
-or reverse proxy host names. Keepwatch only reads the file. Keepwatch doesn't ship a producer; write one for your own
-lab with the tools you already have.
+or reverse proxy host names. Keepwatch only reads the file. [`contrib/discovery`](../contrib/discovery/) is a
+ready producer for Linux hosts (interfaces, Tailscale, running systemd services, Caddy host names and mDNS adverts),
+or write one for your own lab with the tools you already have.
 
 ```yaml
 fleet:

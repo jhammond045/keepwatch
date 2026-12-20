@@ -1,0 +1,59 @@
+{
+  "updated": "2026-01-01T12:00:00Z",
+  "observations": [
+    {
+      "id": "interface:d644cf25fbf29291f5aa046c",
+      "source": "interface",
+      "kind": "host",
+      "name": "studio \u00b7 eth0",
+      "ip": "192.0.2.4",
+      "mac": "02:00:5E:10:00:01",
+      "medium": "Ethernet",
+      "seen": 1767268800000
+    },
+    {
+      "id": "tailscale:9fa4ac5245e40109c90f9007",
+      "source": "tailscale",
+      "kind": "host",
+      "name": "studio",
+      "ip": "100.64.0.2",
+      "medium": "Tailscale",
+      "seen": 1767268800000
+    },
+    {
+      "id": "mdns:cf9b7ad324f20cafd898c1b2",
+      "source": "mdns",
+      "name": "Office Laser",
+      "kind": "device",
+      "ip": "192.0.2.40",
+      "medium": "LAN",
+      "model": "LaserJet",
+      "seen": 1767268800000
+    }
+  ],
+  "services": [
+    {
+      "id": "systemd:aa59e9cb72193ee881bb0c6f",
+      "name": "user/syncthing.service",
+      "hostId": "studio",
+      "state": "running",
+      "source": "config",
+      "ports": []
+    }
+  ],
+  "apps": [
+    {
+      "id": "caddy:ef5821ecea34c2b0e4debf28",
+      "name": "wiki.example.test",
+      "group": "Caddy",
+      "hostId": "studio",
+      "urls": [
+        {
+          "kind": "lan",
+          "url": "https://wiki.example.test"
+        }
+      ],
+      "source": "config"
+    }
+  ]
+}
